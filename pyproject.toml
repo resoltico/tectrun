@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[tool.ruff]
+required-version = "==0.17.8"
+target-version = "py315"
+extension = { pyw = "python" }
+line-length = 110
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # The formatter owns trailing commas.
+    "D203",   # Class docstrings start immediately after the declaration (D211).
+    "D213",   # The summary starts on the first docstring line (D212).
+    "ISC001", # The formatter owns adjoining string literals.
+    "TRY003", # Built-in exceptions may carry a specific diagnostic without a custom class.
+]
+allowed-confusables = ["‘", "’", "‚", "‛", "–"] # Intentional display and quoting fixtures.
+
+[tool.ruff.lint.per-file-ignores]
+"tectrun/__main__.py" = ["T201"] # Console adapter.
+"tectrun/publish.py" = ["S403"] # Reviewed native atomic directory rename APIs.
+"tectrun/render.py" = ["S603"] # Argument-vector calls to Git, found on the trusted tool search path.
+"tests/test_*.py" = ["D101", "D102", "PT009", "PT027", "S603"] # unittest and native process fixtures.
+"tests/qualify.py" = ["S603", "T201"] # Qualification subprocesses and counts.
+"tests/release_qualification.py" = ["S603", "T201"] # Git and GitHub CLI argument vectors, and status output.
+"tests/tools.py" = ["S202", "S310"] # Fixed HTTPS URLs and verified digests before extracting pinned tool ZIPs.

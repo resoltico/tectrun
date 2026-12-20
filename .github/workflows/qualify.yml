@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Qualification
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags-ignore: ['v*']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      retain_bundles:
+        description: Retain the verified synthetic bundles for release qualification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Validate GitHub Actions workflows
+        run: |
+          version=1.7.12
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v$version/actionlint_${version}_linux_amd64.tar.gz"
+          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
+
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Build and verify exact bundle bytes
+        run: |
+          python -m tests.qualify --install-ruff
+          python -m tests.qualify
+          python -m tectrun build --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/fixture"
+          python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/fixture"
+          python -m tectrun build --profile examples/minimal-unix.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/unix-fixture"
+          python -m tectrun verify --profile examples/minimal-unix.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/unix-fixture"
+      - name: Check shell syntax and source formatting
+        run: |
+          python -m tests.tools "$RUNNER_TEMP/tectrun-tools"
+          "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=sh "$RUNNER_TEMP/"{fixture,unix-fixture}/*.sh
+          "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=bash tests/posix-lane.sh
+          "$RUNNER_TEMP/tectrun-tools/shfmt" -ln posix -i 4 -ci -d posix/
+          "$RUNNER_TEMP/tectrun-tools/shfmt" -ln bash -i 4 -ci -d tests/posix-lane.sh
+          "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=sh tests/linux-userland.sh
+          "$RUNNER_TEMP/tectrun-tools/shfmt" -ln posix -i 4 -ci -d tests/linux-userland.sh
+          for script in "$RUNNER_TEMP/"{fixture,unix-fixture}/*.sh; do /bin/sh -n "$script"; done
+      - name: Run OS shell and Bash harness lanes
+        run: |
+          uname -a
+          /bin/bash --version
+          test_shell=/bin/sh
+          if [[ "$RUNNER_OS" == Linux ]]; then test_shell=/bin/dash; fi
+          export TECTRUN_TEST_REVISION="$GITHUB_SHA"
+          /bin/bash tests/posix-lane.sh "$test_shell" python
+          /bin/bash tests/posix-lane.sh /bin/bash python
+          if /bin/bash tests/posix-lane.sh /bin/bash /usr/bin/true; then
+            echo 'The harness missed a premature successful exit.' >&2
+            exit 1
+          fi
+      - name: Retain the verified synthetic bundles
+        if: inputs.retain_bundles && matrix.runner == 'ubuntu-24.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-bundles-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fixture
+            ${{ runner.temp }}/unix-fixture
+          if-no-files-found: error
+
+  linux-userlands:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: alpine
+            image: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+            stock_case: smoke
+          - distribution: fedora
+            image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+            stock_case: missing-cmp
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Exercise stock distribution without added tools
+        env:
+          IMAGE: ${{ matrix.image }}
+          STOCK_CASE: ${{ matrix.stock_case }}
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/userland-fixtures"
+          sh tests/linux-userland.sh prepare "$RUNNER_TEMP/userland-fixtures" "$GITHUB_SHA"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/tests/linux-userland.sh,dst=/test.sh,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/userland-fixtures,dst=/fixtures,readonly" \
+            "$IMAGE" /bin/sh -ec 'cat /etc/os-release; /bin/sh /test.sh "$@"' sh "$STOCK_CASE" /fixtures |
+            tee "$RUNNER_TEMP/userland.log"
+          grep -Fx "Linux userland qualification complete ($STOCK_CASE)." "$RUNNER_TEMP/userland.log"
+      - name: Reject missing PATH setup and startup file corruption
+        if: matrix.distribution == 'alpine'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          reject_smoke() {
+            control=$1
+            expected=$2
+            log="$control.log"
+            if docker run --rm --network none --user "$(id -u):$(id -g)" \
+              --mount "type=bind,src=$GITHUB_WORKSPACE/tests/linux-userland.sh,dst=/test.sh,readonly" \
+              --mount "type=bind,src=$control,dst=/fixtures,readonly" \
+              "$IMAGE" /bin/sh /test.sh smoke /fixtures >"$log" 2>&1; then
+              printf 'The userland smoke unexpectedly accepted %s.\n' "${control##*/}" >&2
+              exit 1
+            fi
+            grep -Fx "$expected" "$log"
+            if grep -Fq 'Linux userland qualification complete (' "$log"; then exit 1; fi
+          }
+          control="$RUNNER_TEMP/userland-byte-control"
+          cp -R "$RUNNER_TEMP/userland-fixtures" "$control"
+          cat >>"$control/1.2.4/install.sh" <<'SH'
+          if [ "${1-}" = --uninstall ]; then printf '\000' >>"$HOME/.profile"; fi
+          SH
+          reject_smoke "$control" 'Startup file bytes changed.'
+
+          control="$RUNNER_TEMP/userland-path-control"
+          cp -R "$RUNNER_TEMP/userland-fixtures" "$control"
+          mv "$control/1.2.3/install.sh" "$control/1.2.3/install-original.sh"
+          cat >"$control/1.2.3/install.sh" <<'SH'
+          #!/bin/sh
+          exec /bin/sh "${0%/*}/install-original.sh" --no-modify-path "$@"
+          SH
+          reject_smoke "$control" 'Startup PATH did not select test-tile after 1.2.3.'
+      - name: Exercise Fedora with the declared cmp prerequisite
+        if: matrix.distribution == 'fedora'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -o pipefail
+          docker build --tag tectrun-fedora-smoke - <<DOCKERFILE
+          FROM $IMAGE
+          RUN dnf -q install -y diffutils-3.12-5.fc44 && dnf clean all
+          DOCKERFILE
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/tests/linux-userland.sh,dst=/test.sh,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/userland-fixtures,dst=/fixtures,readonly" \
+            tectrun-fedora-smoke /bin/sh /test.sh smoke /fixtures | tee "$RUNNER_TEMP/fedora-smoke.log"
+          grep -Fx 'Linux userland qualification complete (smoke).' "$RUNNER_TEMP/fedora-smoke.log"
+      - name: Run the POSIX corpus on Alpine BusyBox
+        if: matrix.distribution == 'alpine'
+        run: |
+          set -o pipefail
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/src,readonly" --workdir /src \
+            --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_REVISION="$GITHUB_SHA" \
+            python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b \
+            /bin/sh -ec 'test "$(cat /etc/alpine-release)" = 3.25.1; python -m tests.qualify --posix /bin/sh' |
+            tee "$RUNNER_TEMP/alpine-corpus.log"
+          grep -Ex 'POSIX qualification complete \([1-9][0-9]* cases\)' "$RUNNER_TEMP/alpine-corpus.log"
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+        engine: [desktop, lts, sts]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Build, analyze and exercise the selected Windows host
+        env:
+          TECTRUN_TEST_ENGINE: ${{ matrix.engine }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'fixture'
+          $tools = Join-Path $env:RUNNER_TEMP 'tectrun-tools'
+          $work = Join-Path $env:RUNNER_TEMP 'trq'
+          [void][IO.Directory]::CreateDirectory($work)
+          python -m tests.qualify --install-ruff
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tests.qualify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tectrun build --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $env:GITHUB_SHA --output $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $env:GITHUB_SHA --output $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tests.tools $tools --engine $env:TECTRUN_TEST_ENGINE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:TECTRUN_TEST_MODULES = Join-Path $tools 'modules'
+          Remove-Item -LiteralPath Env:\PSModulePath -ErrorAction SilentlyContinue
+          if ($env:TECTRUN_TEST_ENGINE -eq 'desktop') {
+              $edition = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          } else {
+              $pins = Get-Content -LiteralPath tests/toolchains.json -Raw | ConvertFrom-Json
+              $version = $pins.powershell.($env:TECTRUN_TEST_ENGINE).version
+              $edition = Join-Path $tools "powershell\$version\pwsh.exe"
+              $running = & $edition -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+              if ($LASTEXITCODE -or $running -cne $version) { throw "Expected PowerShell $version, got $running." }
+          }
+          & $edition -NoProfile -Command '$PSVersionTable | Out-Host'
+          & $edition -NoProfile -ExecutionPolicy Bypass -File tests/powershell-check.ps1 -Bundle $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tests.qualify --windows $edition --temp $work --source $env:GITHUB_SHA --disposable-registry
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          $python = (Get-Command python -CommandType Application -TotalCount 1).Source
+          & ./tests/windows-standard.ps1 -DisposableVm -Python $python -Edition @($edition) -SourceRevision $env:GITHUB_SHA
+
+  required:
+    name: Required qualification
+    if: ${{ always() }}
+    needs: [workflow-lint, posix, linux-userlands, windows]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every qualification job to succeed
+        env:
+          WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
+          POSIX: ${{ needs.posix.result }}
+          LINUX_USERLANDS: ${{ needs.linux-userlands.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          printf 'Workflow lint: %s\nPOSIX: %s\nLinux userlands: %s\nWindows: %s\n' \
+            "$WORKFLOW_LINT" "$POSIX" "$LINUX_USERLANDS" "$WINDOWS"
+          [[ "$WORKFLOW_LINT" == success && "$POSIX" == success && "$LINUX_USERLANDS" == success && "$WINDOWS" == success ]]

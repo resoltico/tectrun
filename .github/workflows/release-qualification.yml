@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Release qualification
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      qualified_run_id:
+        description: Successful fresh release qualification run for this tag
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Verify the tagged Tectrun source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind qualification to an existing tag on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" ]]; then
+            echo 'Run release qualification on an existing version tag.' >&2
+            exit 1
+          fi
+          if ! tagged_sha=$(git rev-parse --verify "$GITHUB_REF^{commit}"); then
+            echo 'The selected tag must resolve to a commit.' >&2
+            exit 1
+          fi
+          checkout_sha=$(git rev-parse --verify HEAD)
+          if [[ "$tagged_sha" != "$GITHUB_SHA" || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ||
+                "$checkout_sha" != "$GITHUB_SHA" ]]; then
+            echo 'The tag, checkout, and workflow must identify the same commit.' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$tagged_sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
+            echo 'The tag commit must be in the history of the default branch.' >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Validate VERSION and the tagged changelog
+        run: python -m tests.release_qualification notes
+
+  qualification:
+    if: ${{ !inputs.qualified_run_id }}
+    needs: source
+    uses: ./.github/workflows/qualify.yml
+    with:
+      retain_bundles: true
+
+  reuse:
+    name: Reuse qualified bundles
+    if: ${{ inputs.qualified_run_id != '' }}
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Resolve the artifact from a successful fresh run
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFIED_RUN_ID: ${{ inputs.qualified_run_id }}
+        run: python -m tests.release_qualification artifact
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.artifact.outputs.artifact_id }}
+          run-id: ${{ inputs.qualified_run_id }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/qualified-bundles
+      - name: Verify the exact recovered bundles
+        run: |
+          set -euo pipefail
+          bundles="$RUNNER_TEMP/qualified-bundles"
+          python -m tests.release_qualification layout "$bundles"
+          python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$bundles/fixture"
+          python -m tectrun verify --profile examples/minimal-unix.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$bundles/unix-fixture"

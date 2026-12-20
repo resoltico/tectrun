@@ -1,0 +1,44 @@
+{
+  "shellcheck": {
+    "version": "0.12.0",
+    "checksums": {
+      "darwin-aarch64": "4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a",
+      "darwin-x86_64": "31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a",
+      "linux-aarch64": "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491",
+      "linux-x86_64": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+    }
+  },
+  "shfmt": {
+    "version": "3.15.0",
+    "checksums": {
+      "darwin-aarch64": "f47c095e05b61181986ae2043ff5025b6b7232ac194a75f519ab3f8e364653a9",
+      "darwin-x86_64": "443074cbeda9421d3733e33f2600f918f92a0e3386dfd012379a7c933f06e89d",
+      "linux-aarch64": "80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a",
+      "linux-x86_64": "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41"
+    }
+  },
+  "Pester": {
+    "version": "5.7.1",
+    "sha256": "4a27904c6814a5fbe4758f8e49861f6a1994aee77b71165a5c43c0371ba6c580"
+  },
+  "PSScriptAnalyzer": {
+    "version": "1.25.0",
+    "sha256": "14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60"
+  },
+  "powershell": {
+    "lts": {
+      "version": "7.6.11",
+      "checksums": {
+        "aarch64": "ae726960c8259f5423cae95a2043c45550320077f4f24df5d75affc5f4d1e268",
+        "x86_64": "6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a"
+      }
+    },
+    "sts": {
+      "version": "7.7.1",
+      "checksums": {
+        "aarch64": "b0717912547d5ec7c1cf02ab61543fe1034ac6d1e91a4bba96d317cab5b9fe42",
+        "x86_64": "8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48"
+      }
+    }
+  }
+}

@@ -1,0 +1,261 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+"""Portable renderer and exact-bundle checks."""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import patch
+
+from tectrun import publish as publishing
+from tectrun import render
+from tectrun.profile import release_version
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.profile = self.root / "tectrun.toml"
+        example = render.ROOT / "examples/minimal-unix.toml"
+        self.original = example.read_text(encoding="utf-8")
+        self.profile.write_text(self.original, encoding="utf-8")
+        self.args = (self.profile, "v1.2.3", "a" * 40, "b" * 40)
+
+    def test_examples_render_and_bytes_verify(self) -> None:
+        for profile in (self.profile, render.ROOT / "examples/versioned-rooted.toml"):
+            with self.subTest(profile=profile.name):
+                files = render.bundle(profile, *self.args[1:])
+                self.assertEqual(files, render.bundle(profile, *self.args[1:]))
+                meta = json.loads(files["bundle.json"])
+                self.assertEqual(meta["tectrun_version"], render.tectrun_version())
+                self.assertEqual(meta["product_tag"], "v1.2.3")
+                self.assertEqual(meta["product_source_revision"], "a" * 40)
+                self.assertEqual(meta["tectrun_source_revision"], "b" * 40)
+                self.assertEqual(meta["profile_sha256"], sha256(profile.read_bytes()).hexdigest())
+                self.assertEqual(set(meta["artifacts"]), set(files) - {"bundle.json"})
+                for name, digest in meta["artifacts"].items():
+                    self.assertEqual(digest, sha256(files[name]).hexdigest())
+                    self.assertEqual(files[name].count(b"# BEGIN GENERATED SETTINGS\n"), 1)
+                    self.assertEqual(files[name].count(b"# END GENERATED SETTINGS\n"), 1)
+                    self.assertNotIn(b"\r", files[name])
+                    self.assertTrue(
+                        files[name].startswith(b"#!/bin/sh\n" if name.endswith(".sh") else b"\xef\xbb\xbf")
+                    )
+                out = self.root / profile.stem
+                publishing.publish(out, files)
+                render.verify(out, files)
+                (out / "install.sh").write_bytes(files["install.sh"] + b"\n")
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    render.verify(out, files)
+                with self.assertRaisesRegex(FileExistsError, "already exists"):
+                    publishing.publish(out, files)
+
+    def test_invalid_profiles(self) -> None:
+        replacements = (
+            ("schema_version = 1", "schema_version = true"),
+            ("schema_version = 1", "schema_version = 1\nschema_version = 1"),
+            ("schema_version = 1", "schema_version = 1\ninclude = 'other.toml'"),
+            ('name = "Test Tile"', "name = 2026-01-01"),
+            ('name = "Test Tile"', 'name = "unsafe\\u000a#requires"'),
+            ('name = "Test Tile"', ""),
+            ('id = "test-tile"', 'id = "Test-Tile"'),
+            ('command = "test-tile"', 'command = "-test"'),
+            ('command = "test-tile"', 'command = "AUX"'),
+            ('os = "linux"', 'os = "freebsd"'),
+            ('arch = "aarch64"', 'arch = "amd64"'),
+            ('asset = "test-tile-linux-aarch64.tar.gz"', 'asset = "{root}.tar.gz"'),
+            ('executable = "test-tile"', 'executable = "../test-tile"'),
+            ('executable = "test-tile"', 'executable = "test-tile"\nlegal_files = ["Test-Tile"]'),
+            ('executable = "test-tile"', 'executable = "test-tile"\nlegal_files = [false]'),
+            ('environment_prefix = "TEST_TILE"', 'environment_prefix = "bad-prefix"'),
+            ('repository = "example/test-tile"', 'repository = "example/test-tile?x=y"'),
+            ('checksum_manifest = "checksums.txt"', 'checksum_manifest = "install.ps1"'),
+        )
+        for before, after in replacements:
+            with self.subTest(after=after):
+                edited = self.original.replace(before, after)
+                self.assertNotEqual(edited, self.original)
+                self.profile.write_text(edited, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    render.bundle(*self.args)
+        row = "[[targets]]" + self.original.split("[[targets]]")[1]
+        for extra in (
+            row,
+            row.replace('os = "linux"', 'os = "macos"'),
+            row.replace('os = "linux"', 'os = "windows"').replace(".tar.gz", ".zip"),
+        ):
+            self.profile.write_text(self.original + "\n" + extra)
+            with self.assertRaises(ValueError):
+                render.bundle(*self.args)
+        self.profile.write_bytes(b"x" * 65537)
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            render.bundle(*self.args)
+        self.profile.unlink()
+        with self.assertRaises(FileNotFoundError):
+            render.bundle(*self.args)
+
+    def test_release_identity_refusals(self) -> None:
+        for tag in (
+            "1.2.3",
+            "v01.2.3",
+            "v1.2.3\njunk",
+            "v1.2.3\r",
+            "v1.2.3-beta",
+            "v1.2.3+build",
+            "v1234567890.2.3",
+        ):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release_version(tag)
+        with self.assertRaises(ValueError):
+            render.bundle(self.profile, "v1.2.3", "unknown", "b" * 40)
+
+    def test_failed_second_write_preserves_previous_bundle(self) -> None:
+        files = render.bundle(*self.args)
+        qualified = self.root / "qualified"
+        publishing.publish(qualified, files)
+        snapshot = set(self.root.iterdir())
+        real_write = Path.write_bytes
+
+        def interrupted(path: Path, content: bytes) -> int:
+            if path.name == "quick-install.sh":
+                msg = "second artifact denied"
+                raise OSError(msg)
+            return real_write(path, content)
+
+        with (
+            patch.object(Path, "write_bytes", interrupted),
+            self.assertRaisesRegex(OSError, "second artifact"),
+        ):
+            publishing.publish(self.root / "new", files)
+        self.assertEqual(set(self.root.iterdir()), snapshot)
+        render.verify(qualified, files)
+
+    def test_bad_fragment_inputs(self) -> None:
+        order = render.ORDERS.copy()
+        subsystem, fragments = order["install.sh"]
+        for invalid in (
+            (*fragments[1:], fragments[0]),
+            tuple(part for part in fragments if part != "settings"),
+            (*fragments, "settings"),
+            (fragments[0], fragments[1], "missing.sh", *fragments[2:]),
+        ):
+            order["install.sh"] = subsystem, invalid
+            with patch.object(render, "ORDERS", order), self.assertRaises((ValueError, FileNotFoundError)):
+                render.bundle(*self.args)
+        real_read = Path.read_bytes
+        for invalid in (
+            b"\xef\xbb\xbf#!/bin/sh\n",
+            b"#!/bin/sh\r\n",
+            b"#!/bin/sh\n# BEGIN GENERATED SETTINGS\n",
+            b"#!/bin/sh\n#!/bin/false\n",
+        ):
+
+            def read(path: Path, invalid: bytes = invalid) -> bytes:
+                return invalid if path.name == "prologue.sh" else real_read(path)
+
+            with patch.object(Path, "read_bytes", read), self.assertRaises(ValueError):
+                render.bundle(*self.args)
+
+    def test_settings_literal_round_trip_posix(self) -> None:
+        if os.name == "nt":
+            self.assertTrue(render.sh_literal("a'b").startswith("'a'"))
+            return
+        value = "Grid’s fixture – ' $ " + chr(96)
+        self.profile.write_text(self.original.replace("Test Tile", value), encoding="utf-8")
+        files = render.bundle(*self.args)
+        path = self.root / "install.sh"
+        path.write_bytes(files["install.sh"])
+        result = subprocess.check_output(["/bin/sh", path, "--help"]).decode("utf-8")
+        self.assertIn(value, result)
+
+    def test_toml_11_multiline_inline_table(self) -> None:
+        self.profile.write_text(
+            """schema_version = 1
+product = {
+    id = "test-tile",
+    name = "Sample #! Widget",
+    command = "test-tile",
+    environment_prefix = "TEST_TILE",
+}
+[release]
+repository = "example/test-tile"
+checksum_manifest = "sha256sums"
+[[targets]]
+os = "linux"
+arch = "aarch64"
+asset = "cli.tar.gz"
+executable = "test-tile"
+""",
+            encoding="utf-8",
+        )
+        files = render.bundle(*self.args)
+        self.assertIn(b"Sample #! Widget", files["install.sh"])
+        if os.name != "nt":
+            path = self.root / "install.sh"
+            path.write_bytes(files["install.sh"])
+            result = subprocess.check_output(["/bin/sh", path, "--help"]).decode("utf-8")
+            self.assertIn("Sample #! Widget", result)
+            self.assertIn("--public requires an explicit --version", result)
+
+    def test_publication_preserves_a_racing_directory(self) -> None:
+        output = self.root / "new"
+        real_rename = publishing.rename_exclusive
+        created = []
+
+        def collide(stage: Path, destination: Path) -> None:
+            destination.mkdir()
+            created.append(destination.stat())
+            real_rename(stage, destination)
+
+        with patch.object(publishing, "rename_exclusive", collide), self.assertRaises(FileExistsError):
+            publishing.publish(output, {"first": b"one", "second": b"two"})
+        self.assertTrue(os.path.samestat(output.stat(), created[0]))
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertEqual(set(self.root.iterdir()), {output, self.profile})
+
+    def test_exact_target_pairs_accept_sparse_profiles(self) -> None:
+        for system in ("macos", "linux", "windows"):
+            for arch in ("x86_64", "aarch64"):
+                with self.subTest(system=system, arch=arch):
+                    profile = self.original.replace('os = "linux"', f'os = "{system}"')
+                    profile = profile.replace('arch = "aarch64"', f'arch = "{arch}"')
+                    if system == "windows":
+                        profile = (
+                            profile.replace(
+                                "[release]",
+                                'windows_folder = "Sample Tools"\n\n[release]',
+                            )
+                            .replace(".tar.gz", ".zip")
+                            .replace(
+                                'executable = "test-tile"',
+                                'executable = "test-tile.exe"',
+                            )
+                        )
+                    self.profile.write_text(profile, encoding="utf-8")
+                    files = render.bundle(*self.args)
+                    metadata = json.loads(files["bundle.json"])
+                    self.assertEqual(metadata["profile_schema_version"], 1)
+                    if system == "windows":
+                        self.assertIn(f"{arch} = @{{", files["install.ps1"].decode("utf-8-sig"))
+                        self.assertNotIn(b"linux:", files["install.sh"])
+                    else:
+                        self.assertIn(f"{system}:{arch})".encode("ascii"), files["install.sh"])
+                        self.assertNotIn(f"{arch} = @{{", files["install.ps1"].decode("utf-8-sig"))
+
+    def test_target_pair_refuses_near_matches_and_wrong_types(self) -> None:
+        for source, replacement in (
+            ('os = "linux"', 'os = "Linux"'),
+            ('arch = "aarch64"', 'arch = "aarch64 "'),
+            ('arch = "aarch64"', 'arch = ["aarch64"]'),
+            ('os = "linux"', "os = true"),
+        ):
+            with self.subTest(replacement=replacement):
+                self.profile.write_text(self.original.replace(source, replacement), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "unsupported target OS and architecture"):
+                    render.bundle(*self.args)

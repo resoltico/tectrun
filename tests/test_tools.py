@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+"""Exercise the Windows qualification tool layout without network dependencies."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from tests import tools
+
+_PINS = json.loads(Path(__file__).with_name("toolchains.json").read_text(encoding="utf-8"))
+
+
+class ToolSetupTests(unittest.TestCase):
+    def test_both_windows_architectures_have_distinct_verified_engine_destinations(self) -> None:
+        for machine, architecture, upstream in (("ARM64", "aarch64", "arm64"), ("AMD64", "x86_64", "x64")):
+            with self.subTest(machine=machine), tempfile.TemporaryDirectory() as directory:
+                self._verify_windows_setup(Path(directory), machine, architecture, upstream)
+
+    def test_desktop_setup_installs_modules_without_a_core_engine(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(tools.platform, "system", return_value="Windows"),
+            patch.object(tools.platform, "machine", return_value="AMD64"),
+            patch.object(tools, "_fetch", side_effect=self._fixture_zip) as download,
+        ):
+            output = Path(directory)
+            tools.install(output, engine="desktop")
+            self.assertEqual(download.call_count, 2)
+            self.assertFalse((output / "powershell").exists())
+
+    def _verify_windows_setup(self, output: Path, machine: str, architecture: str, upstream: str) -> None:
+        with (
+            patch.object(tools.platform, "system", return_value="Windows"),
+            patch.object(tools.platform, "machine", return_value=machine),
+            patch.object(tools, "_fetch", side_effect=self._fixture_zip) as download,
+        ):
+            tools.install(output)
+            fetched = {call.args[:2] for call in download.call_args_list}
+        self.assertEqual(download.call_count, 4)
+        for pin in _PINS["powershell"].values():
+            version = pin["version"]
+            file = f"PowerShell-{version}-win-{upstream}.zip"
+            url = f"https://github.com/PowerShell/PowerShell/releases/download/v{version}/{file}"
+            self.assertIn((url, pin["checksums"][architecture]), fetched)
+            self.assertEqual((output / "powershell" / version / "pwsh.exe").read_text(encoding="utf-8"), url)
+
+    @staticmethod
+    def _fixture_zip(url: str, _digest: str, archive: Path) -> None:
+        with ZipFile(archive, "w") as fixture:
+            fixture.writestr("pwsh.exe", url)

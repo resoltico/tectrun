@@ -1,0 +1,176 @@
+# Qualification
+
+Run the commands from the Tectrun checkout root. Use Git and the exact CPython release in [.python-version](.python-version), which the hosted workflow uses for setup. The builder and tests use the same interpreter and TOML 1.1 grammar. The generated runtime artifacts use native tools.
+
+## GitHub checks
+
+| Check | Purpose |
+|---|---|
+| [Qualification](.github/workflows/qualify.yml) | Runs on pull requests, branch pushes, pushes of tags outside the `v*` filter, and manual dispatch. The pinned workflow linter checks GitHub Actions syntax and job references. Native and container jobs exercise the installer behavior. A newer run for the same pull request cancels the superseded run. |
+| [Release qualification](.github/workflows/release-qualification.yml) | Runs when a `v*` tag is pushed or manually selected. It checks the tag and either runs Qualification on that exact source commit or verifies bundles from an eligible prior run. The tests use synthetic product releases. |
+| [Dependabot](.github/dependabot.yml) | Opens grouped weekly updates for GitHub Actions pins. Python and the native test tool pins are maintained separately. |
+
+Use **Required qualification** as the pull-request status check when configuring branch protection. It succeeds only when workflow lint, POSIX, Linux userlands, and Windows all report success.
+
+When changing CPython, update both [`.python-version`](.python-version) and the tag and digest of the Alpine Python image in [Qualification](.github/workflows/qualify.yml).
+
+## Qualify a Tectrun source tag
+
+Release qualification runs when a version tag is pushed. The tag must be stable, match [`VERSION`](VERSION), and point to a commit on the default branch’s history. The tagged commit must contain both workflow files and a `CHANGELOG.md` with one section headed `## [X.Y.Z] - YYYY-MM-DD` for that version. The section needs at least one release-note bullet outside a code fence. Once the workflow has run and is present on the default branch, use the GitHub CLI to rerun an existing tag. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+
+~~~sh
+gh workflow run release-qualification.yml --ref v0.1.0
+~~~
+
+Replace the example tag with the source tag you intend to qualify. Review **Required qualification** in the resulting run. The workflow uses read-only repository access. Use [the product integration guide](RELEASE.md) for a downstream product’s release.
+
+### Reuse bundles from a qualified run
+
+A fresh release qualification retains the Windows and Unix fixture bundles from its Ubuntu x86-64 job as a GitHub Actions artifact. These bundles support qualification and are separate from product release assets.
+
+To reuse the bundles, take the numeric run ID from the URL of a successful fresh **Release qualification** run for the same tag. Replace the example tag and run ID below.
+
+~~~sh
+gh workflow run release-qualification.yml --ref v0.1.0 -f qualified_run_id=123456789
+~~~
+
+Review **Reuse qualified bundles** in the resulting run. It requires the same source commit and repository, a successful **Required qualification** job in the selected run’s latest attempt, and that attempt’s unexpired artifact. It downloads by artifact ID, checks the download digest, and verifies both bundles against the tagged checkout. If the artifact is missing or expired, dispatch without a run ID to qualify fresh bundles.
+
+## Local setup
+
+Install Ruff into a virtual environment using the pinned interpreter. On macOS or Linux, start a dedicated `sh -e` session in the checkout and run the setup and platform commands in that same session. An unexpected command failure ends the run. On Windows, use the same PowerShell session for setup and qualification.
+
+~~~sh
+qualification_env=$(mktemp -d)
+python3 -m venv "$qualification_env"
+. "$qualification_env/bin/activate"
+python -m tests.qualify --install-ruff
+python -m tests.qualify
+~~~
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$qualificationEnv = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$qualificationBasePython = (Get-Command python -CommandType Application -TotalCount 1).Source
+& $qualificationBasePython -m venv $qualificationEnv
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$python = Join-Path $qualificationEnv 'Scripts\python.exe'
+$env:PATH = (Split-Path $python) + ';' + $env:PATH
+& $python -m tests.qualify --install-ruff
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& $python -m tests.qualify
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+~~~
+
+`tests.qualify` is the qualification entry point. Its default lane runs Ruff checks and formatting over project `.py`, `.pyi` and `.pyw` files, checks negative lint controls, and requires a complete nonempty portable suite. Ruff does not need a writable checkout or cache. Set `PYTHONDONTWRITEBYTECODE=1` if you also want Python to avoid attempting bytecode-cache writes. `python -m unittest discover` runs the portable tests without the lint gate. Select a native lane explicitly with `--posix SHELL` or `--windows POWERSHELL --disposable-registry`.
+
+Ruff’s pin, `py315` target, `ALL` rule selection and exceptions live in [pyproject.toml](pyproject.toml). The gate rejects nested Ruff configuration and inline lint and formatting bypasses in the files it checks. ShellCheck checks the generated scripts and both shell harnesses. shfmt checks the POSIX fragments and both shell harnesses. PowerShell compatibility checks and the console-output exception are in [PSScriptAnalyzerSettings.psd1](tests/PSScriptAnalyzerSettings.psd1). The [remaining tool pins](tests/toolchains.json) cover ShellCheck, shfmt, PSScriptAnalyzer, Pester and both PowerShell 7 test engines.
+
+ShellCheck is GPL-3.0. PowerShell, Ruff and PSScriptAnalyzer use the MIT license. CPython uses the PSF terms. shfmt is BSD-3-Clause and Pester is Apache-2.0. Tectrun obtains these tools separately. [shfmt license](https://github.com/mvdan/sh/blob/v3.15.0/LICENSE) · [Pester license](https://github.com/pester/Pester/blob/5.7.1/LICENSE)
+
+## macOS and Linux
+
+Run the reference checks from the checkout using the environment set up above. This recipe requires `/bin/bash` and, on Linux, `/bin/dash`. The native suite uses `/bin/sh` for its fixture scripts and searches its fixture directory, `/usr/bin`, and `/bin` for commands. The [POSIX runtime tools](RELEASE.md#posix-runtime-requirements), including `setsid` on Linux, must be available in those system directories. On other Linux environments with that tool layout, use `python -m tests.qualify --posix SHELL` with the full path to an installed POSIX shell. The dedicated container lanes below cover stock Alpine and Fedora.
+
+~~~sh
+work=$(mktemp -d)
+revision=$(git rev-parse HEAD)
+python -m tests.tools "$work/tools"
+for profile in minimal-unix versioned-rooted; do
+  output="$work/$profile"
+  python -m tectrun build --profile "examples/$profile.toml" \
+    --tag v1.2.3 --product-revision "$revision" --output "$output"
+  python -m tectrun verify --profile "examples/$profile.toml" \
+    --tag v1.2.3 --product-revision "$revision" --output "$output"
+  "$work/tools/shellcheck" --shell=sh "$output"/*.sh
+  for script in "$output"/*.sh; do /bin/sh -n "$script"; done
+done
+"$work/tools/shellcheck" --shell=bash tests/posix-lane.sh
+"$work/tools/shellcheck" --shell=sh tests/linux-userland.sh
+"$work/tools/shfmt" -ln posix -i 4 -ci -d posix/
+"$work/tools/shfmt" -ln bash -i 4 -ci -d tests/posix-lane.sh
+"$work/tools/shfmt" -ln posix -i 4 -ci -d tests/linux-userland.sh
+test_shell=/bin/sh
+if [ "$(uname -s)" = Linux ]; then test_shell=/bin/dash; fi
+export TECTRUN_TEST_REVISION="$revision"
+/bin/bash tests/posix-lane.sh "$test_shell" python
+/bin/bash tests/posix-lane.sh /bin/bash python
+if /bin/bash tests/posix-lane.sh /bin/bash /usr/bin/true; then
+  printf '%s\n' 'The harness accepted a premature successful exit.' >&2
+  false
+fi
+~~~
+
+The Bash harness requires a completion marker. The final control must reject an interpreter that exits zero without running the corpus. Tests build and verify manifest-bound bundles in a temporary directory, isolate HOME and inject controlled public transfer outcomes through fixture curl.
+
+### Linux distribution coverage
+
+| Environment | Scope |
+|---|---|
+| Ubuntu 24.04, x86-64 and ARM64 | Full POSIX corpus under dash and Bash. |
+| Alpine 3.25.1, ARM64 | Stock BusyBox userland smoke and full POSIX corpus in the pinned CPython image for Alpine. |
+| Fedora 44, ARM64 | Stock-image refusal for missing `cmp`, followed by install, update, PATH restoration and offline uninstall with the runtime prerequisite provided. |
+
+The [Linux userland workflow](.github/workflows/qualify.yml) pins the container images. It builds and verifies the fixture bundles on the host. The unprivileged userland smoke runs without a network or a Python test setup inside the stock image. After each install or update, a fresh shell sources the fixture startup file and checks that PATH selects the installed command. The Fedora refusal must report the missing command and leave the install directory absent. Both the refusal and the full lifecycle verify the original startup file byte for byte using its digest. The Alpine controls suppress PATH setup on the first install or append a NUL after uninstall. Neither can emit a completion marker. The scenarios cover the container userspace and synthetic releases. Qualify the exact downstream executable and any host policy relevant to that product separately. See [Linux compatibility](RELEASE.md#linux-compatibility).
+
+## Windows
+
+Run the native suite only in a disposable Windows account or VM. The suite edits that account’s user PATH and restores the original raw value. Use a short writable test root to keep ordinary paths separate from overlong component and aggregate path cases. The .NET Framework command-line C# compiler builds the fixture executables.
+
+The Windows matrix uses inbox 5.1, the 7.6.11 LTS ZIP, and the 7.7.1 STS ZIP. Each PowerShell 7 ZIP is extracted into its own versioned directory. The pinned Windows ZIP engines include the fixes in the [December servicing advisory](https://github.com/PowerShell/Announcements/blob/main/pwsh/2026/12/CVE-2026-142659.md). The static PowerShell 7.0 analyzer profile checks syntax and command compatibility. The native ZIP lanes exercise the named engine versions and do not qualify MSIX packaging or execution.
+
+The analyzer invocation uses CI’s process-scoped policy for the reviewed qualification script in a disposable environment. Follow your organization’s execution policy. If the test directory would be too long, set `$work` to a short location before creating it. If you plan to use the standard-user launcher, choose a location its account can read and traverse for the engine binaries. [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+
+~~~powershell
+$work = Join-Path ([IO.Path]::GetTempPath()) ('trq-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$null = New-Item -ItemType Directory -Path $work
+$tools = Join-Path $work 'tools'
+$fixture = Join-Path $work 'fixture'
+$native = Join-Path $work 'native'
+$null = New-Item -ItemType Directory -Path $native
+python -m tests.tools $tools
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$revision = git rev-parse HEAD
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+python -m tectrun build --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $revision --output $fixture
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $revision --output $fixture
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$env:TECTRUN_TEST_MODULES = Join-Path $tools 'modules'
+Remove-Item -LiteralPath Env:\PSModulePath -ErrorAction SilentlyContinue
+$desktop = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$pins = Get-Content -LiteralPath tests/toolchains.json -Raw | ConvertFrom-Json
+$editions = @($desktop) + @(
+  foreach ($pin in $pins.powershell.PSObject.Properties.Value) {
+    Join-Path $tools "powershell\$($pin.version)\pwsh.exe"
+  }
+)
+foreach ($edition in $editions) {
+  & $edition -NoProfile -ExecutionPolicy Bypass -File .\tests\powershell-check.ps1 -Bundle $fixture
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  python -m tests.qualify --windows $edition --temp $native --source $revision --disposable-registry
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+~~~
+
+Run the standard-user cases in addition to the full native suite. They cover ACL denial, long-path behavior, interrupted uninstall and failed rollback. When signed in under a disposable standard account, run each `tests.qualify --windows` command again with `--standard-user` to select this subset. To launch a separate standard account from an elevated process in a disposable VM, use the command below. The base CPython executable and all PowerShell executables must be readable and executable by the separate account. The worker checks its restricted token and must return a completion record.
+
+~~~powershell
+.\tests\windows-standard.ps1 -DisposableVm -Python $qualificationBasePython -Edition $editions -SourceRevision $revision
+~~~
+
+## Acceptance evidence
+
+| Area | Enforced cases | Evidence limits |
+|---|---|---|
+| Profile | Exact types and names, bounded input, TOML 1.1, quote round trips and literal `#!` in installer help. | The pinned CPython parser defines the accepted grammar. |
+| Bundle | Fragment and encoding rejection, deterministic bytes, exact inventory, staging-write failure and concurrent output creation at publication. | The build filesystem must support atomic no-replace directory rename. |
+| Quick Install | Pinned selection, bad selectors, failed and partial transfers, invalid digests, public overrides, Windows child startup failure, retry retention, cleanup denial and console Ctrl+C. | Fixture transport. Check an actual exact-tag release separately. |
+| Payload | Version and asset checks, flat and rooted archives, duplicate and irregular members, and missing legal files. POSIX cases cover timeout and interruption of the version probe and its foreground helper, with preserved install state. The timeout case also verifies that an unrelated process in the caller’s group survives. | POSIX cleanup covers the probe’s process group. Record the test architecture and shell. |
+| Ownership | Shared paths, aliases, locks, stale POSIX state, moved receipts, unrelated data and unmanaged backups. | Windows needs native file and registry tests. |
+| Update | Live Windows process retirement, byte identity, second-update refusal, path casing and cleanup after the child exits. | Standard-user cases separately exercise overlong components, native aggregate path behavior and ACLs. |
+| Activation and uninstall | POSIX move failure, uninstall interruption and failed rollback. Windows receipt-move denial, termination between moves and commit, failed rollback with a concurrent file, retained evidence and verified retry. Offline uninstall on both. | Fault cases use disposable systems and stop the actual generated installer at an observed filesystem move boundary. |
+| PATH | POSIX aliases, edited and duplicate entries, shared directories and unsupported delimiters. Windows raw registry values and types, expansion, a missing value and duplicates. | Windows registry cases require a disposable account. |
+| Qualification | Exact staged bytes, pinned lint and syntax checks, and rejected empty, skipped or premature completion. | Record native, emulated, hosted and published-byte results separately. |
+
+A canceled, skipped or undiscovered required case does not qualify a release. Record runner, architecture, PowerShell edition, count and the artifact identity for each successful run.

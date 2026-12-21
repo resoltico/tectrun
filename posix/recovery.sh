@@ -214,8 +214,18 @@ rollback() {
         stage=''
     fi
 }
+owned_destination_is_empty() {
+    [ ! -h "${install_dir}" ] || return 1
+    [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ] || return 1
+    [ -r "${install_dir}" ] && [ -x "${install_dir}" ] || return 1
+    for remaining_entry in "${install_dir}"/* "${install_dir}"/.[!.]* "${install_dir}"/..?*; do
+        if [ -e "${remaining_entry}" ] || [ -h "${remaining_entry}" ]; then return 1; fi
+    done
+    return 0
+}
 cleanup() {
     cleanup_status=$1
+    cleanup_failed=0
     cleaning=1
     trap '' INT TERM HUP PIPE USR1 USR2
     trap - 0
@@ -239,26 +249,30 @@ cleanup() {
         stage=''
     fi
     if [ -n "${stage}" ] && ! rm -rf "${stage}"; then
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-transaction-cleanup-files "${stage}"
     fi
     if [ "${path_locked}" = 1 ]; then rmdir "${path_lock}" || {
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-path-lock "${path_lock}"
     }; fi
     if [ "${locked}" = 1 ] && [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then rmdir "${lock}" || {
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-installer-lock "${lock}"
     }; fi
     if [ -n "${tmp}" ] && ! rm -rf "${tmp}"; then
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn temporary-files-retained "${tmp}"
     fi
     if [ "${remove_created_dir:-0}" = 1 ] &&
         [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then
-        rmdir "${install_dir}" 2>/dev/null || :
+        if ! rmdir "${install_dir}" 2>/dev/null && owned_destination_is_empty; then
+            cleanup_failed=1
+            warn could-not-remove-owned-directory "${install_dir}"
+        fi
     fi
-    if [ "${cleanup_status}" != 0 ]; then
+    if [ "${cleanup_failed}" = 1 ]; then
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
         case "${committed_action}" in
             install) warn install-active-cleanup-incomplete "${binary}" ;;
             uninstall) warn uninstall-committed-cleanup-incomplete "${binary}" ;;

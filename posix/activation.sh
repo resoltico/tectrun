@@ -134,12 +134,13 @@ uninstall() {
     if [ "${binary_present}" = 1 ]; then activation_move uninstall-binary could-not-stage-the-owned-executable "${binary}" "${binary}" "${stage}/previous-binary"; fi
     activation_move uninstall-state could-not-stage-installer-ownership-for "${state}" "${state}" "${stage}/previous-state"
     # One assignment command is the commit point for files and PATH together.
-    uninstall_transition=0 rewrite_owned=0 committed_action=uninstall
+    remove_destination=0
+    if [ "${shared}" = 0 ]; then remove_destination=${created_dir}; fi
+    uninstall_transition=0 rewrite_owned=0 committed_action=uninstall remove_created_dir=${remove_destination}
     if [ "${modify_path}" = 0 ] || [ "${shared}" = 1 ]; then
         report_retained_startup_paths "${stage}/previous-state"
     fi
     if [ "${modify_path}" = 1 ] && [ "${shared}" = 0 ]; then report_startup_removals; fi
-    remove_created_dir=${created_dir}
     cleanup 0
     if [ "${path_left_for_review}" = 1 ]; then say retained-path-after-uninstall; fi
     say has-been-uninstalled "${product_name}"

@@ -978,6 +978,58 @@ class WindowsTests(unittest.TestCase):
         self.assertFalse(pending.exists())
         self.assertFalse(self.dest.exists())
 
+    def test_saved_uninstall_empty_stage_denial_has_a_manual_recovery(self) -> None:
+        self.install()
+        pending = self.dest / ".sample-install-removing-created"
+        command, env, marker = self._fault_command("stage-cleanup")
+        child = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            until = time.monotonic() + 15
+            while not marker.exists() and child.poll() is None and time.monotonic() < until:
+                time.sleep(0.1)
+            self.assertTrue(marker.exists())
+            (stage,) = self.dest.glob(".sample-stage-*")
+            self.assertEqual(list(stage.iterdir()), [])
+            receipt = (pending / "receipt.json").read_bytes()
+            self._change_acl(self.dest, "(DC)")
+            try:
+                self._change_acl(stage, "(DE)")
+                try:
+                    marker.with_suffix(".release").touch()
+                    stdout, stderr = child.communicate(timeout=30)
+                    state = "removed" if not self.program.exists() and not self.receipt.exists() else "active"
+                    self.assertEqual(
+                        (child.returncode == 0, state), OPERATION_OUTCOMES["uninstall cleanup failed"]
+                    )
+                    self.assertIn(b"was removed. Cleanup is incomplete.", stderr)
+                    self.assertIn(str(stage).encode(), stderr)
+                    self.assertNotIn(b"has been uninstalled.", stdout)
+                    self.assertEqual((pending / "receipt.json").read_bytes(), receipt)
+                finally:
+                    self._change_acl(stage, None)
+            finally:
+                self._change_acl(self.dest, None)
+        finally:
+            marker.with_suffix(".release").touch()
+            if child.poll() is None:
+                child.communicate(timeout=30)
+
+        unexpected = stage / "unexpected.txt"
+        unexpected.write_bytes(b"preserve")
+        output = self.install(VERSIONS[0], "-Uninstall", success=False)
+        self.assertIn(str(stage), output)
+        with self.assertRaises(OSError):
+            stage.rmdir()
+        self.assertEqual(unexpected.read_bytes(), b"preserve")
+        self.assertEqual((pending / "receipt.json").read_bytes(), receipt)
+        unexpected.unlink()
+        stage.rmdir()
+        result = self.install(VERSIONS[0], "-Uninstall")
+        self.assertIn("Finished uninstall cleanup", result)
+        self.assertEqual(
+            (True, "active" if self.dest.exists() else "removed"), OPERATION_OUTCOMES["completed uninstall"]
+        )
+
     def test_saved_install_cleanup_denial_reports_active_receipt(self) -> None:
         script = self.home / VERSIONS[0] / "install.ps1"
         command = self.command(script, "-Public", "-Version", VERSIONS[0], "-NoModifyPath")
@@ -1016,7 +1068,8 @@ class WindowsTests(unittest.TestCase):
             try:
                 output = self.install(VERSIONS[0], "-Uninstall", success=False)
                 self.assertIn("Could not stage the installation record for uninstall", output)
-                self.assertEqual(self.snapshot(), before)
+                state = "previous" if self.snapshot() == before else "changed"
+                self.assertEqual((False, state), OPERATION_OUTCOMES["refused or restored"])
                 self.assertEqual(list(self.dest.glob(".sample-stage-*")), [])
             finally:
                 self._change_acl(self.receipt, None)
@@ -1955,7 +2008,12 @@ class WindowsTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0, failed.stdout)
         directories = self.quick_dirs()
         self.assertEqual(len(directories), 1, directories)
-        saved = next(iter(directories)) / "install.ps1"
+        (retained,) = directories
+        saved = retained / "install.ps1"
+        observed = "active" if list(retained.glob("complete-*")) else "unknown"
+        self.assertEqual((failed.returncode == 0, observed), OPERATION_OUTCOMES["activation unconfirmed"])
+        self.assertEqual(failed.stdout.count(b"Installation was not confirmed"), 1)
+        self.assertNotIn(b"Quick Install could not confirm installation.", failed.stdout)
         self.assertEqual(digest(saved), digest(installer))
         self.assertIn(b"-Public -Version v1.2.3", failed.stdout)
         self.assertIn(b"sample''s $ tools", failed.stdout)
@@ -2045,6 +2103,29 @@ class WindowsTests(unittest.TestCase):
                     shutil.rmtree(path)
             time.sleep(0.1)
         self.assertEqual(self.quick_dirs(), set())
+
+    def test_quick_preserves_presentation_failure_when_active_cleanup_fails(self) -> None:
+        launcher = self.home / VERSIONS[0] / "quick-install.ps1"
+        body = launcher.read_bytes()
+        checkpoint = b"$completed = $true\n        Assert-InstallerPresentation"
+        self.assertEqual(body.count(checkpoint), 1)
+        launcher.write_bytes(
+            body.replace(checkpoint, b"$completed = $true\n        throw 'Fixture presentation failure'")
+        )
+        try:
+            result = self.quick("deny-quick-after-commit")
+            state = "active" if self.program.exists() and self.receipt.exists() else "removed"
+            self.assertEqual(
+                (result.returncode == 0, state), OPERATION_OUTCOMES["install cleanup failed"], result.stdout
+            )
+            self.assertIn(b"Fixture presentation failure", result.stdout)
+            self.assertIn(b"The installation is active.", result.stdout)
+            (retained,) = self.quick_dirs()
+            self.assertIn(str(retained).encode(), result.stdout)
+            self.assertEqual(self.program.read_bytes(), self.fixture[VERSIONS[0]].read_bytes())
+        finally:
+            (self.home / "deny-release").touch()
+            self.clear_denied_quick_files()
 
     def test_cleanup_denial_keeps_primary_download_error(self) -> None:
         try:

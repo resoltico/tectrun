@@ -686,11 +686,10 @@ exit 7
             exec /bin/rm "$@"
             """,
         )
-        success, state = OPERATION_OUTCOMES["uninstall cleanup failed"]
+        success, _ = OPERATION_OUTCOMES["uninstall cleanup failed"]
         result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path", success=success)
-        self.assertEqual(state, "removed")
-        self.assertFalse(self.program.exists())
-        self.assertFalse(self.receipt.exists())
+        state = "removed" if not self.program.exists() and not self.receipt.exists() else "present"
+        self.assertEqual((result.returncode == 0, state), OPERATION_OUTCOMES["uninstall cleanup failed"])
         self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
         self.assertIn("Could not remove transaction cleanup files", result.stderr)
         self.assertNotIn("discarded the installation record", result.stdout)
@@ -698,6 +697,65 @@ exit 7
         [stage] = self.bin.glob(".sample-stage.*")
         self.assertTrue((stage / "previous-state" / "state.sha256").is_file())
         self.assertEqual(self.startup.read_bytes(), profile)
+
+    def test_uninstall_reports_denial_removing_owned_empty_destination(self) -> None:
+        self.invoke()
+        self.fixture_tool(
+            "rmdir",
+            """
+            if [ "$1" = "$SAMPLE_INSTALL_DIR" ]; then exit 91; fi
+            exec /bin/rmdir "$@"
+            """,
+        )
+        result = self.invoke(TAGS[0], "--uninstall", success=False)
+        self.assertEqual(list(self.bin.iterdir()), [])
+        self.assertIn(f"Could not remove the empty installation directory: {self.bin}", result.stderr)
+        self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
+        self.assertNotIn("has been uninstalled", result.stdout)
+        self.assertEqual(self.startup.read_bytes(), self.original)
+        self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+
+    def test_term_after_uninstall_commit_preserves_status_and_finishes_cleanup(self) -> None:
+        scratch = self.root / "uninstall-scratch"
+        scratch.mkdir()
+        pid_file = self.root / "installer-pid"
+        for preexisting in (False, True):
+            with self.subTest(preexisting=preexisting):
+                if preexisting:
+                    self.bin.mkdir()
+                self.invoke()
+                if not (self.tools / "cat").exists():
+                    self.fixture_tool(
+                        "cat",
+                        """
+                        case "$1" in
+                            */previous-state/paths/0.file)
+                                kill -TERM "$(/bin/cat "$FIXTURE_INSTALLER_PID")" ;;
+                        esac
+                        exec /bin/cat "$@"
+                        """,
+                    )
+                env = self.env | {"FIXTURE_INSTALLER_PID": str(pid_file), "TMPDIR": str(scratch)}
+                script = self.root / TAGS[0] / "install.sh"
+                with subprocess.Popen(
+                    [SHELL, script, "--uninstall"],
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as child:
+                    pid_file.write_text(str(child.pid), encoding="ascii")
+                    stdout, stderr = child.communicate(timeout=30)
+                self.assertEqual(child.returncode, 143, stdout + stderr)
+                self.assertNotIn("Cleanup is incomplete", stderr)
+                self.assertEqual(self.bin.exists(), preexisting)
+                if preexisting:
+                    self.assertEqual(list(self.bin.iterdir()), [])
+                self.assertFalse(self.program.exists())
+                self.assertFalse(self.receipt.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+                self.assertEqual(list(scratch.iterdir()), [])
 
     def test_receipt_inventory_refuses_unexpected_members_and_unsupported_schema(self) -> None:
         self.invoke()

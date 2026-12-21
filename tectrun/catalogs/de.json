@@ -61,6 +61,7 @@
     "could-not-read-startup-file": ["e147669c00c9d5998341005e7f49dc7739fa6799a9eeddbc70800d1bf595ffd6", "Startdatei kann nicht gelesen werden: {file}"],
     "could-not-recheck-startup-file-before": ["830ea2ea88d20a8f0f93f0b758d66e96dc32ff4c12610a304114b7ef1ef49626", "Die Startdatei konnte vor dem Hinzufügen des PATH-Eintrags nicht erneut geprüft werden: {file}"],
     "could-not-remove-installer-lock": ["0c2542a593eab16e0858674fa1e9e44d0e3ce0b2acd355110f154afae38df07a", "Kann nicht entfernen Installator Lock: {lock}"],
+    "could-not-remove-owned-directory": ["702d3221471730483013554119be3399f18614fecaf5a20490581c6c93719e49", "Das leere Installationsverzeichnis konnte nicht entfernt werden: {path}."],
     "could-not-remove-owned-path-entry": ["e5df63a6a184beb2dc57b60e331160bd329d66db61808f2ffbba87b296ace2cc", "Der von dieser Installation hinzugefügte PATH-Eintrag konnte nicht aus {file} entfernt werden."],
     "could-not-remove-path-lock": ["8513ff9040b5842031146ceae7761628d59dc773ebd08b602f3d2c7db9fd393c", "Kann nicht PATH Lock entfernen: {path_lock}"],
     "could-not-remove-transaction-cleanup-files": ["0de0fb4aecdffebe0f4b25e01ed56e7cf62047c1490cd1232d7f1fe34547b3c7", "Die Dateien zur Bereinigung des Vorgangs in {stage} konnten nicht entfernt werden. Prüfen Sie die verbliebenen verwalteten Dateien vor einem neuen Versuch."],

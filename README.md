@@ -70,6 +70,8 @@ sh ./install.sh --uninstall
 .\install.ps1 -Uninstall
 ~~~
 
+Uninstall accepts the install directory and the PATH opt-out. Omit the explicit version, unmanaged-replacement and public-install options. Any version inherited through the product’s `*_VERSION` variable is ignored.
+
 Use the explicit uninstall switch. Clear `*_UNINSTALL=1` if it is set. Admission requires a compatible installation record that matches the product, command and install location, and resolution of pending recovery. The product version printed by the saved script can differ from the installed version if those checks pass.
 
 A shared installation directory, PATH opt-out or a missing, edited or ambiguous entry can leave PATH configuration unchanged. Successful uninstall discards the installation record, so a later uninstall cannot clean up a retained entry. Before editing PATH manually, confirm that no other command needs the directory. On POSIX, inspect the current startup file and remove a line only if it matches exactly once and you can attribute it to this installation using its Tectrun marker. On Windows, inspect the current account’s user PATH and verify the exact directory segment. Leave duplicate, edited or otherwise ambiguous entries in place. These steps apply only to the startup files or user PATH involved in the installation.

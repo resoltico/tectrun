@@ -61,6 +61,7 @@
     "could-not-read-startup-file": ["e147669c00c9d5998341005e7f49dc7739fa6799a9eeddbc70800d1bf595ffd6", "لا أستطيع قراءة ملف بدء التشغيل: {file}"],
     "could-not-recheck-startup-file-before": ["830ea2ea88d20a8f0f93f0b758d66e96dc32ff4c12610a304114b7ef1ef49626", "تعذّرت إعادة فحص ملف بدء التشغيل قبل إضافة إدخال إلى PATH: {file}"],
     "could-not-remove-installer-lock": ["0c2542a593eab16e0858674fa1e9e44d0e3ce0b2acd355110f154afae38df07a", "لا يمكن إزالة قفل التثبيت: {lock}"],
+    "could-not-remove-owned-directory": ["702d3221471730483013554119be3399f18614fecaf5a20490581c6c93719e49", "تعذّرت إزالة دليل التثبيت الفارغ: {path}."],
     "could-not-remove-owned-path-entry": ["e5df63a6a184beb2dc57b60e331160bd329d66db61808f2ffbba87b296ace2cc", "تعذّرت إزالة إدخال PATH الذي أضافه هذا التثبيت من {file}."],
     "could-not-remove-path-lock": ["8513ff9040b5842031146ceae7761628d59dc773ebd08b602f3d2c7db9fd393c", "لا يمكن إزالة قفل PATH: {path_lock}"],
     "could-not-remove-transaction-cleanup-files": ["0de0fb4aecdffebe0f4b25e01ed56e7cf62047c1490cd1232d7f1fe34547b3c7", "تعذّر حذف ملفات تنظيف العملية في {stage}. افحص الملفات المُدارة المتبقية قبل إعادة المحاولة."],

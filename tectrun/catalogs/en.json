@@ -51,6 +51,7 @@
     "installer-failed": {"arguments": ["detail"], "text": "Installer failed: {detail}"}
   },
   "posix-install": {
+    "could-not-remove-owned-directory": {"arguments": ["path"], "text": "Could not remove the empty installation directory: {path}."},
     "startup-file-preserved-after-removal": {"arguments": ["file"], "text": "Kept installer-created startup file {file} after removing the PATH entry. It may now be empty."},
     "startup-entry-no-longer-matches": {"arguments": ["file", "directory", "marker"], "text": "Left {file} unchanged because the recorded PATH line could not be matched uniquely. Review the file if it still adds {directory} ({marker})."},
     "a-colon-cannot-be-represented-in": {"arguments": [], "text": "A colon cannot be represented in PATH; startup files left unchanged."},

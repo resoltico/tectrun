@@ -61,6 +61,7 @@
     "could-not-read-startup-file": ["e147669c00c9d5998341005e7f49dc7739fa6799a9eeddbc70800d1bf595ffd6", "無法閱讀初創檔案:{file}"],
     "could-not-recheck-startup-file-before": ["830ea2ea88d20a8f0f93f0b758d66e96dc32ff4c12610a304114b7ef1ef49626", "新增 PATH 項目前，無法重新檢查啟動檔：{file}"],
     "could-not-remove-installer-lock": ["0c2542a593eab16e0858674fa1e9e44d0e3ce0b2acd355110f154afae38df07a", "不能移除安裝鎖:{lock}"],
+    "could-not-remove-owned-directory": ["702d3221471730483013554119be3399f18614fecaf5a20490581c6c93719e49", "無法刪除空的安裝目錄：{path}。"],
     "could-not-remove-owned-path-entry": ["e5df63a6a184beb2dc57b60e331160bd329d66db61808f2ffbba87b296ace2cc", "無法從 {file} 中移除此安裝加入的 PATH 項目。"],
     "could-not-remove-path-lock": ["8513ff9040b5842031146ceae7761628d59dc773ebd08b602f3d2c7db9fd393c", "不能移除PATH鎖:{path_lock}"],
     "could-not-remove-transaction-cleanup-files": ["0de0fb4aecdffebe0f4b25e01ed56e7cf62047c1490cd1232d7f1fe34547b3c7", "無法刪除 {stage} 中待清理的作業檔案。請檢查保留的受管理檔案後再試一次。"],

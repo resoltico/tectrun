@@ -53,6 +53,7 @@ function Invoke-QuickInstall {
     $verified = $false
     $completed = $false
     $retry = $null
+    $primaryFailure = $null
     try {
         $endpoint = Get-LatestReleaseEndpoint $Product.Repository
         $pattern = '\A' + [regex]::Escape($Product.Repository) + '/releases/tag/(v' + $stable + ')\z'
@@ -92,18 +93,25 @@ function Invoke-QuickInstall {
         }
         $completed = $true
         Assert-InstallerPresentation
+    } catch {
+        $primaryFailure = $_
+        throw
     } finally {
         if (-not $verified -or $completed) {
             try { Remove-Item -LiteralPath $work -Recurse -Force }
             catch {
                 if ($completed) {
                     $detail = (Get-Message quick-active-cleanup-incomplete $work) + "`n" + $_.Exception.Message
+                    if ($primaryFailure) {
+                        $detail = $primaryFailure.Exception.Message + "`n" + $detail
+                        throw [InvalidOperationException]::new($detail, $primaryFailure.Exception)
+                    }
                     throw [InvalidOperationException]::new($detail, $_.Exception)
                 }
                 Write-InstallerWarning quick-cleanup-native $work $_.Exception.Message
             }
         } else {
-            Write-InstallerWarning quick-install-unconfirmed
+            if (-not $primaryFailure) { Write-InstallerWarning quick-install-unconfirmed }
             Write-InstallerWarning quick-retained $work $tag
             if ($retry) { Write-InstallerLine $retry }
         }

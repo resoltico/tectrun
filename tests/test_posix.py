@@ -446,12 +446,16 @@ exit 7
                 ),
             )
 
-        self.invoke()
-        sibling = self.bin / "operator notes"
-        sibling.write_bytes(b"keep beside the program")
         link = app / "settings-link"
         link.symlink_to(settings.name)
-        original = observe_product_paths(app, data, sibling)
+        original = observe_product_paths(app, data)
+        self.invoke()
+        self.assertEqual(
+            observe_product_paths(app, data), original, "Fresh install changed seeded product state"
+        )
+        sibling = self.bin / "operator notes"
+        sibling.write_bytes(b"keep beside the program")
+        original |= observe_product_paths(sibling)
 
         def assert_product_state() -> None:
             self.assertEqual(observe_product_paths(app, data, sibling), original)
@@ -503,7 +507,8 @@ exit 7
         settings = app / "settings.toml"
         (data / "dangling").symlink_to("missing-target")
         probe_write = app / "probe-wrote"
-        candidate = self.root / "candidate"
+        candidate = self.root / "extract" / "packaged-sample"
+        candidate.parent.mkdir()
         working = self.root / "unrelated-working-directory"
         working.mkdir()
         output = b"sample 1.2.3\n"

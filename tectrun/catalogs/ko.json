@@ -259,7 +259,7 @@
     "this-installer-is-for-windows-use": ["8654aba36b4e7b3ba6964a0e424ccdfc16aad57c730b8382e1969c98bfd5065c", "이 설치기는 Windows를 위한 것입니다; macOS 또는 Linux에서 install.sh를 사용합니다."],
     "timed-out-checking-the-downloaded-program": ["58ff603ebf9465a382721c5cf903ca34b45a632731567cdf24ba3b2d874ac844", "다운로드한 프로그램의 버전을 확인하는 중 시간 제한을 초과했습니다."],
     "too-many-receipt-owned-legal-files": ["174734b473d5f360d1d20ae8189e178b62332e7ce0793c4d5357f52605364cb1", "설치 기록에 법적 고지 파일이 너무 많이 등록되어 있습니다."],
-    "too-many-recorded-startup-paths-use": ["7ee9e2d7e82f6dfcbbc8d96cc12d5e4d074e7b4da1a761158b5b69c09b70b225", "너무 많은 녹음 된 스타트업 경로; --no-modify-path를 사용합니다."],
+    "too-many-recorded-startup-paths-use": ["7ee9e2d7e82f6dfcbbc8d96cc12d5e4d074e7b4da1a761158b5b69c09b70b225", "기록된 시작 파일 경로가 너무 많습니다. --no-modify-path를 사용하세요."],
     "transaction-recovery-evidence-remains-at-inspect": ["3c43e44eb5bcac580c13c998a0c5664efb4767ce8749af325ea91b526606b166", "작업 복구 자료가 {stage}에 남아 있습니다. previous-binary/previous-state 및 rewrite.*/file, identity, preimage, postimage, observed, restore-image 파일이 있으면 확인하세요. 다시 시도하기 전에 이 비공개 파일을 검토하세요."],
     "unexpected-files-remain-in-uninstall-cleanup": ["a6c65c1c72e6007c58b44dfde78421b0f13800976836399c5ea00d0a8804255e", "예상치 못한 파일은 삭제 디렉토리에 남아 있습니다: {directory}"],
     "unexpected-installer-state-appeared": ["e29d567fa1c44f5604500be4495fa25142342433bc186eb21fe80d78d1f36736", "예상치 못한 설치 상태가 나타났습니다 : {statedir}"],

@@ -705,7 +705,6 @@ class WindowsTests(unittest.TestCase):
                 self._set_path(key, initial)
 
     def test_lifecycle_preserves_product_state_and_retains_user_path(self) -> None:
-        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS)
         app, data = seed_product_roots(self.home)
         settings = app / "settings.toml"
         settings.write_bytes(b'theme = "night"\n')
@@ -714,12 +713,13 @@ class WindowsTests(unittest.TestCase):
         sibling = self.dest / "operator notes"
         invocation = self.home / "unexpected-product-launch"
         env = {"SAMPLE_NO_MODIFY_PATH": "0", "TECTRUN_TEST_OTHER_INVOCATION": str(invocation)}
+        original = observe_product_paths(app, data)
 
         def assert_product_state() -> None:
             self.assertEqual(observe_product_paths(app, data, sibling), original)
             self.assertFalse(invocation.exists())
 
-        with key:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS) as key:
             initial = self._raw_path(key)
             raw = r"%TECTRUN_SYNTHETIC_ROOT%\bin"
             recorded = (str(self.dest) + ";" + raw, winreg.REG_EXPAND_SZ)
@@ -733,8 +733,11 @@ class WindowsTests(unittest.TestCase):
             try:
                 self._set_path(key, (raw, winreg.REG_EXPAND_SZ))
                 self.install(**env)
+                self.assertEqual(
+                    observe_product_paths(app, data), original, "Fresh install changed seeded product state"
+                )
                 sibling.write_bytes(b"keep beside the program")
-                original = observe_product_paths(app, data, sibling)
+                original |= observe_product_paths(sibling)
                 assert_installed(VERSIONS[0])
                 before = self.snapshot()
                 self.archive(VERSIONS[1], identity=VERSIONS[0])
@@ -750,8 +753,7 @@ class WindowsTests(unittest.TestCase):
                 offline = env | {"SAMPLE_DOWNLOAD_BASE": str(self.home / "offline")}
                 result = self.install(VERSIONS[0], "-Uninstall", **offline)
                 self.assertIn("record listed this user PATH entry: " + str(self.dest), result)
-                self.assertFalse(self.program.exists())
-                self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.program.exists() or self.receipt.exists())
                 self.assertFalse((self.home / "requests").exists())
                 assert_product_state()
                 self.install(VERSIONS[0], "-Uninstall", **offline)

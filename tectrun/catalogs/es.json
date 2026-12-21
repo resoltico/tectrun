@@ -259,7 +259,7 @@
     "this-installer-is-for-windows-use": ["8654aba36b4e7b3ba6964a0e424ccdfc16aad57c730b8382e1969c98bfd5065c", "Este instalador es para Windows; use install.sh en macOS o Linux."],
     "timed-out-checking-the-downloaded-program": ["58ff603ebf9465a382721c5cf903ca34b45a632731567cdf24ba3b2d874ac844", "Se agotó el tiempo para comprobar la versión del programa descargado."],
     "too-many-receipt-owned-legal-files": ["174734b473d5f360d1d20ae8189e178b62332e7ce0793c4d5357f52605364cb1", "El registro de instalación enumera demasiados archivos legales."],
-    "too-many-recorded-startup-paths-use": ["7ee9e2d7e82f6dfcbbc8d96cc12d5e4d074e7b4da1a761158b5b69c09b70b225", "Tanto muchos caminos de inicio registrados; use --no-modify-path."],
+    "too-many-recorded-startup-paths-use": ["7ee9e2d7e82f6dfcbbc8d96cc12d5e4d074e7b4da1a761158b5b69c09b70b225", "Hay demasiadas rutas de inicio registradas. Usa --no-modify-path."],
     "transaction-recovery-evidence-remains-at-inspect": ["3c43e44eb5bcac580c13c998a0c5664efb4767ce8749af325ea91b526606b166", "Quedan datos de recuperación de la transacción en {stage}. Si existen, inspecciona previous-binary/previous-state, rewrite.*/file, identity, preimage, postimage, observed y restore-image. Revisa estos archivos privados antes de reintentar."],
     "unexpected-files-remain-in-uninstall-cleanup": ["a6c65c1c72e6007c58b44dfde78421b0f13800976836399c5ea00d0a8804255e", "Los archivos inesperados permanecen en el directorio de desinstalación: {directory}"],
     "unexpected-installer-state-appeared": ["e29d567fa1c44f5604500be4495fa25142342433bc186eb21fe80d78d1f36736", "El estado de instalar inesperado apareció: {statedir}"],

@@ -10,6 +10,7 @@ try {
         return
     }
     Assert-ExplicitInstallerAction $Product.Environment
+    if ($Uninstall -and $ReplaceUnmanaged) { Exit-Installer replaceunmanaged-is-install-only-it-cannot }
     if ($Public) {
         Assert-PublicIntent $Product.Environment
         if ($Uninstall -or -not $PSBoundParameters.ContainsKey('Version')) {
@@ -25,8 +26,10 @@ try {
     }
     if ($PSBoundParameters.ContainsKey('Version') -and -not $Version) { Exit-Installer version-requires-a-nonempty-release-version }
 
+    if ($Uninstall -and $PSBoundParameters.ContainsKey('Version')) { Exit-Installer version-is-install-only }
+
     if (-not $InstallDir) { $InstallDir = [Environment]::GetEnvironmentVariable($Product.Environment + '_INSTALL_DIR') }
-    if (-not $PSBoundParameters.ContainsKey('Version')) { $Version = [Environment]::GetEnvironmentVariable($Product.Environment + '_VERSION') }
+    if (-not $Uninstall -and -not $PSBoundParameters.ContainsKey('Version')) { $Version = [Environment]::GetEnvironmentVariable($Product.Environment + '_VERSION') }
     $Version = $Version -creplace '\Av', ''
     if (-not $Uninstall -and ($PSBoundParameters.ContainsKey('Version') -or $Version) -and $Version -cne $Product.ReleaseVersion) {
         Exit-Installer this-installer-is-for-v-obtain ($Product.ReleaseVersion)

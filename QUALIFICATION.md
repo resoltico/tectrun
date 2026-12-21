@@ -144,7 +144,7 @@ The [Linux userland workflow](.github/workflows/qualify.yml) pins the container 
 
 ## Windows
 
-Run the native suite only in a disposable Windows account or VM. The suite edits that account’s user PATH and restores the original raw value. Use a short writable test root to keep ordinary paths separate from overlong component and aggregate path cases. The .NET Framework command-line C# compiler builds the fixture executables.
+Run the native suite only in a disposable Windows account or VM. The suite edits that account’s user PATH and restores the original raw value. Give overlapping full suites independent disposable Windows identities. The fixture verifies the selected PowerShell host uses the private scratch root before executing Quick Install, including early refusals. For SYSTEM hosts it restricts that directory to SYSTEM and Administrators and sets the process-scoped SystemTemp alongside TEMP and TMP. Use a short writable test root to keep ordinary paths separate from overlong component and aggregate path cases. The .NET Framework command-line C# compiler builds the fixture executables.
 
 The Windows matrix uses inbox Windows PowerShell 5.1 and the PowerShell 7 LTS and STS ZIP releases in [the toolchain pins](tests/toolchains.json). The static analyzer checks syntax and command compatibility. The native Core lanes cover the ZIP distributions.
 

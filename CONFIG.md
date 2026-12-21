@@ -8,10 +8,10 @@ The file is UTF-8 TOML 1.1, limited to 64 KiB. TOML defines the syntax. `schema_
 |---|---|---|
 | Root | `schema_version` | Exact integer `1`. |
 | `[product]` | `id` | Stable lowercase ASCII identity for installer ownership, beginning with a letter, up to 48 characters including digits and hyphens. |
-| | `name` | Display name of up to 120 characters, without control characters or leading/trailing whitespace. Unicode is supported. |
+| | `name` | Display name of up to 120 Unicode scalar values after NFC normalization, without control characters or leading/trailing whitespace. Unicode is supported. |
 | | `command` | Installed command basename and first word of version output. Begins with an ASCII letter, uses letters, digits, underscores and hyphens, and is up to 48 characters. Windows appends `.exe`. |
 | | `environment_prefix` | Prefix for product-specific installer options. Uppercase ASCII letter followed by up to 39 uppercase letters, digits or underscores. |
-| | `windows_folder` | One Windows directory name for the default location, up to 120 characters. Required for Windows targets and forbidden for Unix-only products. The validator rejects reserved Windows device names, trailing dots or spaces, Windows filename separators and other invalid filename characters, and `%` and `;` in this field. |
+| | `windows_folder` | One Windows directory name for the default location, up to 120 Unicode scalar values after NFC normalization. Required for Windows targets and forbidden for Unix-only products. The validator rejects reserved Windows device names, trailing dots or spaces, Windows filename separators and other invalid filename characters, and `%` and `;` in this field. |
 | `[release]` | `repository` | Public GitHub `owner/repository`; used to derive HTTPS release URLs. |
 | | `checksum_manifest` | Basename of the archive SHA-256 manifest. |
 | | `installer_manifest` | Basename of the installer SHA-256 manifest. Defaults to `checksum_manifest`. |

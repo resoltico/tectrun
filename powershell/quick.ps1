@@ -85,17 +85,25 @@ function Invoke-QuickInstall {
             & $hostPath -NoProfile -File $saved @options -CompletionToken $token
             $status = $LASTEXITCODE
         } finally { $env:TECTRUN_LANG = $previousLanguage }
+        $expected = [Text.Encoding]::ASCII.GetBytes("$token $tag")
         if ($status -ne 0 -or -not [IO.File]::Exists($completion) -or
-            [IO.File]::ReadAllText($completion) -cne "$token $tag") {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($completion)) -cne [Convert]::ToBase64String($expected)) {
             Exit-Installer installation-was-not-confirmed-child-exit $status
         }
-        Assert-InstallerPresentation
         $completed = $true
+        Assert-InstallerPresentation
     } finally {
         if (-not $verified -or $completed) {
             try { Remove-Item -LiteralPath $work -Recurse -Force }
-            catch { Write-InstallerWarning quick-cleanup-native $work $_.Exception.Message }
+            catch {
+                if ($completed) {
+                    $detail = (Get-Message quick-active-cleanup-incomplete $work) + "`n" + $_.Exception.Message
+                    throw [InvalidOperationException]::new($detail, $_.Exception)
+                }
+                Write-InstallerWarning quick-cleanup-native $work $_.Exception.Message
+            }
         } else {
+            Write-InstallerWarning quick-install-unconfirmed
             Write-InstallerWarning quick-retained $work $tag
             if ($retry) { Write-InstallerLine $retry }
         }

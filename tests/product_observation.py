@@ -5,6 +5,10 @@
 import stat
 from pathlib import Path
 
+# NTFS can expose its internal directory bit in addition to the Win32
+# directory attribute. The observer already records the directory type.
+NTFS_DIRECTORY_INDEX = 0x10000000
+
 type ProductSnapshot = dict[Path, tuple[int, int, bytes | Path | None]]
 
 
@@ -37,6 +41,8 @@ def observe_product_paths(*roots: Path) -> ProductSnapshot:
             content = path.readlink()
         elif not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             if stat.S_ISDIR(mode):
+                if attributes & stat.FILE_ATTRIBUTE_DIRECTORY:
+                    attributes &= ~NTFS_DIRECTORY_INDEX
                 pending.extend(path.iterdir())
             elif stat.S_ISREG(mode):
                 content = path.read_bytes()

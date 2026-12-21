@@ -46,10 +46,11 @@ profile_rewrite() {
     rw_file=$1
     rw_before=$2
     rw_after=$3
+    rw_expected_identity=$4
     rw_dir=${stage}/rewrite.${rewrite_count}
     "${exclusive_mkdir}" "${rw_dir}" || return 0
     printf '%s\n' "${rw_file}" >"${rw_dir}/file" || return 0
-    stat -L "${identity_option}" '%d:%i' "${rw_file}" >"${rw_dir}/identity" || return 0
+    printf '%s\n' "${rw_expected_identity}" >"${rw_dir}/identity" || return 0
     cp "${rw_before}" "${rw_dir}/preimage" || return 0
     cp "${rw_after}" "${rw_dir}/postimage" || return 0
     rw_identity=$(stat -L "${identity_option}" '%d:%i' "${rw_file}") || return 0
@@ -256,6 +257,13 @@ cleanup() {
     if [ "${remove_created_dir:-0}" = 1 ] &&
         [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then
         rmdir "${install_dir}" 2>/dev/null || :
+    fi
+    if [ "${cleanup_status}" != 0 ]; then
+        case "${committed_action}" in
+            install) warn install-active-cleanup-incomplete "${binary}" ;;
+            uninstall) warn uninstall-committed-cleanup-incomplete "${binary}" ;;
+            *) : ;;
+        esac
     fi
     if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
     trap 'exit 130' INT

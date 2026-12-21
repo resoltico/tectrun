@@ -10,12 +10,17 @@
     "use-explicit-uninstall": {"arguments": ["variable", "option"], "text": "Remove {variable} from the environment. To uninstall, run the saved installer with {option}."}
   },
   "install": {
+    "plan-reinstall": {"arguments": ["product_name", "version", "path"], "text": "Reinstall {product_name} {version} at {path}."},
+    "uninstall-committed-cleanup-incomplete": {"arguments": ["path"], "text": "The installation at {path} was removed. Cleanup is incomplete."},
+    "install-active-cleanup-incomplete": {"arguments": ["path"], "text": "The installation is active at {path}. Cleanup is incomplete."},
+    "version-changed": {"arguments": ["product_name", "old_version", "version", "path"], "text": "{product_name} changed from {old_version} to {version} at {path}."},
+    "plan-version-change": {"arguments": ["product_name", "old_version", "version", "path"], "text": "Change {product_name} from {old_version} to {version} at {path}."},
+    "version-is-install-only": {"arguments": [], "text": "An explicit version is only allowed when installing."},
     "has-been-uninstalled": {"arguments": ["name"], "text": "{name} has been uninstalled."},
     "keep-backup": {"arguments": [], "text": "The installer prints the backup location. Keep it until you have verified the replacement."},
     "matches-the-release-checksums": {"arguments": ["asset"], "text": "{asset} matches the release checksums."},
     "plan-install": {"arguments": ["product_name", "version", "path"], "text": "Install {product_name} {version} at {path}."},
     "plan-replace": {"arguments": ["product_name", "version", "path"], "text": "Replace with {product_name} {version} at {path}."},
-    "plan-update": {"arguments": ["product_name", "version", "path"], "text": "Update to {product_name} {version} at {path}."},
     "replacement-command": {"arguments": [], "text": "To replace only this executable and preserve its original bytes in a recovery backup, run:"},
     "runs-on-this-system": {"arguments": ["command_name", "new_version"], "text": "{command_name} {new_version} runs on this system."},
     "save-offline-installer": {"arguments": ["script", "tag", "url"], "text": "See product instructions in release {tag} ({url}). For offline uninstall, keep its verified {script} and run:"},
@@ -31,6 +36,8 @@
     "unmanaged-uninstall": {"arguments": [], "text": "Use the method that installed this executable to remove it. If its origin is unknown, preserve and inspect it. No program or PATH entry was changed."}
   },
   "quick": {
+    "quick-install-unconfirmed": {"arguments": [], "text": "Quick Install could not confirm installation."},
+    "quick-active-cleanup-incomplete": {"arguments": ["path"], "text": "The installation is active. Could not clean Quick Install files in {path}."},
     "quick-ready": {"arguments": ["tag"], "text": "Saved verified {tag} installer. If interrupted, retry with:"},
     "quick-retained": {"arguments": ["path", "tag"], "text": "Verified installer retained in {path}. Its release tag is {tag}. Retry with:"}
   },
@@ -44,6 +51,8 @@
     "installer-failed": {"arguments": ["detail"], "text": "Installer failed: {detail}"}
   },
   "posix-install": {
+    "startup-file-preserved-after-removal": {"arguments": ["file"], "text": "Kept installer-created startup file {file} after removing the PATH entry. It may now be empty."},
+    "startup-entry-no-longer-matches": {"arguments": ["file", "directory", "marker"], "text": "Left {file} unchanged because the recorded PATH line could not be matched uniquely. Review the file if it still adds {directory} ({marker})."},
     "a-colon-cannot-be-represented-in": {"arguments": [], "text": "A colon cannot be represented in PATH; startup files left unchanged."},
     "add-a-path-entry-to": {"arguments": ["planned_file"], "text": "Add a PATH entry to {planned_file}."},
     "added-an-owned-startup-entry-in": {"arguments": ["file"], "text": "Added an owned PATH entry in the startup file {file}."},
@@ -180,10 +189,11 @@
     "transaction-recovery-evidence-remains-at-inspect": {"arguments": ["stage"], "text": "Transaction recovery evidence remains at {stage}. Inspect previous-binary/previous-state when present and rewrite.*/file, identity, preimage, postimage, observed and restore-image when available. Review these private files before retrying."},
     "unknown-option": {"arguments": ["item"], "text": "Unknown option: {item}"},
     "unsupported-processor": {"arguments": ["machine"], "text": "Unsupported processor: {machine}"},
-    "updated-from": {"arguments": ["binary", "old_version"], "text": "{binary} (updated from {old_version})"},
     "version-needs-a-nonempty-value": {"arguments": [], "text": "--version needs a nonempty value."}
   },
   "powershell-install": {
+    "cleanup-path-detail": {"arguments": ["path", "detail"], "text": "Cleanup at {path} failed: {detail}"},
+    "windows-reserved-component": {"arguments": ["component"], "text": "Windows reserves this path component: {component}."},
     "a-component-of-the-install-directory": {"arguments": [], "text": "A component of the install directory exceeds the Windows local filesystem limit of 255 characters."},
     "a-fully-qualified-ordinary-local-drive": {"arguments": [], "text": "A fully qualified ordinary local drive path is required."},
     "a-new-windows-session-can-find": {"arguments": ["machineconflict"], "text": "A new Windows session can find this machine PATH copy first: {machineconflict}"},
@@ -251,7 +261,6 @@
     "path-restoration-exact-entry": {"arguments": ["installdir", "detail"], "text": "PATH restoration (exact entry {installdir}): {detail}"},
     "path-was-saved-explorer-notification-did": {"arguments": [], "text": "PATH was saved; Explorer notification did not complete. Open a new terminal."},
     "planned-original-executable-backup-it-will": {"arguments": ["backuppath"], "text": "Planned original executable backup: {backuppath}. It will be retained there after successful replacement."},
-    "prior-cleanup-failed": {"arguments": ["detail"], "text": "The prior executable remains recorded because cleanup failed: {detail}"},
     "prior-ownership-cannot-be-restored-from": {"arguments": ["previousstate"], "text": "Prior ownership cannot be restored from {previousstate}"},
     "prior-receipt-is-missing": {"arguments": ["previousstate"], "text": "Prior installation record is missing: {previousstate}"},
     "public-install-requires-an-explicit-version-2": {"arguments": [], "text": "Public install requires an explicit version and refuses uninstall."},
@@ -267,7 +276,6 @@
     "staged-executable-changed": {"arguments": [], "text": "Staged executable changed."},
     "staged-executable-changed-preserve": {"arguments": ["stage"], "text": "Staged executable changed. Preserve {stage}."},
     "the-install-directory-is-not-an": {"arguments": ["installdir"], "text": "The install directory is not an ordinary directory: {installdir}"},
-    "the-new-version-is-active-but": {"arguments": ["previousstate", "detail"], "text": "The new version is active, but previous installer state could not be removed at {previousstate}: {detail}"},
     "the-program-did-not-close-its": {"arguments": [], "text": "The program did not close its version output."},
     "this-directory-contains-a-path-delimiter": {"arguments": [], "text": "This directory contains a PATH delimiter or expansion character. PATH was left unchanged."},
     "this-installer-is-for-windows-use": {"arguments": [], "text": "This installer is for Windows; use install.sh on macOS or Linux."},
@@ -293,8 +301,7 @@
     "windows-installed": {"arguments": ["product_name", "version", "path"], "text": "{product_name} {version} is installed at {path}."},
     "windows-path-limit": {"arguments": [], "text": "The install directory exceeds this Windows host path limit. Choose a shorter directory."},
     "windows-receipt-location": {"arguments": ["path"], "text": "The installation record points to a different directory: {path}. Use the option below if that original ordinary directory still exists. Moved installation records and reparse aliases are not adopted."},
-    "windows-reinstalled": {"arguments": ["product_name", "version", "path"], "text": "{product_name} {version} is reinstalled at {path}."},
-    "windows-updated": {"arguments": ["product_name", "version", "old_version", "path"], "text": "{product_name} {version} is updated from {old_version} at {path}."}
+    "windows-reinstalled": {"arguments": ["product_name", "version", "path"], "text": "{product_name} {version} is reinstalled at {path}."}
   },
   "posix-quick": {
     "could-not-download-install-sh-for": {"arguments": ["tag"], "text": "Could not download install.sh for {tag}."},

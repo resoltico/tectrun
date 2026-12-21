@@ -46,10 +46,13 @@ quick_cleanup() {
     trap '' INT TERM HUP PIPE
     if [ "${verified}" = 0 ] || [ "${completed}" = 1 ]; then
         if ! rm -rf "${work}"; then
-            warn quick-cleanup "${work}"
+            if [ "${completed}" = 1 ]; then
+                warn quick-active-cleanup-incomplete "${work}"
+            else warn quick-cleanup "${work}"; fi
             [ "${status}" != 0 ] || status=1
         fi
     else
+        warn quick-install-unconfirmed
         warn quick-retained "${work}" "${tag}"
         print_install_command "${saved}" "${requested_dir}" "${tag}" "${requested_path}" 1 0 >&2 || :
     fi

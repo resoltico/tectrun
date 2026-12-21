@@ -6,13 +6,21 @@
 
 - Publishers must test side-effect-free `--version` on each target and link product instructions from the release. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable)
 
+- Remove explicit version and install-only switches from uninstall commands. Uninstall still ignores a version inherited from the environment.
+- Choose ordinary Windows paths without reserved device components. Profile display text must fit 120 Unicode scalar values after NFC normalization.
+- Handle nonzero saved and Quick Install results after commit. If required cleanup fails, the diagnostic identifies what completed and where files or locks remain.
+
 ### Changes
 
 - Uninstall explains why PATH stayed unchanged and how to review a past entry after discarding the installation record. Manual cleanup requires a unique, attributable match.
-- Install success shows the full executable path and links to the product release for setup instructions.
+- Install success shows the executable path and exact release link. A version change reports both previous and selected versions, including when selecting an earlier release.
+- POSIX uninstall and rollback preserve installer-created startup files when exclusive deletion cannot be established, including empty Fish fragments.
 
 ### Fixed
 
+- Build and verify handle otherwise valid boundary-length bundle names. Publication remains atomic and preserves existing output.
+- POSIX uninstall preserves edited or ambiguous PATH entries and names the startup files that need manual review.
+- Windows prompts for a new terminal only after changing persistent PATH.
 - Receipt inventory refusals identify an unexpected member when it can be displayed safely and direct users to preserve the record for inspection.
 - Corrected startup PATH limit translations in German, Korean and Spanish, and the German message for unexpected files during Windows uninstall cleanup.
 

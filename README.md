@@ -54,7 +54,7 @@ Use `--no-modify-path` or `-NoModifyPath` to leave persistent PATH configuration
 
 #### Uninstall
 
-For offline removal, use the verified saved script for the exact installed release. Keep its original filename and save the uninstall command printed during installation. Run that command from the folder containing the script. It names the original installation directory, so it also works for a custom directory or changed defaults. Leave the local installation record in place. Offline removal needs no release download.
+For offline removal, keep the original verified saved installer for the exact installed release. A compatible saved installer can also remove an installation when it admits its local installation record. Keep its original filename and save the uninstall command printed during installation. Run that command from the folder containing the script. It names the original installation directory, so it also works for a custom directory or changed defaults. Leave the local installation record in place. Offline removal needs no release download.
 
 If the installation uses the current default directory, run the applicable command below.
 
@@ -82,13 +82,13 @@ If the publisher offers Quick Install, review and copy its complete block into `
 
 When Quick Install cannot confirm installation after verifying the script, it normally prints where it kept the verified file and a command to retry that same release. If an executable without an installation record can be replaced, the installer prints a separate command for that explicit choice. An explicit request to skip PATH edits is included in the retry command. You can also opt out of PATH edits in the retry shell by setting the product’s `*_NO_MODIFY_PATH=1`.
 
-Quick Install normally removes its download after successful installation or failed verification. If you need offline removal, download and verify the saved installer for the exact tag shown during installation and keep the printed uninstall command. [Quick Install checks and cancellation](RELEASE.md#quick-install-and-manual-review)
+Quick Install normally removes its download after successful installation or failed verification. If installation completed and required cleanup failed, Quick Install reports both the active installation and the temporary path and returns a nonzero status. If you need offline removal, download and verify the saved installer for the exact tag shown during installation and keep the printed uninstall command. [Quick Install checks and cancellation](RELEASE.md#quick-install-and-manual-review)
 
 ### Installer language
 
 The saved installer and Quick Install have catalogs for English (`en`), Latvian (`lv`), Arabic (`ar`), Korean (`ko`), Japanese (`ja`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), Spanish (`es`) and German (`de`). The eight translations are machine-assisted and pending fluent review. The language changes help and messages. The commands to run and the installation record work across language changes.
 
-On macOS, the installer tries `LC_ALL` or `LC_MESSAGES` when set, then macOS Preferred Languages in order. It reads `LANG` when the preference is unavailable. On Linux, it reads `LC_ALL`, `LC_MESSAGES` or `LANG` in that order. Outside the C/POSIX locale family it tries the `LANGUAGE` list first, then the base locale. PowerShell Core uses its session UI culture. Windows PowerShell 5.1 uses the account’s Windows display-language override when available and otherwise uses its session UI culture.
+On macOS, the installer tries `LC_ALL` or `LC_MESSAGES` when set, then macOS Preferred Languages in order. It reads `LANG` when the preference is unavailable. On Linux, it reads `LC_ALL`, `LC_MESSAGES` or `LANG` in that order. Outside the C/POSIX locale family it tries the `LANGUAGE` list first, then the base locale. PowerShell reports parameter binding errors, such as a missing switch value, before Tectrun selects its language. PowerShell Core uses its session UI culture. Windows PowerShell 5.1 uses the account’s Windows display-language override when available and otherwise uses its session UI culture.
 
 Set `TECTRUN_LANG` to request a language. For example, `es-MX` selects Spanish, and `zh-TW` selects Traditional Chinese. An explicit `Hans` or `Hant` script takes precedence over region. An unsupported or invalid override selects English. An empty override enables automatic selection.
 

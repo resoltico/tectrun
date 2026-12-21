@@ -147,11 +147,17 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
             }
         }
     }
-    if ($hadBinary) {
-        if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { Exit-Installer staged-executable-changed-preserve $stage }
-        Remove-Item -LiteralPath $previous -Force
+    try {
+        if ($hadBinary) {
+            if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { Exit-Installer staged-executable-changed-preserve $stage }
+            Remove-Item -LiteralPath $previous -Force
+        }
+        Remove-Item -LiteralPath $journal -Force
+        [IO.Directory]::Delete($stage)
+    } catch {
+        $detail = (Get-Message uninstall-committed-cleanup-incomplete $exe) + "`n" +
+            (Get-Message cleanup-path-detail $stage ($_.Exception.Message))
+        throw [InvalidOperationException]::new($detail, $_.Exception)
     }
-    Remove-Item -LiteralPath $journal -Force
-    [IO.Directory]::Delete($stage)
-    Complete-UninstallCleanup $pending
+    Complete-UninstallCleanup $pending -KnownCommit
 }

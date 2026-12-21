@@ -1,0 +1,11 @@
+{
+  "languages": {
+    "en": "English", "lv": "Latvian", "ar": "Arabic", "ko": "Korean", "ja": "Japanese",
+    "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese", "es": "Spanish", "de": "German"
+  },
+  "aliases": {
+    "c": "en", "posix": "en", "zh": "zh-Hans", "zh-CN": "zh-Hans", "zh-SG": "zh-Hans",
+    "zh-TW": "zh-Hant", "zh-HK": "zh-Hant", "zh-MO": "zh-Hant"
+  },
+  "right_to_left": ["ar"]
+}

@@ -6,8 +6,10 @@
 # interruption, records the completed move, then honors the original exit code.
 activation_move() {
     activation_phase=$1
-    activation_error=$2; shift 2
-    case "${activation_phase}" in previous-state | binary | ownership | uninstall-binary | uninstall-state) : ;; *) die 'Invalid activation move.' ;; esac
+    activation_error=$2
+    activation_path=$3
+    shift 3
+    case "${activation_phase}" in previous-state | binary | ownership | uninstall-binary | uninstall-state) : ;; *) die invalid-activation-move ;; esac
     activation_signal=0
     activation_status=0
     trap 'activation_signal=130' INT
@@ -23,13 +25,16 @@ activation_move() {
             ownership) state_switched=1 ;;
             uninstall-binary) uninstall_binary_moved=1 ;;
             uninstall-state) uninstall_state_moved=1 ;;
-            *) die 'Invalid activation move.' ;;
+            *) die invalid-activation-move ;;
         esac
     fi
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     [ "${activation_signal}" = 0 ] || exit "${activation_signal}"
-    [ "${activation_status}" = 0 ] || die "${activation_error}" "mv exited ${activation_status}."
+    if [ "${activation_status}" != 0 ]; then
+        warn "${activation_error}" "${activation_path}"
+        die move-exit "${activation_status}"
+    fi
 }
 
 # In-place writes preserve symlink/hardlink identity. Immutable private images
@@ -200,18 +205,18 @@ rollback() {
     fi
     transition=0
     if [ -n "${path_preparation}" ]; then
-        printf 'Startup preparation could not be completed; inspect %s and the retained transaction evidence.\n' "${path_preparation}" >&2
+        warn startup-preparation-could-not-be-completed "${path_preparation}"
         rollback_failed=1
     fi
     if [ "${rollback_failed}" = 1 ]; then
-        printf 'Recovery files remain at %s; restoration was incomplete. Inspect rewrite.*/file, identity, preimage, postimage and available observed/restore-image files before retrying.\n' "${stage}" >&2
+        warn recovery-files-remain-at-restoration-was "${stage}"
         stage=''
     fi
 }
 cleanup() {
     cleanup_status=$?
     cleaning=1
-    trap '' INT TERM HUP USR1 USR2
+    trap '' INT TERM HUP PIPE USR1 USR2
     stop_version_probe
     if [ "${uninstall_transition}" = 1 ]; then
         if [ "${uninstall_state_moved}" = 1 ]; then
@@ -228,46 +233,59 @@ cleanup() {
     if [ "${rewrite_owned}" = 1 ]; then restore_profile_rewrites; fi
     [ "${transition}" = 0 ] || rollback
     if [ "${rewrite_recovery}" = 1 ] && [ -n "${stage}" ]; then
-        printf 'Transaction recovery evidence remains at %s. Inspect previous-binary/previous-state when present and rewrite.*/file, identity, preimage, postimage, observed and restore-image when available. Review these private files before retrying.\n' "${stage}" >&2
+        warn transaction-recovery-evidence-remains-at-inspect "${stage}"
         stage=''
     fi
     if [ -n "${stage}" ] && ! rm -rf "${stage}"; then
-        cleanup_status=1
-        printf 'Could not remove transaction cleanup files at %s; inspect the retained owned artifacts before retrying.\n' "${stage}" >&2
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        warn could-not-remove-transaction-cleanup-files "${stage}"
     fi
     if [ "${path_locked}" = 1 ]; then rmdir "${path_lock}" || {
-        cleanup_status=1
-        printf 'Could not remove PATH lock: %s\n' "${path_lock}" >&2
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        warn could-not-remove-path-lock "${path_lock}"
     }; fi
     if [ "${locked}" = 1 ]; then rmdir "${lock}" || {
-        cleanup_status=1
-        printf 'Could not remove installer lock: %s\n' "${lock}" >&2
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        warn could-not-remove-installer-lock "${lock}"
     }; fi
-    [ -z "${tmp}" ] || rm -rf "${tmp}" || cleanup_status=1
+    if [ -n "${tmp}" ] && ! rm -rf "${tmp}"; then
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        warn temporary-files-retained "${tmp}"
+    fi
     if [ "${remove_created_dir:-0}" = 1 ] && [ "${install_dir}" != / ]; then rmdir "${install_dir}" 2>/dev/null || :; fi
+    if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
     exit "${cleanup_status}"
 }
 acquire() {
     created_dir=0
     if [ ! -d "${install_dir}" ]; then
         [ "${action}" = install ] || return
-        mkdir -p "${install_dir}" || die 'Could not create the install directory.'
+        mkdir -p "${install_dir}" || die could-not-create-the-install-directory
         created_dir=1
     fi
-    install_dir=$(cd "${install_dir}" && pwd -P) || die 'Could not resolve the install directory.'
+    install_dir=$(cd "${install_dir}" && pwd -P) || die could-not-resolve-the-install-directory
     require_line_path "${install_dir}"
-    [ "${install_dir}" != / ] || die 'Choose a user install directory below the filesystem root.'
+    [ "${install_dir}" != / ] || die choose-a-user-install-directory-below
     bind_destination
-    mkdir "${lock}" 2>/dev/null || die "Installation is already locked, or the lock path exists: ${lock}" 'No retries are performed; inspect any stale lock before removing it manually.'
+    mkdir "${lock}" 2>/dev/null || {
+        warn installation-is-already-locked-or-the "${lock}"
+        warn no-retries-are-performed-inspect-any; exit 1
+    }
     locked=1
     [ "${created_dir}" = 0 ] || remove_created_dir=1
     acquired_created=${created_dir}
     inspect_state
     # A new directory is an expected result of this transaction, not a preflight conflict.
     if [ "${acquired_created}" = 0 ]; then
-        [ "${fingerprint}" = "${preflight}" ] || die "Installation changed since preflight: ${binary}" 'Nothing was replaced. Inspect the current target and retry.'
+        [ "${fingerprint}" = "${preflight}" ] || {
+            warn installation-changed-since-preflight "${binary}"
+            warn nothing-was-replaced-inspect-the-current; exit 1
+        }
     else
-        [ "${managed}:${unmanaged}:${binary_present}" = '0:0:0' ] || die "Installation appeared since preflight: ${binary}" 'Nothing was replaced. Inspect and retry.'
+        [ "${managed}:${unmanaged}:${binary_present}" = '0:0:0' ] || {
+            warn installation-appeared-since-preflight "${binary}"
+            warn nothing-was-replaced-inspect-and-retry; exit 1
+        }
         created_dir=1
     fi
 }
@@ -275,6 +293,9 @@ acquire() {
 acquire_path_lock() {
     [ "${modify_path}" = 1 ] || return 0
     path_lock=${HOME}/.cli-installer-path.lock
-    mkdir "${path_lock}" 2>/dev/null || die "Another installer is editing PATH, or this lock path exists: ${path_lock}" 'No retries are performed; inspect stale locks before removing them manually.'
+    mkdir "${path_lock}" 2>/dev/null || {
+        warn another-installer-is-editing-path-or "${path_lock}"
+        warn no-retries-are-performed-inspect-stale; exit 1
+    }
     path_locked=1
 }

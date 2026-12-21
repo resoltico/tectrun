@@ -1,8 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Portions from PDFConcat, Copyright 2026 Ervins Strauhmanis.
 
-require_regular() { if [ -f "$1" ] && [ ! -h "$1" ] && [ -r "$1" ]; then :; else die "Installer-owned file is missing, nonregular or unreadable: $1" 'No program was replaced or removed. Inspect this exact file; do not delete the shared directory.'; fi; }
-owned_error() { die "Cannot verify installer receipt: ${state}" 'Receipt contents, manifest or owned artifacts are incomplete or changed. No program was replaced or removed.' 'Preserve this state for inspection, or choose another install directory.'; }
+require_regular() { if [ -f "$1" ] && [ ! -h "$1" ] && [ -r "$1" ]; then :; else {
+    warn installer-owned-file-is-missing-nonregular "$1"
+    warn no-program-was-replaced-or-removed; exit 1
+}; fi; }
+owned_error() {
+    warn cannot-verify-installer-receipt "${state}"
+    warn receipt-contents-manifest-or-owned-artifacts
+    die preserve-this-state-for-inspection-or
+}
 # Inspect each existing ancestor: permission denial must never masquerade as absence.
 check_directory() {
     checked=$1
@@ -12,50 +19,51 @@ check_directory() {
         [ -n "${checked}" ] || checked=/
     done
     if [ -d "${checked}" ] && [ -r "${checked}" ] && [ -x "${checked}" ]; then :; else
-        die "Install directory or ancestor is nonregular or inaccessible: ${checked}"
+        die install-directory-or-ancestor-is-nonregular "${checked}"
     fi
-    [ -w "${checked}" ] || die "Install directory or ancestor is not writable: ${checked}" 'Nothing was changed. Check directory permissions before retrying.'
+    [ -w "${checked}" ] || {
+        warn install-directory-or-ancestor-is-not "${checked}"
+        warn nothing-was-changed-check-directory-permissions; exit 1
+    }
 }
 refuse_unmanaged() {
+    warn unmanaged-target "${binary}"
     if [ "${action}" = uninstall ]; then
-        die "Existing executable has no installer receipt: ${binary}" \
-            'This installer has no record that it installed this file, so it cannot remove it.' \
-            'No program or PATH entry was changed. Use the method that installed it to remove it; if its origin is unknown, inspect and preserve it before deciding what to remove.'
+        warn unmanaged-uninstall
+        exit 1
     fi
-    retry_options="--install-dir $(shell_quote "${install_dir}")"
-    if [ "${version_requested}" = 1 ]; then retry_options="${retry_options} --version $(shell_quote "${version}")"; fi
-    if [ "${modify_path}" = 0 ]; then retry_options="${retry_options} --no-modify-path"; fi
-    retry_options="${retry_options} --replace-unmanaged"
-    # With stdin execution, $0 names the shell rather than a saved installer.
+    warn unmanaged-replace
     retry_script=''
+    # With stdin execution, $0 names the shell rather than a saved installer.
     case "${0##*/}" in sh | dash | bash | ash | ksh | zsh | -*) : ;;
         *) if [ -f "$0" ] && [ -r "$0" ]; then
             case "$0" in /*) retry_script=$0 ;; *) retry_script=$(pwd -P)/$0 ;; esac
         fi ;;
     esac
     if [ -n "${retry_script}" ]; then
-        retry_instruction="To replace only this file and keep its original bytes in a recovery backup, run:"
+        warn replacement-command
     else
         retry_script=./install-${command_name}.sh
-        retry_instruction="This installer cannot locate its saved file. Save this installer as ${retry_script}, then run this example to replace only the named executable and keep its original bytes in a recovery backup:"
+        warn save-replacement-script "${retry_script}"
     fi
-    quoted_script=$(shell_quote "${retry_script}")
-    die "Existing executable has no installer receipt: ${binary}" \
-        'This installer has no record that it installed this file, so replacement needs your explicit choice.' \
-        'No program or PATH entry was changed.' \
-        "${retry_instruction}" \
-        "sh ${quoted_script} ${retry_options}" \
-        'The backup location will be printed. Keep it until you have verified the replacement.'
+    print_install_command "${retry_script}" "${install_dir}" "${version}" "${modify_path}" "${public}" 1 >&2
+    die keep-backup
 }
 
 inventory() {
     check_directory "${install_dir}"
     if [ ! -e "${lock}" ] && [ ! -h "${lock}" ]; then :; else
-        die "Installation lock exists: ${lock}" 'Nothing was changed. Inspect the owning process before removing a stale lock.'
+        {
+            warn installation-lock-exists "${lock}"
+            warn nothing-was-changed-inspect-the-owning; exit 1
+        }
     fi
     if [ "${modify_path}" = 1 ]; then
         if [ ! -e "${HOME}/.cli-installer-path.lock" ] && [ ! -h "${HOME}/.cli-installer-path.lock" ]; then :; else
-            die "PATH lock exists: ${HOME}/.cli-installer-path.lock" 'Nothing was changed. Inspect the owning process before removing a stale lock.'
+            {
+                warn path-lock-exists-cli-installer-path "${HOME}/.cli-installer-path.lock"
+                warn nothing-was-changed-inspect-the-owning; exit 1
+            }
         fi
     fi
     inspect_state
@@ -70,12 +78,15 @@ inspect_state() {
     for retained in "${install_dir%/}/.${command_name}-stage."*; do
         [ "${retained}" != "${stage}" ] || continue
         if [ -n "${stage}" ] && [ -d "${stage}" ] && [ -d "${retained}" ]; then
-            retained_identity=$(stat -L "${identity_option}" '%d:%i' "${retained}") || die "Could not identify staging path: ${retained}"
-            stage_identity=$(stat -L "${identity_option}" '%d:%i' "${stage}") || die "Could not identify active staging: ${stage}"
+            retained_identity=$(stat -L "${identity_option}" '%d:%i' "${retained}") || die could-not-identify-staging-path "${retained}"
+            stage_identity=$(stat -L "${identity_option}" '%d:%i' "${stage}") || die could-not-identify-active-staging "${stage}"
             [ "${retained_identity}" != "${stage_identity}" ] || continue
         fi
         if [ -e "${retained}" ] || [ -h "${retained}" ]; then
-            die "Incomplete prior transaction requires inspection: ${retained}" 'Nothing was changed. Preserve previous-binary/previous-state and inspect the recovery files before retrying.'
+            {
+                warn incomplete-prior-transaction-requires-inspection "${retained}"
+                warn nothing-was-changed-preserve-previous-binary; exit 1
+            }
         fi
     done
     if [ -e "${state}" ] || [ -h "${state}" ]; then
@@ -83,10 +94,16 @@ inspect_state() {
         managed=1
     elif [ -e "${binary}" ] || [ -h "${binary}" ]; then
         if [ -f "${binary}" ] && [ ! -h "${binary}" ]; then :; else
-            die "Target is not an ordinary file: ${binary}" 'Nothing was changed. Inspect the target; replacement does not bypass this protection.'
+            {
+                warn target-is-not-an-ordinary-file "${binary}"
+                warn nothing-was-changed-inspect-the-target; exit 1
+            }
         fi
         if [ -r "${binary}" ] && [ -x "${binary}" ]; then :; else
-            die "Receiptless target is not a readable executable: ${binary}" 'Nothing was changed. Check its permissions or choose another directory.'
+            {
+                warn receiptless-target-is-not-a-readable "${binary}"
+                warn nothing-was-changed-check-its-permissions; exit 1
+            }
         fi
         if [ "${action}" = uninstall ] || [ "${replace_unmanaged}" = 0 ]; then
             refuse_unmanaged
@@ -97,7 +114,7 @@ inspect_state() {
     fingerprint="${managed}:${unmanaged}:${binary_present}"
     if [ "${binary_present}" = 1 ]; then
         inventory_hash=$(sha256_of "${binary}")
-        inventory_identity=$(stat -L "${identity_option}" '%d:%i' "${binary}") || die "Could not identify target: ${binary}"
+        inventory_identity=$(stat -L "${identity_option}" '%d:%i' "${binary}") || die could-not-identify-target "${binary}"
         fingerprint="${fingerprint}:${inventory_hash}:${inventory_identity}"
     fi
     if [ "${managed}" = 1 ]; then
@@ -105,9 +122,12 @@ inspect_state() {
         fingerprint="${fingerprint}:${inventory_state}"
     fi
     if [ -d "${install_dir}" ]; then
-        inventory_directory=$(cd "${install_dir}" && pwd -P) || die "Could not resolve install directory: ${install_dir}"
-        inventory_identity=$(stat -L "${identity_option}" '%d:%i' "${install_dir}/.") || die "Could not identify install directory: ${install_dir}"
-        if [ "${unmanaged}" = 1 ] && [ "${inventory_directory}" = / ]; then die 'Cannot preserve an unmanaged recovery backup outside a filesystem-root install directory.' 'Nothing was changed. Preserve the executable manually and choose a non-root directory.'; fi
+        inventory_directory=$(cd "${install_dir}" && pwd -P) || die could-not-resolve-install-directory "${install_dir}"
+        inventory_identity=$(stat -L "${identity_option}" '%d:%i' "${install_dir}/.") || die could-not-identify-install-directory "${install_dir}"
+        if [ "${unmanaged}" = 1 ] && [ "${inventory_directory}" = / ]; then {
+            warn cannot-preserve-an-unmanaged-recovery-backup
+            warn nothing-was-changed-preserve-the-executable; exit 1
+        }; fi
         fingerprint="${fingerprint}:${inventory_directory}:${inventory_identity}"
     fi
 }
@@ -135,10 +155,16 @@ seal_state() {
 }
 validate_state() {
     if [ -d "${state}" ] && [ ! -h "${state}" ]; then :; else
-        die "Installer state is not an ordinary directory: ${state}" 'Nothing was changed. Preserve this state for inspection.'
+        {
+            warn installer-state-is-not-an-ordinary "${state}"
+            warn nothing-was-changed-preserve-this-state; exit 1
+        }
     fi
     if [ -r "${state}" ] && [ -x "${state}" ]; then :; else
-        die "Installer state is inaccessible: ${state}" 'Nothing was changed. Check read/search permissions before retrying.'
+        {
+            warn installer-state-is-inaccessible "${state}"
+            warn nothing-was-changed-check-read-search; exit 1
+        }
     fi
     for member in format owner location binary.sha256 version created-dir path-count legal-files state.sha256; do require_regular "${state}/${member}"; done
     format=$(cat "${state}/format")
@@ -148,8 +174,11 @@ validate_state() {
     case "${location}" in /*) : ;; *) owned_error ;; esac
     require_line_path "${location}"
     requested_physical=$(cd "${install_dir}" && pwd -P) || owned_error
-    [ "${requested_physical}" = "${location}" ] ||
-        die "Receipt location differs from requested physical directory: ${location}" "Use the recorded directory: --install-dir $(shell_quote "${location}")"
+    if [ "${requested_physical}" != "${location}" ]; then
+        warn receipt-location "${location}"
+        printf '%s %s\n' '--install-dir' "$(shell_quote "${location}")" >&2
+        exit 1
+    fi
     created_dir=$(cat "${state}/created-dir")
     case "${created_dir}" in 0 | 1) ;; *) owned_error ;; esac
     record_count=$(cat "${state}/path-count")
@@ -161,7 +190,10 @@ validate_state() {
     printf '%s\n' state.sha256 >>"${tmp}/expected-files"
     LC_ALL=C sort "${tmp}/expected-files" >"${tmp}/expected-sorted"
     (cd "${state}" && find . -type f | sed 's|^./||' | LC_ALL=C sort) >"${tmp}/actual-files"
-    cmp -s "${tmp}/expected-sorted" "${tmp}/actual-files" || die "Installer receipt file inventory does not match this installer: ${state}" 'Nothing was changed. Use the matching installer to remove that installation, or choose a fresh directory; this installer does not convert receipts.'
+    cmp -s "${tmp}/expected-sorted" "${tmp}/actual-files" || {
+        warn installer-receipt-file-inventory-does-not "${state}"
+        warn nothing-was-changed-use-the-matching; exit 1
+    }
     while IFS= read -r legal; do require_regular "${state}/legal/${legal}"; done <"${state}/legal-files"
     # No links, devices or additional (even empty) user directories may be erased.
     (cd "${state}" && find . ! -type f ! -type d) >"${tmp}/nonregular"
@@ -190,7 +222,10 @@ validate_state() {
     printf '%s\n' "${expected_binary}" | grep -Eq '^[0-9a-f]{64}$' || owned_error
     if [ "${binary_present}" = 1 ]; then
         actual_binary=$(sha256_of "${binary}")
-        [ "${actual_binary}" = "${expected_binary}" ] || die "Managed executable was modified: ${binary}" "Receipt: ${state}. Nothing was changed. Preserve your changes or choose another directory; --replace-unmanaged does not apply."
+        [ "${actual_binary}" = "${expected_binary}" ] || {
+            warn managed-executable-was-modified "${binary}"
+            warn receipt-nothing-was-changed-preserve-your "${state}"; exit 1
+        }
     fi
     old_version=$(cat "${state}/version")
     stable_version "${old_version}" || owned_error

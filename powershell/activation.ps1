@@ -7,15 +7,15 @@ function Invoke-CliInstaller {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
-    if ($Uninstall -and $ReplaceUnmanaged) { Exit-Installer '-ReplaceUnmanaged is install-only; it cannot authorize uninstall.' }
-    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { Exit-Installer 'This installer is for Windows; use install.sh on macOS or Linux.' }
+    if ($Uninstall -and $ReplaceUnmanaged) { Exit-Installer replaceunmanaged-is-install-only-it-cannot }
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { Exit-Installer this-installer-is-for-windows-use }
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA ('Programs\' + $Product.WindowsFolder) }
     $InstallDir = Get-AbsoluteDirectory $InstallDir
     $pathRoot = [IO.Path]::GetPathRoot($InstallDir)
-    if ($InstallDir -eq $pathRoot) { Exit-Installer 'Choose a user install directory below the drive root.' }
+    if ($InstallDir -eq $pathRoot) { Exit-Installer choose-a-user-install-directory-below-2 }
     Assert-OrdinaryDirectory $InstallDir
     if ($ModifyPath -and ($InstallDir.Contains(';') -or $InstallDir.Contains('%'))) {
-        Write-Step 'Note' 'This directory contains a PATH delimiter or expansion character. PATH was left unchanged.'
+        Show-Message this-directory-contains-a-path-delimiter
         $ModifyPath = $false
     }
     $exe = Join-Path $InstallDir ($Product.Command + '.exe')
@@ -23,13 +23,13 @@ function Invoke-CliInstaller {
     $lockPath = Join-Path $InstallDir ('.' + $Product.Command + '-install.lock')
     $cleanupPaths = @("$stateDir-removing", "$stateDir-removing-created")
     $existingDir = Get-ItemOrNull $InstallDir
-    if ($existingDir -and (-not $existingDir.PSIsContainer -or ($existingDir.Attributes -band [IO.FileAttributes]::ReparsePoint))) { Exit-Installer "The install directory is not an ordinary directory: $InstallDir" }
-    if ($Uninstall -and -not $existingDir) { Write-Host "$($Product.Name) is not installed there. Nothing was changed."; return }
+    if ($existingDir -and (-not $existingDir.PSIsContainer -or ($existingDir.Attributes -band [IO.FileAttributes]::ReparsePoint))) { Exit-Installer the-install-directory-is-not-an $InstallDir }
+    if ($Uninstall -and -not $existingDir) { Show-Message is-not-installed-there-nothing-was ($Product.Name); return }
     # Inspect known local conflicts without creating a lock or doing network work.
-    if (Get-ItemOrNull $lockPath) { Exit-Installer "Installer lock exists at $lockPath. Nothing was changed. Wait for its owner, or inspect the exact lock after confirming no installer is running." }
+    if (Get-ItemOrNull $lockPath) { Exit-Installer installer-lock-exists-at-nothing-was $lockPath }
     if ($existingDir) {
         foreach ($oldStage in @(Get-ChildItem -LiteralPath $InstallDir -Force -Filter ('.' + $Product.Command + '-stage-*'))) {
-            Exit-Installer "Incomplete earlier transaction evidence remains at $($oldStage.FullName). Nothing was changed. Preserve that directory and inspect recovery.txt, previous-state and any reported executable recovery paths before retrying."
+            Exit-Installer incomplete-earlier-transaction-evidence-remains-at ($oldStage.FullName)
         }
     }
     if ($ModifyPath) {
@@ -45,8 +45,8 @@ function Invoke-CliInstaller {
             Public = $Public; ModifyPath = $ModifyPath; Directory = $InstallDir }
         throw (Get-UnmanagedRefusal $exe $ScriptPath $refusal)
     }
-    if ($unmanaged -and -not [IO.Directory]::GetParent($InstallDir)) { Exit-Installer "Cannot preserve a recovery backup outside the filesystem-root install directory $InstallDir. Nothing was changed. Preserve the unowned executable manually before choosing a non-root directory." }
-    if ($unmanaged) { Write-Step 'Replace' "Only $exe will be replaced after verification; its original bytes will be retained outside $InstallDir. Existing PATH entries and directory ownership will not be adopted." }
+    if ($unmanaged -and -not [IO.Directory]::GetParent($InstallDir)) { Exit-Installer cannot-preserve-a-recovery-backup-outside $InstallDir }
+    if ($unmanaged) { Show-Message only-will-be-replaced-after-verification $exe $InstallDir }
     $created = -not $existingDir
     $lock = $null
     $tmp = $null
@@ -59,30 +59,30 @@ function Invoke-CliInstaller {
         if (-not $Uninstall) {
             $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
             $arch = switch ($native) { AMD64 { 'x86_64' } ARM64 { 'aarch64' } }
-            if (-not $arch -or -not $Product.Targets.ContainsKey($arch)) { Exit-Installer "No Windows release target for $native." }
+            if (-not $arch -or -not $Product.Targets.ContainsKey($arch)) { Exit-Installer no-windows-release-target-for $native }
             $target = $Product.Targets[$arch]
             $tmp = Join-Path ([IO.Path]::GetTempPath()) ('tectrun-' + [guid]::NewGuid().ToString('N'))
             [void][IO.Directory]::CreateDirectory($tmp)
             Receive-ReleasePayload $target $tmp $Product $Version $Public
             $newVersion = Get-ProgramVersion (Join-Path $tmp 'candidate.exe') $Product.Command $Version
-            Write-Step 'Tested' "$($Product.Command) $newVersion runs on this system."
+            Show-Message runs-on-this-system ($Product.Command) $newVersion
         }
         Assert-OrdinaryDirectory $InstallDir
         if ($created) { [void][IO.Directory]::CreateDirectory($InstallDir) }
         try { $lock = [IO.File]::Open($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-        catch { Exit-Installer "Another installer may be using $InstallDir, or its lock remains after interruption. Nothing was changed. Close it or inspect $lockPath before retrying." }
-        if ((Get-UninstallCleanup) -cne $pendingCleanup) { Exit-Installer "Uninstall cleanup changed after preflight. Retry in $InstallDir." }
+        catch { Exit-Installer another-installer-may-be-using-or $InstallDir $lockPath }
+        if ((Get-UninstallCleanup) -cne $pendingCleanup) { Exit-Installer uninstall-cleanup-changed-after-preflight-retry $InstallDir }
         $receipt = Read-Receipt $true
-        if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer "Installation changed after preflight at $exe or $stateDir. Nothing was replaced or removed; inspect the current files and rerun." }
+        if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer installation-changed-after-preflight-at-or $exe $stateDir }
         if ($Uninstall) {
             if ($pendingCleanup) {
                 Complete-UninstallCleanup $pendingCleanup
                 $created = $pendingCleanup -ceq $cleanupPaths[1]
-                Write-Host "Finished uninstall cleanup in $InstallDir."
+                Show-Message finished-uninstall-cleanup-in $InstallDir
                 return
             }
-            if (-not $receipt) { Write-Host "$($Product.Name) is not managed here. Nothing was changed."; return }
-            Write-Step 'Plan' "Uninstall $($Product.Name) $($receipt.Version) at $exe."
+            if (-not $receipt) { Show-Message is-not-managed-here-nothing-was ($Product.Name); return }
+            Show-Message uninstall-at ($Product.Name) ($receipt.Version) $exe
             if ($ModifyPath -and $receipt.PathEntry) { $pathMutex = Enter-PathLock }
             # Determine sharing while ownership is intact; only validated owned
             # entries may be excluded. PATH failure must leave a retryable install.
@@ -92,14 +92,14 @@ function Invoke-CliInstaller {
             $pathChange = $null
             if ($receipt.PathEntry) {
                 if (-not $ModifyPath -or $others.Count -gt 0) {
-                    Write-Step 'Plan' "Keep the owned user PATH entry: $($receipt.PathEntry). Remove it manually when no longer needed."
+                    Show-Message keep-the-owned-user-path-entry ($receipt.PathEntry)
                 } else {
                     $pathChange = Get-OwnedPathRemoval $receipt.PathEntry $receipt.PathWasAbsent
                 }
             }
             Invoke-ManagedUninstall $receipt $pathChange
             $created = $receipt.DirectoryCreated
-            Write-Host "$($Product.Name) has been uninstalled."
+            Show-Message has-been-uninstalled ($Product.Name)
             return
         }
         $stage = Join-Path $InstallDir ('.' + $Product.Command + '-stage-' + [guid]::NewGuid().ToString('N'))
@@ -117,9 +117,10 @@ function Invoke-CliInstaller {
         }
         # Downloads/probing can take time; validate the state used for mutation.
         $receipt = Read-Receipt $true
-        if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer "Installation changed after preflight at $exe or $stateDir. Nothing was replaced or removed; inspect the current files and rerun." }
-        $installAction = if ($unmanaged) { 'Replace with' } elseif ($receipt) { 'Update to' } else { 'Install' }
-        Write-Step 'Plan' "$installAction $($Product.Name) $newVersion at $exe."
+        if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer installation-changed-after-preflight-at-or $exe $stateDir }
+        if ($unmanaged) { Show-Message plan-replace $Product.Name $newVersion $exe }
+        elseif ($receipt) { Show-Message plan-update $Product.Name $newVersion $exe }
+        else { Show-Message plan-install $Product.Name $newVersion $exe }
         Invoke-RetiredRemoval $receipt
         $newReceipt = @{ Schema = 'tectrun-windows-1'; Owner = $Product.Id; Directory = $InstallDir; Command = $Product.Command; Version = $newVersion; BinaryHash = Get-Digest $candidate; Legal = @(); DirectoryCreated = $created; PathEntry = $null; PathWasAbsent = $false; Retired = $null }
         if ($receipt) { $newReceipt.DirectoryCreated = $receipt.DirectoryCreated; $newReceipt.PathEntry = $receipt.PathEntry; $newReceipt.PathWasAbsent = $receipt.PathWasAbsent }
@@ -146,7 +147,7 @@ function Invoke-CliInstaller {
                 }
             }
             $receipt = Read-Receipt $true
-            if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer "Installation changed after preflight at $exe or $stateDir. Nothing was replaced or removed; inspect the current files and rerun." }
+            if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer installation-changed-after-preflight-at-or $exe $stateDir }
             Write-Receipt $nextState $newReceipt
             $prepared = @{
                 PreviousState = Join-Path $stage 'previous-state'; NextState = $nextState; Candidate = $candidate
@@ -156,18 +157,18 @@ function Invoke-CliInstaller {
                 OldBinaryHash = if ($hadBinary) { Get-Digest $exe } else { '' }; NewBinaryHash = $newReceipt.BinaryHash
                 PathBefore = $pathBefore; PathExpected = $pathExpected; Committed = $false; Failure = ''
             }
-            $recovery = "Activation pending for $exe. Preserve this transaction if interruption or restoration fails. Original executable recovery: $backupPath. Prior ownership recovery: $($prepared.PreviousState). New ownership: $nextState. New executable: $candidate. Exact planned PATH entry: $($newReceipt.PathEntry). No whole PATH value will be restored. Transaction facts:`n" + ($prepared | ConvertTo-Json -Depth 8)
+            $recovery = (Get-Message activation-recovery-record $exe $backupPath ($prepared.PreviousState) $nextState $candidate ($newReceipt.PathEntry)) + "`n" + ($prepared | ConvertTo-Json -Depth 8)
             [IO.File]::WriteAllText((Join-Path $stage 'recovery.txt'), $recovery, $utf8)
-            if ($pathExpected) { Write-Step 'Plan' "Add to user PATH: $InstallDir" }
-            else { Write-Step 'Plan' 'Keep the existing user PATH.' }
-            if ($unmanaged) { Write-Step 'Recovery' "Planned original executable backup: $backupPath. It will be retained there after successful replacement." }
+            if ($pathExpected) { Show-Message add-to-user-path $InstallDir }
+            else { Show-Message keep-the-existing-user-path }
+            if ($unmanaged) { Show-Message planned-original-executable-backup-it-will $backupPath }
             $activation = $prepared
             if ($pathExpected) {
-                if (-not (Test-PathRecord (Get-UserPath) $pathBefore)) { Exit-Installer 'User PATH changed before activation.' }
+                if (-not (Test-PathRecord (Get-UserPath) $pathBefore)) { Exit-Installer user-path-changed-before-activation }
                 Save-UserPath $pathExpected
             }
             $receipt = Read-Receipt $true
-            if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer "Installation changed after preflight at $exe or $stateDir. Nothing was replaced or removed; inspect the current files and rerun." }
+            if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer installation-changed-after-preflight-at-or $exe $stateDir }
             if ($receipt) {
                 if ($hadBinary) { [IO.File]::Move($exe, $retired) }
                 [IO.Directory]::Move($stateDir, $activation.PreviousState)
@@ -183,32 +184,34 @@ function Invoke-CliInstaller {
         }
         if ($retired) {
             try { Invoke-RetiredRemoval $newReceipt }
-            catch { Write-Step 'Note' ("The prior executable remains recorded because cleanup failed: " + $_.Exception.Message) }
+            catch { Show-Message prior-cleanup-failed $_.Exception.Message }
         }
         if ($receipt) {
             try { Invoke-StateRemoval $activation.PreviousState $receipt.Legal }
-            catch { $preserveStage = $true; Exit-Installer "The new version is active, but previous installer state could not be removed at $($activation.PreviousState): $($_.Exception.Message)" }
+            catch { $preserveStage = $true; Exit-Installer the-new-version-is-active-but ($activation.PreviousState) ($_.Exception.Message) }
         }
-        if ($unmanaged) { Write-Step 'Recovery' "Original unmanaged executable retained at $backupPath. Uninstall will not remove it. To recover it, first uninstall the new managed executable, then move this exact backup to $exe." }
+        if ($unmanaged) { Show-Message original-unmanaged-executable-retained-at-uninstall $backupPath $exe }
         if ($ModifyPath) {
             $onSessionPath = @($env:Path.Split([char]';') | Where-Object { $_ -and (Test-SamePath $_ $InstallDir) }).Count -gt 0
             if (-not $onSessionPath) { $env:Path = $InstallDir + ';' + $env:Path }
-            Write-Step 'PATH' 'Open a new terminal to use the saved user PATH.'
-        } else { Write-Step 'PATH' 'Left unchanged.' }
+            Show-Message open-a-new-terminal-to-use
+        } else { Show-Message left-unchanged }
         $exeName = $Product.Command + '.exe'
         $found = Microsoft.PowerShell.Core\Get-Command -Name $exeName -CommandType Application -ListImported -TotalCount 1 -ErrorAction SilentlyContinue
         if ($found -and -not (Test-SamePath $found.Path $exe)) {
-            Write-Step 'PATH' "The installer session finds another ${exeName}: $($found.Path)"
+            Show-Message the-installer-session-finds-another ${exeName} ($found.Path)
         }
         try {
             $machineConflict = Find-MachinePathConflict ([Environment]::GetEnvironmentVariable('Path', 'Machine')) $exe
-            if ($machineConflict) { Write-Step 'PATH' "A new Windows session can find this machine PATH copy first: $machineConflict" }
-        } catch { Write-Step 'Note' "Could not check the machine PATH: $($_.Exception.Message)" }
-        $verb = if (-not $receipt) { 'installed' } elseif ($receipt.Version -ceq $newVersion) { 'reinstalled' } else { 'updated from ' + $receipt.Version }
-        Write-Host "$($Product.Name) $newVersion is $verb in $InstallDir."
-        Write-Host ('  Get started: & ' + (ConvertTo-QuotedCommand $exe) + ' --help')
-        Write-Host '  Save this reviewed installer as install.ps1 and reuse it to uninstall:'
-        Write-Host ('      & .\install.ps1 -Uninstall -InstallDir ' + (ConvertTo-QuotedCommand $InstallDir))
+            if ($machineConflict) { Show-Message a-new-windows-session-can-find $machineConflict }
+        } catch { Show-Message could-not-check-the-machine-path ($_.Exception.Message) }
+        if (-not $receipt) { Show-Message windows-installed $Product.Name $newVersion $InstallDir }
+        elseif ($receipt.Version -ceq $newVersion) { Show-Message windows-reinstalled $Product.Name $newVersion $InstallDir }
+        else { Show-Message windows-updated $Product.Name $newVersion $receipt.Version $InstallDir }
+        Show-Message windows-get-started
+        Write-InstallerLine ('& ' + (ConvertTo-QuotedCommand $exe) + ' --help')
+        Show-Message save-offline-installer install.ps1 "v$newVersion" "$($Product.Repository)/releases/tag/v$newVersion"
+        Write-InstallerLine ('& .\install.ps1 -Uninstall -InstallDir ' + (ConvertTo-QuotedCommand $InstallDir))
     } catch {
         $operationFailed = $true
         throw
@@ -219,9 +222,9 @@ function Invoke-CliInstaller {
             $restoreFailure = Restore-Activation $activation
             if (-not $restoreFailure) { $preserveStage = $false }
             else {
-                $detail = "`nRestoration is incomplete: $restoreFailure. Preserve transaction evidence at $stage and the exact recovery paths above."
+                $detail = "`n" + (Get-Message activation-restoration-incomplete $restoreFailure $stage)
                 try { [IO.File]::AppendAllText((Join-Path $stage 'recovery.txt'), $detail, $utf8) }
-                catch { Write-Step 'Note' "Could not update recovery.txt; preserve transaction evidence at $stage." }
+                catch { Show-Message could-not-update-recovery-txt-preserve $stage }
             }
         }
         $cleanupFailures = [Collections.Generic.List[string]]::new()
@@ -238,13 +241,13 @@ function Invoke-CliInstaller {
         try { if ($created -and $InstallDir -cne $pathRoot -and (Test-Path -LiteralPath $InstallDir) -and @(Get-ChildItem -LiteralPath $InstallDir -Force).Count -eq 0) { Remove-Item -LiteralPath $InstallDir -Force } }
         catch { $cleanupFailures.Add($_.Exception.Message) }
         if ($cleanupFailures.Count) {
-            $cleanupMessage = 'Cleanup failed: ' + ($cleanupFailures -join '; ')
-            if ($operationFailed -or $restoreFailure) { Write-Step 'Note' $cleanupMessage }
-            else { Exit-Installer $cleanupMessage }
+            $cleanupMessage = Get-Message cleanup-failed ($cleanupFailures -join '; ')
+            if ($operationFailed -or $restoreFailure) { Write-InstallerLine $cleanupMessage }
+            else { throw [InvalidOperationException]::new($cleanupMessage) }
         }
         if ($activation -and -not $activation.Committed -and $activation.Failure) {
-            if ($restoreFailure) { Exit-Installer "Activation failed: $($activation.Failure). Restoration is incomplete: $restoreFailure. Preserve transaction evidence at $stage." }
-            Exit-Installer "Activation failed; this transaction's changes were rolled back: $($activation.Failure)"
+            if ($restoreFailure) { Exit-Installer activation-failed-restoration-is-incomplete-preserve ($activation.Failure) $restoreFailure $stage }
+            Exit-Installer activation-failed-this-transaction-s-changes ($activation.Failure)
         }
     }
 }

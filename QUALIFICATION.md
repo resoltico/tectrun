@@ -1,6 +1,12 @@
 # Qualification
 
-Run the commands from the Tectrun checkout root. Use Git and the exact CPython release in [.python-version](.python-version), which the hosted workflow uses for setup. The builder and tests use the same interpreter and TOML 1.1 grammar. The generated runtime artifacts use native tools.
+Run from the Tectrun checkout root with Git and the CPython release in [.python-version](.python-version). Artifact checks through the build and verify commands require committed generator inputs. The builder and tests share the same interpreter. The generated artifacts run with the platform’s native tools.
+
+## Qualification targets and evidence
+
+The workflow configures macOS on Intel and ARM64, Linux on x86-64 and ARM64, and Windows on x86-64 and ARM64. The Windows matrix includes Windows PowerShell 5.1 and the pinned PowerShell 7 LTS and STS editions. A configured job describes the scope to test. Record evidence against the exact source revision and generated bundle that the check exercises.
+
+Use the **Required qualification** run for the candidate commit to check hosted coverage. Record operating-system architecture and engine separately for Windows, since the installer selects payloads by operating-system architecture. Keep service-session tests, standard-user tests, and signed-in language and clipboard checks distinct. Record each tested revision if suite and follow-up runs use different inputs. Report manual console, locale and clipboard checks and fluent review alongside the automated results.
 
 ## GitHub checks
 
@@ -16,22 +22,25 @@ When changing CPython, update both [`.python-version`](.python-version) and the 
 
 ## Qualify a Tectrun source tag
 
-Release qualification runs when a version tag is pushed. The tag must be stable, match [`VERSION`](VERSION), and point to a commit on the default branch’s history. The tagged commit must contain both workflow files and a `CHANGELOG.md` with one section headed `## [X.Y.Z] - YYYY-MM-DD` for that version. The section needs at least one release-note bullet outside a code fence. Once the workflow has run and is present on the default branch, use the GitHub CLI to rerun an existing tag. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+Release qualification checks a stable tag matching [`VERSION`](VERSION) on the default branch’s history. The tagged commit must contain both workflow files and a `CHANGELOG.md` section headed `## [X.Y.Z] - YYYY-MM-DD` with at least one release-note bullet outside a code fence. See the [product integration guide](RELEASE.md) for a downstream product’s release.
+
+To dispatch the check manually, set `TECTRUN_SOURCE_TAG` to an existing generator tag that meets these requirements. Use a checkout whose default branch contains the release-qualification workflow. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ~~~sh
-gh workflow run release-qualification.yml --ref v0.1.0
+gh workflow run release-qualification.yml --ref "${TECTRUN_SOURCE_TAG:?Set the Tectrun source tag}"
 ~~~
 
-Replace the example tag with the source tag you intend to qualify. Review **Required qualification** in the resulting run. The workflow uses read-only repository access. Use [the product integration guide](RELEASE.md) for a downstream product’s release.
+Review **Required qualification** in the resulting run.
 
 ### Reuse bundles from a qualified run
 
 A fresh release qualification retains the Windows and Unix fixture bundles from its Ubuntu x86-64 job as a GitHub Actions artifact. These bundles support qualification and are separate from product release assets.
 
-To reuse the bundles, take the numeric run ID from the URL of a successful fresh **Release qualification** run for the same tag. Replace the example tag and run ID below.
+To reuse the bundles, set `QUALIFIED_RUN_ID` to the numeric run ID from a successful fresh **Release qualification** run for the same source tag.
 
 ~~~sh
-gh workflow run release-qualification.yml --ref v0.1.0 -f qualified_run_id=123456789
+gh workflow run release-qualification.yml --ref "${TECTRUN_SOURCE_TAG:?Set the Tectrun source tag}" \
+  -f qualified_run_id="${QUALIFIED_RUN_ID:?Set the successful qualification run ID}"
 ~~~
 
 Review **Reuse qualified bundles** in the resulting run. It requires the same source commit and repository, a successful **Required qualification** job in the selected run’s latest attempt, and that attempt’s unexpired artifact. It downloads by artifact ID, checks the download digest, and verifies both bundles against the tagged checkout. If the artifact is missing or expired, dispatch without a run ID to qualify fresh bundles.
@@ -83,6 +92,8 @@ for profile in minimal-unix versioned-rooted; do
   python -m tectrun verify --profile "examples/$profile.toml" \
     --tag v1.2.3 --product-revision "$revision" --output "$output"
   "$work/tools/shellcheck" --shell=sh "$output"/*.sh
+  python -m tests.quick_body "$output/quick-install.sh" > "$work/quick-body.sh"
+  "$work/tools/shellcheck" --shell=sh "$work/quick-body.sh"
   for script in "$output"/*.sh; do /bin/sh -n "$script"; done
 done
 "$work/tools/shellcheck" --shell=bash tests/posix-lane.sh
@@ -117,7 +128,7 @@ The [Linux userland workflow](.github/workflows/qualify.yml) pins the container 
 
 Run the native suite only in a disposable Windows account or VM. The suite edits that account’s user PATH and restores the original raw value. Use a short writable test root to keep ordinary paths separate from overlong component and aggregate path cases. The .NET Framework command-line C# compiler builds the fixture executables.
 
-The Windows matrix uses inbox 5.1, the 7.6.11 LTS ZIP, and the 7.7.1 STS ZIP. Each PowerShell 7 ZIP is extracted into its own versioned directory. The pinned Windows ZIP engines include the fixes in the [December servicing advisory](https://github.com/PowerShell/Announcements/blob/main/pwsh/2026/12/CVE-2026-142659.md). The static PowerShell 7.0 analyzer profile checks syntax and command compatibility. The native ZIP lanes exercise the named engine versions and do not qualify MSIX packaging or execution.
+The Windows matrix uses inbox Windows PowerShell 5.1 and the PowerShell 7 LTS and STS ZIP releases in [the toolchain pins](tests/toolchains.json). The static analyzer checks syntax and command compatibility. The native Core lanes cover the ZIP distributions.
 
 The analyzer invocation uses CI’s process-scoped policy for the reviewed qualification script in a disposable environment. Follow your organization’s execution policy. If the test directory would be too long, set `$work` to a short location before creating it. If you plan to use the standard-user launcher, choose a location its account can read and traverse for the engine binaries. [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
 
@@ -159,6 +170,18 @@ Run the standard-user cases in addition to the full native suite. They cover ACL
 .\tests\windows-standard.ps1 -DisposableVm -Python $qualificationBasePython -Edition $editions -SourceRevision $revision
 ~~~
 
+The full Windows suite includes a first-byte stdin check under a BOM-bearing `Console.InputEncoding` with nonempty caller input. It exercises the real saved installer and verifies the caller’s managed reader, encoding, and input are preserved. Run it on Desktop 5.1 as well as Core. Desktop’s .NET Framework constructs its input writer from the console encoding and enables autoflush. For a BOM-bearing encoding, Tectrun uses the same console code page without a preamble during process launch and restores the original encoding and reader. Qualify this path independently of Core. [Process reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/System/services/monitoring/system/diagnosticts/Process.cs) · [StreamWriter reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/mscorlib/system/io/streamwriter.cs)
+
+## Installer localization
+
+The portable lane validates the source and eight translated catalogs, rejects bad source fingerprints and message parameters, and checks that the documented language inventory matches the generator. The native POSIX and Windows lanes use the independent [locale vectors](tests/language-vectors.json) to check rendered help and diagnostics. The Windows pipe cases decode stdout and stderr separately as UTF-8. English text assertions pin `TECTRUN_LANG=en`. The userland smoke runs localized help with an empty tool PATH and automatic selection without an installed libc locale.
+
+For release evidence, build both existing example profiles twice from the same clean committed sources under different builder locales. Compare all five artifact bytes and verify both bundles. In a separate checkout, edit one catalog and check that build refuses dirty generator inputs. Record the four script sizes and qualify the complete Quick Install block with both a saved invocation and the documented paste route.
+
+Use a disposable signed-in account or VM for native display-language and clipboard checks. Use a display language different from the formatting locale and start without `TECTRUN_LANG`. On macOS, set an unsupported preferred language ahead of a supported one and use a terminal whose `LANG` differs. On Windows, compare the account display language, `Get-UICulture` and `Get-Culture` on Desktop, LTS and STS. Record `Get-WinUILanguageOverride` on Desktop, where the signed-in display language can differ from the host UI culture. Check automatic selection in the wrapper and its child. Repeat with a manual override and continue into an offline uninstall using the original verified installer after a language change. Record the terminal and engine, and check console, PowerShell streams and redirected pipes separately. [PowerShell UI culture](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-uiculture) · [Windows display-language override](https://learn.microsoft.com/en-us/powershell/module/international/get-winuilanguageoverride)
+
+Check Arabic mixed-direction output with Latin paths, Japanese or Chinese widths, and long German messages in the native console. Copy and run the actual printed commands in a new fixture shell. Use a directory with spaces, apostrophes, and combining or CJK characters. Record exact arguments and terminal shaping behavior separately. Fluent reviewers should read the high-consequence messages in context, particularly unmanaged replacement, retained recovery files, rollback and offline uninstall. Record who reviewed each locale and update the status with the [catalogs](tectrun/catalogs/README.md).
+
 ## Acceptance evidence
 
 | Area | Enforced cases | Evidence limits |
@@ -167,7 +190,7 @@ Run the standard-user cases in addition to the full native suite. They cover ACL
 | Bundle | Fragment and encoding rejection, deterministic bytes, exact inventory, staging-write failure and concurrent output creation at publication. | The build filesystem must support atomic no-replace directory rename. |
 | Quick Install | Pinned selection, bad selectors, failed and partial transfers, invalid digests, public overrides, Windows child startup failure, retry retention, cleanup denial and console Ctrl+C. | Fixture transport. Check an actual exact-tag release separately. |
 | Payload | Version and asset checks, flat and rooted archives, duplicate and irregular members, and missing legal files. POSIX cases cover timeout and interruption of the version probe and its foreground helper, with preserved install state. The timeout case also verifies that an unrelated process in the caller’s group survives. | POSIX cleanup covers the probe’s process group. Record the test architecture and shell. |
-| Ownership | Shared paths, aliases, locks, stale POSIX state, moved receipts, unrelated data and unmanaged backups. | Windows needs native file and registry tests. |
+| Ownership | Shared paths, aliases, locks, stale POSIX state, moved installation records, unrelated data and unmanaged backups. | Windows needs native file and registry tests. |
 | Update | Live Windows process retirement, byte identity, second-update refusal, path casing and cleanup after the child exits. | Standard-user cases separately exercise overlong components, native aggregate path behavior and ACLs. |
 | Activation and uninstall | POSIX move failure, uninstall interruption and failed rollback. Windows receipt-move denial, termination between moves and commit, failed rollback with a concurrent file, retained evidence and verified retry. Offline uninstall on both. | Fault cases use disposable systems and stop the actual generated installer at an observed filesystem move boundary. |
 | PATH | POSIX aliases, edited and duplicate entries, shared directories and unsupported delimiters. Windows raw registry values and types, expansion, a missing value and duplicates. | Windows registry cases require a disposable account. |

@@ -10,7 +10,16 @@ import subprocess
 from pathlib import Path
 from shutil import which
 
-from .profile import SCHEMA_VERSION, VERSION_PATTERN, Profile, load, release_version, revision
+from .localization import Catalogs, powershell_literal
+from .profile import SCHEMA_VERSION, Profile, load, release_version, revision
+from .protocol import (
+    LATEST_REPLY_LIMIT,
+    LATEST_SENTINEL,
+    MANIFEST_DIGEST_LENGTH,
+    VERSION_DIAGNOSTIC_LIMIT,
+    VERSION_PATTERN,
+    VERSION_PROBE_SECONDS,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (".python-version", "VERSION", "tectrun", "posix", "powershell")
@@ -20,6 +29,7 @@ ORDERS = {
         (
             "prologue.sh",
             "settings",
+            "commands.sh",
             "options.sh",
             "receipt.sh",
             "recovery.sh",
@@ -30,12 +40,16 @@ ORDERS = {
             "entry.sh",
         ),
     ),
-    "quick-install.sh": ("posix", ("quick-prologue.sh", "settings", "download.sh", "quick.sh")),
+    "quick-install.sh": (
+        "posix",
+        ("quick-prologue.sh", "settings", "commands.sh", "download.sh", "quick.sh"),
+    ),
     "install.ps1": (
         "powershell",
         (
             "prologue.ps1",
             "settings",
+            "output.ps1",
             "download.ps1",
             "options.ps1",
             "path.ps1",
@@ -46,7 +60,16 @@ ORDERS = {
             "entry.ps1",
         ),
     ),
-    "quick-install.ps1": ("powershell", ("quick-prologue.ps1", "settings", "download.ps1", "quick.ps1")),
+    "quick-install.ps1": (
+        "powershell",
+        ("quick-prologue.ps1", "settings", "output.ps1", "download.ps1", "quick.ps1"),
+    ),
+}
+MESSAGE_GROUPS = {
+    "install.sh": ("common", "install", "posix", "posix-install"),
+    "install.ps1": ("common", "install", "powershell", "powershell-install"),
+    "quick-install.sh": ("common", "quick", "posix", "posix-quick"),
+    "quick-install.ps1": ("common", "quick", "powershell", "powershell-quick"),
 }
 SETTINGS_START = "# BEGIN GENERATED SETTINGS"
 SETTINGS_END = "# END GENERATED SETTINGS"
@@ -85,20 +108,6 @@ def sh_literal(value: str) -> str:
         octets = "".join(f"\\{byte:03o}" for byte in value.encode("utf-8"))
         return f"$(printf '{octets}')"
     return "'" + value.replace("'", "'\"'\"'") + "'"
-
-
-def _ps_literal(text: str) -> str:
-    parts = re.split("([‘’‚‛])", text)
-    if len(parts) == 1:
-        return "'" + text.replace("'", "''") + "'"
-    return (
-        "("
-        + " + ".join(
-            f"[string][char]0x{ord(part):04x}" if index % 2 else "'" + part.replace("'", "''") + "'"
-            for index, part in enumerate(parts)
-        )
-        + ")"
-    )
 
 
 def _posix_settings(profile: Profile, version: str, *, quick: bool) -> str:
@@ -154,19 +163,19 @@ def _powershell_settings(profile: Profile, version: str, *, quick: bool) -> str:
             ReleaseVersion=version,
         )
     lines = ["$Product = @{"]
-    lines.extend(f"    {key} = {_ps_literal(value)}" for key, value in values.items())
+    lines.extend(f"    {key} = {powershell_literal(value)}" for key, value in values.items())
     if not quick:
         lines.append("    Targets = @{")
         for target in profile.targets:
             if target.os != "windows":
                 continue
-            legal = ", ".join(map(_ps_literal, target.legal_files))
+            legal = ", ".join(map(powershell_literal, target.legal_files))
             lines.extend(
                 [
                     f"        {target.arch} = @{{",
-                    f"            Asset = {_ps_literal(target.asset)}",
-                    f"            ArchiveRoot = {_ps_literal(target.archive_root)}",
-                    f"            Executable = {_ps_literal(target.executable)}",
+                    f"            Asset = {powershell_literal(target.asset)}",
+                    f"            ArchiveRoot = {powershell_literal(target.archive_root)}",
+                    f"            Executable = {powershell_literal(target.executable)}",
                     f"            LegalFiles = @({legal})",
                     "        }",
                 ]
@@ -175,7 +184,52 @@ def _powershell_settings(profile: Profile, version: str, *, quick: bool) -> str:
     return "\n".join([*lines, "}"])
 
 
-def script(name: str, product: Profile, version: str, product_revision: str, tectrun_revision: str) -> bytes:
+def _quick_wrapper(parts: list[str], *, windows: bool) -> list[str]:
+    if windows:
+        return [
+            parts[0],
+            "& {\n    param($quickInvocation, $quickStackDepth)",
+            *parts[1:],
+            "} $MyInvocation @(Get-PSCallStack).Count",
+        ]
+    delimiter = "TECTRUN_QUICK_INSTALL"
+    if any(delimiter in part.splitlines() for part in parts[1:]):
+        msg = "Quick Install body contains its shell here-document delimiter"
+        raise ValueError(msg)
+    return [f"{parts[0]} <<'{delimiter}'", *parts[1:], delimiter]
+
+
+def _protocol_settings(*, windows: bool, quick: bool) -> str:
+    if windows:
+        values = {
+            "stable": powershell_literal(VERSION_PATTERN),
+            "manifestDigestLength": str(MANIFEST_DIGEST_LENGTH),
+        }
+        if quick:
+            values.update(
+                latestReplyLimit=str(LATEST_REPLY_LIMIT), latestSentinel=powershell_literal(LATEST_SENTINEL)
+            )
+        else:
+            values.update(
+                versionProbeSeconds=str(VERSION_PROBE_SECONDS),
+                versionDiagnosticLimit=str(VERSION_DIAGNOSTIC_LIMIT),
+            )
+        return "\n".join(f"${key} = {value}" for key, value in values.items())
+    values = {
+        "manifest_digest_length": str(MANIFEST_DIGEST_LENGTH),
+        "stable_version_pattern": sh_literal(VERSION_PATTERN.replace("(?:", "(")),
+    }
+    if quick:
+        values.update(latest_reply_limit=str(LATEST_REPLY_LIMIT), latest_sentinel=sh_literal(LATEST_SENTINEL))
+    else:
+        values.update(
+            version_probe_seconds=str(VERSION_PROBE_SECONDS),
+            version_diagnostic_limit=str(VERSION_DIAGNOSTIC_LIMIT),
+        )
+    return "\n".join(f"{key}={value}" for key, value in values.items())
+
+
+def _script(name: str, product: Profile, version: str, identity: str, catalogs: Catalogs) -> bytes:
     """Assemble one artifact and validate its authored fragment boundaries."""
     directory, order = ORDERS[name]
     if order.count("settings") != 1 or len(order) != len(set(order)):
@@ -190,13 +244,10 @@ def script(name: str, product: Profile, version: str, product_revision: str, tec
         msg = f"invalid prologue, settings or entry position for {name}"
         raise ValueError(msg)
     parts = []
+    language_fragment = "language.ps1" if windows else "language.sh"
     settings = _powershell_settings if windows else _posix_settings
-    for fragment in order:
+    for fragment in (*order[:2], language_fragment, *order[2:]):
         if fragment == "settings":
-            identity = (
-                f"# Tectrun {tectrun_version()} ({tectrun_revision})\n"
-                f"# Profile build v{version} ({product_revision})\n"
-            )
             parts.append(
                 identity
                 + SETTINGS_START
@@ -222,9 +273,13 @@ def script(name: str, product: Profile, version: str, product_revision: str, tec
                 msg = f"unexpected generated settings boundary in {fragment}"
                 raise ValueError(msg)
             parts.append(part.rstrip("\n"))
-    if name.startswith("quick-"):
-        opening, closing = ("& {", "}") if windows else ("(", ")")
-        parts = [parts[0], opening, *parts[1:], closing]
+    quick = name.startswith("quick-")
+    parts[2:2] = [
+        _protocol_settings(windows=windows, quick=quick),
+        catalogs.render(MESSAGE_GROUPS[name], windows=windows, pasteable=quick),
+    ]
+    if quick:
+        parts = _quick_wrapper(parts, windows=windows)
     body = "\n\n".join(parts) + "\n"
     return (codecs.BOM_UTF8 if windows else b"") + body.encode("utf-8")
 
@@ -235,14 +290,20 @@ def bundle(profile: Path, tag: str, product_revision: str, tectrun_revision: str
     revision(product_revision)
     revision(tectrun_revision)
     product, raw = load(profile, version)
-    files = {name: script(name, product, version, product_revision, tectrun_revision) for name in ORDERS}
+    catalogs = Catalogs(ROOT / "tectrun" / "catalogs")
+    renderer_version = tectrun_version()
+    identity = (
+        f"# Tectrun {renderer_version} ({tectrun_revision})\n"
+        f"# Profile build v{version} ({product_revision})\n"
+    )
+    files = {name: _script(name, product, version, identity, catalogs) for name in ORDERS}
     metadata = {
         "format": "tectrun-bundle-1",
         "profile_schema_version": SCHEMA_VERSION,
         "product_id": product.product.id,
         "product_tag": tag,
         "product_source_revision": product_revision,
-        "tectrun_version": tectrun_version(),
+        "tectrun_version": renderer_version,
         "tectrun_source_revision": tectrun_revision,
         "profile_sha256": hashlib.sha256(raw).hexdigest(),
         "artifacts": {name: hashlib.sha256(body).hexdigest() for name, body in files.items()},

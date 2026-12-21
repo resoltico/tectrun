@@ -67,6 +67,10 @@ jobs:
         run: |
           python -m tests.tools "$RUNNER_TEMP/tectrun-tools"
           "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=sh "$RUNNER_TEMP/"{fixture,unix-fixture}/*.sh
+          for quick in "$RUNNER_TEMP/"{fixture,unix-fixture}/quick-install.sh; do
+            python -m tests.quick_body "$quick" > "$RUNNER_TEMP/quick-body.sh"
+            "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=sh "$RUNNER_TEMP/quick-body.sh"
+          done
           "$RUNNER_TEMP/tectrun-tools/shellcheck" --shell=bash tests/posix-lane.sh
           "$RUNNER_TEMP/tectrun-tools/shfmt" -ln posix -i 4 -ci -d posix/
           "$RUNNER_TEMP/tectrun-tools/shfmt" -ln bash -i 4 -ci -d tests/posix-lane.sh
@@ -198,6 +202,11 @@ jobs:
       matrix:
         runner: [windows-2025, windows-11-arm]
         engine: [desktop, lts, sts]
+        include:
+          - runner: windows-2025
+            native_machine: AMD64
+          - runner: windows-11-arm
+            native_machine: ARM64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     defaults:
@@ -214,7 +223,16 @@ jobs:
       - name: Build, analyze and exercise the selected Windows host
         env:
           TECTRUN_TEST_ENGINE: ${{ matrix.engine }}
+          TECTRUN_TEST_NATIVE_MACHINE: ${{ matrix.native_machine }}
         run: |
+          $expected = $env:TECTRUN_TEST_NATIVE_MACHINE
+          $native = Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE
+          if ($native -cne $expected) { throw "Expected Windows $expected, got $native." }
+          $pythonPlatform = python -c 'import sysconfig; print(sysconfig.get_platform())'
+          $expectedPython = 'win-' + $expected.ToLowerInvariant()
+          if ($LASTEXITCODE -or $pythonPlatform -cne $expectedPython) { throw "Expected Python $expectedPython, got $pythonPlatform." }
+          Write-Host "Windows $native, Python $pythonPlatform"
+
           $out = Join-Path $env:RUNNER_TEMP 'fixture'
           $tools = Join-Path $env:RUNNER_TEMP 'tectrun-tools'
           $work = Join-Path $env:RUNNER_TEMP 'trq'
@@ -239,6 +257,13 @@ jobs:
               $edition = Join-Path $tools "powershell\$version\pwsh.exe"
               $running = & $edition -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
               if ($LASTEXITCODE -or $running -cne $version) { throw "Expected PowerShell $version, got $running." }
+          }
+          $runtime = & $edition -NoProfile -Command '[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()'
+          if ($LASTEXITCODE -or -not $runtime) { throw 'Could not identify the selected PowerShell runtime architecture.' }
+          Write-Host "PowerShell $env:TECTRUN_TEST_ENGINE runtime architecture: $runtime"
+          $expectedRuntime = if ($expected -ceq 'AMD64') { 'X64' } else { 'Arm64' }
+          if ($env:TECTRUN_TEST_ENGINE -ne 'desktop' -and $runtime -cne $expectedRuntime) {
+              throw "Expected PowerShell Core $expectedRuntime, got $runtime."
           }
           & $edition -NoProfile -Command '$PSVersionTable | Out-Host'
           & $edition -NoProfile -ExecutionPolicy Bypass -File tests/powershell-check.ps1 -Bundle $out

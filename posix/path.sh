@@ -31,14 +31,14 @@ plan_path() {
     path_ready=0
     : >"${stage}/path-actions"
     case "${install_dir}" in *:*)
-        note PATH 'A colon cannot be represented in PATH; startup files left unchanged.'
+        say a-colon-cannot-be-represented-in
         modify_path=0
         ;;
     *) : ;; esac
     case ":${PATH}:" in *":${install_dir}:"*) path_ready=1 ;; *) : ;; esac
     if [ "${modify_path}" = 0 ]; then return; fi
     if [ "${path_ready}" = 1 ]; then
-        step PATH "already includes ${install_dir}"; return
+        say already-includes "${install_dir}"; return
     fi
     startup_files >"${tmp}/startup-files"
     fish=${XDG_CONFIG_HOME:-${HOME}/.config}/fish/conf.d/${command_name}.fish
@@ -47,23 +47,23 @@ plan_path() {
     fi
     while IFS= read -r file; do
         require_line_path "${file}"
-        case "${file}" in /*) ;; *) die 'Startup paths must be absolute; use --no-modify-path.' ;; esac
+        case "${file}" in /*) ;; *) die startup-paths-must-be-absolute-use ;; esac
         path_created=1
         match_status=1
         if [ -e "${file}" ] || [ -h "${file}" ]; then
-            [ -f "${file}" ] || die "Startup path is not a regular file: ${file}"
-            if [ -r "${file}" ] && [ -w "${file}" ]; then :; else die "Startup file is not readable and writable: ${file}"; fi
+            [ -f "${file}" ] || die startup-path-is-not-a-regular "${file}"
+            if [ -r "${file}" ] && [ -w "${file}" ]; then :; else die startup-file-is-not-readable-and "${file}"; fi
             path_created=0
         else
             if [ "${file}" != "${fish}" ] || [ -d "${file%/*}" ]; then
-                [ -w "${file%/*}" ] || die "Startup directory is not writable: ${file%/*}"
+                [ -w "${file%/*}" ] || die startup-directory-is-not-writable "${file%/*}"
             fi
         fi
         case "${file}" in "${fish}") line=$(fish_line) ;; *) line=$(posix_line) ;; esac
         if [ "${path_created}" = 0 ]; then
             match_status=0
             grep -Fxq -- "${line}" "${file}" || match_status=$?
-            case "${match_status}" in 0 | 1) : ;; *) die "Could not read startup file: ${file}" ;; esac
+            case "${match_status}" in 0 | 1) : ;; *) die could-not-read-startup-file "${file}" ;; esac
         fi
         known=0
         record_index=0
@@ -84,11 +84,11 @@ plan_path() {
         if [ "${known}" = 1 ]; then
             if [ "${match_status}" = 0 ]; then
                 path_ready=1
-            else note PATH "Recorded startup entry was edited or removed; left alone: ${file}"; fi
+            else say recorded-startup-entry-was-edited-or "${file}"; fi
         elif [ "${match_status}" = 0 ]; then
             path_ready=1
         else
-            [ "${record_count}" -lt 100 ] || die 'Too many recorded startup paths; use --no-modify-path.'
+            [ "${record_count}" -lt 100 ] || die too-many-recorded-startup-paths-use
             printf '%s\n' "${file}" >"${new_state}/paths/${record_count}.file"
             printf '%s\n' "${line}" >"${new_state}/paths/${record_count}.line"
             printf '%s\n' "${path_created}" >"${new_state}/paths/${record_count}.created"
@@ -160,34 +160,43 @@ append_owned_paths() {
         line=$(cat "${new_state}/paths/${record_index}.line")
         path_created=$(cat "${new_state}/paths/${record_index}.created")
         if [ "${path_created}" = 1 ]; then
-            if [ "${file}" = "${fish}" ]; then mkdir -p "${file%/*}" || die "Could not create Fish configuration directory: ${file%/*}"; fi
+            if [ "${file}" = "${fish}" ]; then mkdir -p "${file%/*}" || die could-not-create-fish-configuration-directory "${file%/*}"; fi
             # A failed exclusive create never claims a concurrent user's file.
             (
                 set -C
                 : >"${file}"
-            ) || die "Startup file appeared or could not be created: ${file}" 'Installation activation was cancelled; concurrent content was preserved.'
+            ) || {
+                warn startup-file-appeared-or-could-not "${file}"
+                warn installation-activation-was-cancelled-concurrent-content; exit 1
+            }
             path_preparation=${file}
         else
             if [ -f "${file}" ] && [ -r "${file}" ] && [ -w "${file}" ]; then :; else
-                die "Startup file became nonregular or inaccessible: ${file}"
+                die startup-file-became-nonregular-or-inaccessible "${file}"
             fi
             match_status=0
             grep -Fxq -- "${line}" "${file}" || match_status=$?
             case "${match_status}" in
-                0) die "Startup entry appeared since planning: ${file}" 'Installation activation was cancelled; concurrent content was preserved.' ;;
+                0) {
+                    warn startup-entry-appeared-since-planning "${file}"
+                    warn installation-activation-was-cancelled-concurrent-content; exit 1
+                } ;;
                 1) : ;;
-                *) die "Could not recheck startup file before PATH append: ${file}" 'Installation activation was cancelled; existing content was preserved.' ;;
+                *) {
+                    warn could-not-recheck-startup-file-before "${file}"
+                    warn installation-activation-was-cancelled-existing-content; exit 1
+                } ;;
             esac
         fi
         stat -L "${identity_option}" '%d:%i' "${file}" >"${stage}/path-identity.${record_index}"
         if [ "${path_created}" = 0 ]; then
             cmp -s "${stage}/path-identity.${record_index}" "${new_state}/paths/${record_index}.identity" ||
-                die "Startup file was replaced since planning: ${file}"
+                die startup-file-was-replaced-since-planning "${file}"
         else
             cp "${stage}/path-identity.${record_index}" "${new_state}/paths/${record_index}.identity"
             path_receipt_changed=1
         fi
-        cat "${file}" >"${stage}/path-before.${record_index}" || die "Could not snapshot startup entry boundary: ${file}"
+        cat "${file}" >"${stage}/path-before.${record_index}" || die could-not-snapshot-startup-entry-boundary "${file}"
         last_byte_lines=1
         if [ -s "${file}" ]; then last_byte_lines=$(tail -c 1 "${file}" | wc -l | tr -d ' '); fi
         : >"${stage}/path-added.${record_index}"
@@ -201,10 +210,10 @@ append_owned_paths() {
         printf '%s\n' "${line}" >>"${stage}/path-added.${record_index}"
         printf '%s\n' "${record_index}" >>"${stage}/applied-paths"
         path_preparation=''
-        cmp -s "${file}" "${stage}/path-before.${record_index}" || die "Startup file changed before PATH append: ${file}"
-        cat "${stage}/path-added.${record_index}" >>"${file}" || die "Could not update PATH in ${file}; inspect retained transaction evidence."
+        cmp -s "${file}" "${stage}/path-before.${record_index}" || die startup-file-changed-before-path-append "${file}"
+        cat "${stage}/path-added.${record_index}" >>"${file}" || die could-not-update-path-in-inspect "${file}"
         path_ready=1
-        step PATH "added an owned startup entry in ${file}"
+        say added-an-owned-startup-entry-in "${file}"
     done <"${stage}/path-actions"
 }
 
@@ -217,15 +226,15 @@ remove_owned_paths() {
         file=$(cat "${state}/paths/${record_index}.file")
         line=$(cat "${state}/paths/${record_index}.line")
         if [ -e "${file}" ] || [ -h "${file}" ]; then
-            if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die "Could not read startup file: ${file}"; fi
+            if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die could-not-read-startup-file "${file}"; fi
             current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
             expected_identity=$(cat "${state}/paths/${record_index}.identity")
             if [ "${current_identity}" != "${expected_identity}" ]; then
-                note PATH "Startup file identity changed; left alone: ${file}"
+                say startup-file-identity-changed-left-alone "${file}"
                 record_index=$((record_index + 1))
                 continue
             fi
-            cat "${file}" >"${tmp}/path-original.${record_index}" || die "Could not read startup file: ${file}"
+            cat "${file}" >"${tmp}/path-original.${record_index}" || die could-not-read-startup-file "${file}"
             match_status=0
             grep -Fxq -- "${line}" "${tmp}/path-original.${record_index}" || match_status=$?
             case "${match_status}" in
@@ -233,7 +242,7 @@ remove_owned_paths() {
                     printf '%s\n' "${record_index}" >>"${tmp}/path-removals"
                     ;;
                 1) : ;;
-                *) die "Could not read startup file: ${file}" ;;
+                *) die could-not-read-startup-file "${file}" ;;
             esac
         fi
         record_index=$((record_index + 1))
@@ -245,48 +254,48 @@ remove_owned_paths() {
         # Earlier entries can alias this same physical file. Read current bytes
         # rather than restoring a stale prepared image or reintroducing lines.
         if [ ! -e "${file}" ] && [ ! -h "${file}" ]; then continue; fi
-        if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die "Could not read startup file: ${file}"; fi
+        if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die could-not-read-startup-file "${file}"; fi
         current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
-        [ "${current_identity}" = "$(cat "${state}/paths/${record_index}.identity")" ] || die "Startup file was replaced before removal: ${file}"
-        cat "${file}" >"${stage}/path-current.${record_index}" || die "Could not read startup file: ${file}"
+        [ "${current_identity}" = "$(cat "${state}/paths/${record_index}.identity")" ] || die startup-file-was-replaced-before-removal "${file}"
+        cat "${file}" >"${stage}/path-current.${record_index}" || die could-not-read-startup-file "${file}"
         before="${stage}/path-current.${record_index}"
         after="${stage}/path-updated.${record_index}"
         match_status=0
         matches=$(LC_ALL=C grep -anFx -- "${line}" "${before}") || match_status=$?
-        case "${match_status}" in 0) : ;; 1) continue ;; *) die "Could not read startup file: ${file}" ;; esac
+        case "${match_status}" in 0) : ;; 1) continue ;; *) die could-not-read-startup-file "${file}" ;; esac
         case "${matches}" in
             *'
 '*)
-                note PATH "Multiple identical startup entries were left in ${file}; inspect them before removing any."; continue
+                say multiple-identical-startup-entries-were-left "${file}"; continue
                 ;;
             *) ;;
         esac
         line_number=${matches%%:*}
         : >"${after}"
         if [ "${line_number}" -gt 1 ]; then
-            head -n "$((line_number - 1))" "${before}" >"${after}" || die "Could not prepare startup file: ${file}"
+            head -n "$((line_number - 1))" "${before}" >"${after}" || die could-not-prepare-startup-file "${file}"
         fi
-        tail -n "+$((line_number + 1))" "${before}" >"${stage}/path-suffix" || die "Could not prepare startup file: ${file}"
+        tail -n "+$((line_number + 1))" "${before}" >"${stage}/path-suffix" || die could-not-prepare-startup-file "${file}"
         case "${path_created}" in
             0:*)
                 if [ -s "${after}" ] && [ ! -s "${stage}/path-suffix" ]; then
                     prefix_bytes=$(wc -c <"${after}")
-                    head -c "$((prefix_bytes - 1))" "${after}" >"${stage}/path-without-separator" || die "Could not prepare startup file: ${file}"
+                    head -c "$((prefix_bytes - 1))" "${after}" >"${stage}/path-without-separator" || die could-not-prepare-startup-file "${file}"
                     preimage_digest=$(sha256_of "${stage}/path-without-separator")
                     if [ "${preimage_digest}" = "${path_created#0:}" ]; then
-                        cat "${stage}/path-without-separator" >"${after}" || die "Could not prepare startup file: ${file}"
+                        cat "${stage}/path-without-separator" >"${after}" || die could-not-prepare-startup-file "${file}"
                     fi
                 fi
                 ;;
             0 | 1) ;;
             *) owned_error ;;
         esac
-        cat "${stage}/path-suffix" >>"${after}" || die "Could not prepare startup file: ${file}"
-        cmp -s "${file}" "${before}" || die "Startup file changed or became unreadable: ${file}"
-        step Plan "Remove the owned PATH entry from ${file}."
+        cat "${stage}/path-suffix" >>"${after}" || die could-not-prepare-startup-file "${file}"
+        cmp -s "${file}" "${before}" || die startup-file-changed-or-became-unreadable "${file}"
+        say remove-the-owned-path-entry-from "${file}"
         profile_rewrite "${file}" "${before}" "${after}"
-        [ "${profile_rewrite_status}" = 0 ] || die "Could not remove owned PATH entry: ${file}"
+        [ "${profile_rewrite_status}" = 0 ] || die could-not-remove-owned-path-entry "${file}"
         printf '%s\n' "${path_created}" >"${rw_dir}/created"
-        step PATH "removed this installation's exact entry from ${file}"
+        say removed-this-installation-s-exact-entry "${file}"
     done <"${tmp}/path-removals"
 }

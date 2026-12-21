@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Portions from PDFConcat, Copyright 2026 Ervins Strauhmanis.
 
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+
 function Get-ItemOrNull([string]$Path) {
     try { return Get-Item -LiteralPath $Path -Force }
     catch [Management.Automation.ItemNotFoundException] { return $null }
 }
 function Assert-Regular([string]$Path, [bool]$Missing = $false) {
     $item = Get-ItemOrNull $Path
-    if (-not $item) { if ($Missing) { return $false }; Exit-Installer "Required managed file is missing: $Path" }
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Exit-Installer "Not a regular managed file; left untouched: $Path" }
+    if (-not $item) { if ($Missing) { return $false }; Exit-Installer required-managed-file-is-missing $Path }
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Exit-Installer not-a-regular-managed-file-left $Path }
     return $true
 }
 
@@ -23,70 +25,71 @@ function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [stri
     $exe = $Program
     $bin = Get-ItemOrNull $exe
     $state = Get-ItemOrNull $stateDir
-    if (-not $state -and $ExpectedHash) { Exit-Installer "Expected owned installer state is missing: $Directory. Preserve the transaction and its original executable backup for inspection." }
+    if (-not $state -and $ExpectedHash) { Exit-Installer expected-owned-installer-state-is-missing $Directory }
     if (-not $state) {
         if ($bin) {
             [void](Assert-Regular $exe)
         }
         return $null
     }
-    if (-not $state.PSIsContainer -or ($state.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Exit-Installer "Unmanaged installer state; left untouched: $stateDir" }
+    if (-not $state.PSIsContainer -or ($state.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Exit-Installer unmanaged-installer-state-left-untouched $stateDir }
     try {
         $receiptPath = Join-Path $stateDir 'receipt.json'
         $sealPath = Join-Path $stateDir 'receipt.sha256'
         [void](Assert-Regular $receiptPath)
         [void](Assert-Regular $sealPath)
-        if ($ExpectedHash -and (Get-Digest $receiptPath) -cne $ExpectedHash) { throw 'receipt differs from the verified transaction input' }
+        if ($ExpectedHash -and (Get-Digest $receiptPath) -cne $ExpectedHash) { throw (Get-Message receipt-differs-from-the-verified-transaction) }
         $seal = [IO.File]::ReadAllText($sealPath)
-        if ($seal -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z' -or (Get-Digest $receiptPath) -cne $seal.TrimEnd("`r", "`n")) { throw 'installer receipt changed or its seal is invalid' }
+        if ($seal -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z' -or (Get-Digest $receiptPath) -cne $seal.TrimEnd("`r", "`n")) { throw (Get-Message installer-receipt-changed-or-its-seal) }
         $r = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json
-        if ($r.Directory -isnot [string]) { throw 'receipt has no valid install directory' }
-        if (-not [string]::Equals((Get-AbsoluteDirectory $r.Directory), $InstallDir, [StringComparison]::OrdinalIgnoreCase)) { throw "receipt records a different directory: $($r.Directory). If that original ordinary directory still exists, rerun with -InstallDir $(ConvertTo-QuotedCommand $r.Directory); moved receipts and reparse aliases are not adopted" }
-        if ($r.Schema -cne 'tectrun-windows-1' -or $r.Owner -cne $Product.Id -or $r.Command -cne $Product.Command -or $r.DirectoryCreated -isnot [bool] -or $r.PathWasAbsent -isnot [bool]) { throw 'invalid receipt identity or flags' }
-        if ([string]$r.Version -cnotmatch ('\A' + $stable + '\z')) { throw 'invalid receipt version' }
-        if ($null -ne $r.PathEntry -and ($r.PathEntry -isnot [string] -or -not (Test-SamePath $r.PathEntry $InstallDir))) { throw 'invalid owned PATH entry' }
+        if ($r.Directory -isnot [string]) { throw (Get-Message receipt-has-no-valid-install-directory) }
+        if (-not [string]::Equals((Get-AbsoluteDirectory $r.Directory), $InstallDir, [StringComparison]::OrdinalIgnoreCase)) { $option = '-InstallDir ' + (ConvertTo-QuotedCommand $r.Directory)
+            throw ((Get-Message windows-receipt-location $r.Directory) + "`n" + $option) }
+        if ($r.Schema -cne 'tectrun-windows-1' -or $r.Owner -cne $Product.Id -or $r.Command -cne $Product.Command -or $r.DirectoryCreated -isnot [bool] -or $r.PathWasAbsent -isnot [bool]) { throw (Get-Message invalid-receipt-identity-or-flags) }
+        if ([string]$r.Version -cnotmatch ('\A' + $stable + '\z')) { throw (Get-Message invalid-receipt-version) }
+        if ($null -ne $r.PathEntry -and ($r.PathEntry -isnot [string] -or -not (Test-SamePath $r.PathEntry $InstallDir))) { throw (Get-Message invalid-owned-path-entry) }
         # Only the current file inventory is supported; receipts are never converted.
         $expected = @()
-        if ([string]$r.BinaryHash -notmatch '\A[0-9a-f]{64}\z') { throw 'invalid binary digest' }
+        if ([string]$r.BinaryHash -notmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-binary-digest) }
         $known = @('receipt.json', 'receipt.sha256')
         foreach ($legal in @($r.Legal)) {
-            if ($legal.Name -isnot [string] -or $legal.Name -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\z' -or $legal.Name.EndsWith('.') -or $expected -contains $legal.Name -or [string]$legal.Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw 'invalid or duplicate owned legal file' }
+            if ($legal.Name -isnot [string] -or $legal.Name -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\z' -or $legal.Name.EndsWith('.') -or $expected -contains $legal.Name -or [string]$legal.Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-or-duplicate-owned-legal-file) }
             $expected += $legal.Name
             $known += Join-Path 'legal' $legal.Name
         }
-        if ($expected.Count -gt 16) { throw 'too many receipt-owned legal files' }
+        if ($expected.Count -gt 16) { throw (Get-Message too-many-receipt-owned-legal-files) }
         if ($expected.Count) {
             $legalDirectory = Get-ItemOrNull (Join-Path $stateDir 'legal')
             if ($legalDirectory -and (-not $legalDirectory.PSIsContainer -or ($legalDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-                throw 'the receipt legal directory is not ordinary'
+                throw (Get-Message the-receipt-legal-directory-is-not)
             }
         }
         foreach ($item in Get-ChildItem -LiteralPath $stateDir -Force) {
-            if ($item.PSIsContainer -and $item.Name -cne 'legal') { throw 'unowned state directory' }
+            if ($item.PSIsContainer -and $item.Name -cne 'legal') { throw (Get-Message unowned-state-directory) }
         }
         foreach ($item in Get-ChildItem -LiteralPath $stateDir -Recurse -Force) {
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'reparse point in installer state' }
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw (Get-Message reparse-point-in-installer-state) }
             $relative = $item.FullName.Substring($stateDir.Length + 1)
-            if ($item.PSIsContainer) { if ($expected.Count -eq 0 -or $relative -cne 'legal') { throw 'unowned state directory' } }
-            elseif ($known -cnotcontains $relative) { throw 'unowned file in installer state' }
+            if ($item.PSIsContainer) { if ($expected.Count -eq 0 -or $relative -cne 'legal') { throw (Get-Message unowned-state-directory) } }
+            elseif ($known -cnotcontains $relative) { throw (Get-Message unowned-file-in-installer-state) }
         }
-        if (Assert-Regular $exe $AllowMissing) { if ((Get-Digest $exe) -cne $r.BinaryHash) { throw "managed executable has changed: $exe" } }
+        if (Assert-Regular $exe $AllowMissing) { if ((Get-Digest $exe) -cne $r.BinaryHash) { throw (Get-Message managed-executable-has-changed $exe) } }
         foreach ($legal in @($r.Legal)) {
             $path = Join-Path (Join-Path $stateDir 'legal') $legal.Name
-            if (Assert-Regular $path ([bool]$FinishingUninstall)) { if ((Get-Digest $path) -cne $legal.Hash) { throw "managed legal file has changed: $path" } }
+            if (Assert-Regular $path ([bool]$FinishingUninstall)) { if ((Get-Digest $path) -cne $legal.Hash) { throw (Get-Message managed-legal-file-has-changed $path) } }
         }
         if ($null -ne $r.Retired) {
-            if ([string]$r.Retired.Name -cnotmatch ('\A\.' + [regex]::Escape($Product.Command) + '-retired-[0-9a-f]{32}\.exe\z') -or [string]$r.Retired.Hash -notmatch '\A[0-9a-f]{64}\z') { throw 'invalid retired-file ownership' }
+            if ([string]$r.Retired.Name -cnotmatch ('\A\.' + [regex]::Escape($Product.Command) + '-retired-[0-9a-f]{32}\.exe\z') -or [string]$r.Retired.Hash -notmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-retired-file-ownership) }
             $path = Join-Path $InstallDir $r.Retired.Name
-            if (Assert-Regular $path $true) { if ((Get-Digest $path) -cne $r.Retired.Hash) { throw "retired executable has changed: $path" } }
+            if (Assert-Regular $path $true) { if ((Get-Digest $path) -cne $r.Retired.Hash) { throw (Get-Message retired-executable-has-changed $path) } }
         }
         return @{ Schema = 'tectrun-windows-1'; Owner = $r.Owner; Directory = $r.Directory; Command = $r.Command; Version = $r.Version; BinaryHash = $r.BinaryHash; Legal = @($r.Legal); DirectoryCreated = $r.DirectoryCreated; PathEntry = $r.PathEntry; PathWasAbsent = $r.PathWasAbsent; Retired = $r.Retired }
-    } catch { Exit-Installer "Cannot verify installer state at $stateDir`: $($_.Exception.Message). Preserve and inspect this exact state and its files before retrying; -ReplaceUnmanaged cannot bypass managed or corrupt state." }
+    } catch { Exit-Installer cannot-verify-installer-state-at-preserve $stateDir ($_.Exception.Message) }
 }
 function Get-InstallationFingerprint {
     Assert-OrdinaryDirectory $InstallDir
     $directory = Get-ItemOrNull $InstallDir
-    if ($directory -and (-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint))) { Exit-Installer "Install directory changed or is no longer an ordinary directory: $InstallDir. Nothing was replaced." }
+    if ($directory -and (-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint))) { Exit-Installer install-directory-changed-or-is-no $InstallDir }
     # Include payload presence and each verified state byte; staging and
     # unrelated directory contents do not become replacement authority.
     $parts = [Collections.Generic.List[string]]::new()
@@ -104,7 +107,7 @@ function Invoke-StateRemoval([string]$Directory, [object[]]$Legal) {
     foreach ($file in $Legal) {
         $path = Join-Path (Join-Path $Directory 'legal') $file.Name
         if (Assert-Regular $path $true) {
-            if ((Get-Digest $path) -cne $file.Hash) { Exit-Installer "Managed legal file changed; it was left untouched: $path" }
+            if ((Get-Digest $path) -cne $file.Hash) { Exit-Installer managed-legal-file-changed-it-was $path }
             Remove-Item -LiteralPath $path -Force
         }
     }
@@ -116,10 +119,10 @@ function Invoke-StateRemoval([string]$Directory, [object[]]$Legal) {
 }
 function Get-UninstallCleanup {
     $pending = @($cleanupPaths | Where-Object { Get-ItemOrNull $_ })
-    if ($pending.Count -gt 1) { Exit-Installer "Conflicting uninstall cleanup directories in $InstallDir. Inspect both before retrying." }
+    if ($pending.Count -gt 1) { Exit-Installer conflicting-uninstall-cleanup-directories-in-inspect $InstallDir }
     if ($pending.Count) {
         if (-not $Uninstall -or (Get-ItemOrNull $stateDir) -or (Get-ItemOrNull $exe)) {
-            Exit-Installer "Uninstall cleanup remains at $($pending[0]). Inspect it and run -Uninstall in this directory before installing again."
+            Exit-Installer uninstall-cleanup-remains-at-inspect-it ($pending[0])
         }
         return $pending[0]
     }
@@ -128,7 +131,7 @@ function Get-UninstallCleanup {
 function Complete-UninstallCleanup([string]$Directory) {
     $directoryItem = Get-ItemOrNull $Directory
     if (-not $directoryItem.PSIsContainer -or ($directoryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        Exit-Installer "Uninstall cleanup path is not an ordinary directory: $Directory"
+        Exit-Installer uninstall-cleanup-path-is-not-an $Directory
     }
     $receiptPath = Join-Path $Directory 'receipt.json'
     $sealPath = Join-Path $Directory 'receipt.sha256'
@@ -142,11 +145,11 @@ function Complete-UninstallCleanup([string]$Directory) {
     $remaining = @(Get-ChildItem -LiteralPath $Directory -Force)
     if ($remaining.Count) {
         if ($remaining.Count -ne 1 -or $remaining[0].Name -cne 'receipt.sha256') {
-            Exit-Installer "Unexpected files remain in uninstall cleanup directory: $Directory"
+            Exit-Installer unexpected-files-remain-in-uninstall-cleanup $Directory
         }
         [void](Assert-Regular $sealPath)
         if ([IO.File]::ReadAllText($sealPath) -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z') {
-            Exit-Installer "Invalid receipt seal in uninstall cleanup directory: $Directory"
+            Exit-Installer invalid-receipt-seal-in-uninstall-cleanup $Directory
         }
         Remove-Item -LiteralPath $sealPath -Force
     }

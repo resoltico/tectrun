@@ -10,7 +10,7 @@ main() {
     require_installer_commands "${action}" "${transport}"
     case "${identity_kernel}" in Darwin) identity_option=-f ;; *) identity_option=-c ;; esac
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/${command_name}-install.XXXXXX") || die could-not-create-a-temporary-directory
-    trap cleanup 0
+    trap 'cleanup "$?"; exit "$?"' 0
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     trap 'exit 1' PIPE

@@ -214,9 +214,10 @@ rollback() {
     fi
 }
 cleanup() {
-    cleanup_status=$?
+    cleanup_status=$1
     cleaning=1
     trap '' INT TERM HUP PIPE USR1 USR2
+    trap - 0
     stop_version_probe
     if [ "${uninstall_transition}" = 1 ]; then
         if [ "${uninstall_state_moved}" = 1 ]; then
@@ -257,7 +258,9 @@ cleanup() {
         rmdir "${install_dir}" 2>/dev/null || :
     fi
     if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
-    exit "${cleanup_status}"
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    return "${cleanup_status}"
 }
 destination_changed() {
     warn installation-changed-since-preflight "${binary}"

@@ -84,6 +84,7 @@ install() {
     activation_move ownership could-not-activate-installer-ownership "${state}" "${new_state}" "${state}"
     transition=0
     remove_created_dir=0
+    cleanup 0
     if [ -n "${old_version}" ] && [ "${old_version}" = "${new_version}" ]; then
         say reinstalled "${binary}" "${new_version}"
     elif [ -n "${old_version}" ]; then
@@ -150,5 +151,6 @@ uninstall() {
         record_index=$((record_index + 1))
     done
     remove_created_dir=${created_dir}
+    cleanup 0
     say has-been-uninstalled "${product_name}"
 }

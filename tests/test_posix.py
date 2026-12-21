@@ -5,6 +5,7 @@
 import io
 import os
 import platform
+import shlex
 import shutil
 import signal
 import subprocess
@@ -17,9 +18,10 @@ from hashlib import sha256
 from pathlib import Path
 lazy from collections.abc import Iterator
 
-from tectrun.profile import load
 from tectrun.publish import publish
-from tectrun.render import bundle, script, verify
+from tectrun.render import bundle, verify
+from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.test_localization import VECTORS, reordered_help_bundle
 
 SHELL = Path("/bin/sh")
 
@@ -78,9 +80,18 @@ class PosixTests(unittest.TestCase):
             "RELEASES": str(self.root),
             "SAMPLE_INSTALL_DIR": str(self.bin),
             "LC_ALL": "C",
+            "TECTRUN_LANG": "en",
         }
         kernel = {"Darwin": "macos", "Linux": "linux"}[platform.system()]
-        arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
+        machine = platform.machine()
+        if kernel == "macos" and machine == "x86_64":
+            # A translated Python reports x86_64 on an ARM64 Mac.
+            arm_hardware = subprocess.check_output(
+                ["/usr/sbin/sysctl", "-in", "hw.optional.arm64"], timeout=10
+            ).strip()
+            if arm_hardware == b"1":
+                machine = "arm64"
+        arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[machine]
         self.profile = self.root / "tectrun.toml"
         self.profile.write_text(
             f"""schema_version = 1
@@ -172,7 +183,7 @@ legal_files = ["LICENSE"]
     def minimal_tool_path(self) -> Path:
         """Create a host tool set with no network transfer program."""
         commands = """
-            awk cat chmod cmp cp dd find grep gzip head mkdir mktemp mv rm
+            awk cat chmod cmp cp dd find grep gzip head mkdir mkfifo mktemp mv od rm
             rmdir sed setsid sleep sort stat tail tar tr uname wc
         """
         for name in (*commands.split(), "sha256sum", "shasum"):
@@ -388,13 +399,16 @@ exit 7
             self.assertEqual(self.snapshot(), before)
 
     def test_install_update_and_offline_uninstall(self) -> None:
-        self.invoke()
+        self.invoke(TECTRUN_LANG="de")
         self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\n")
-        self.invoke(TAGS[1])
+        before = self.snapshot()
+        self.invoke(TECTRUN_LANG="ko")
+        self.assertEqual(self.snapshot(), before)
+        self.invoke(TAGS[1], TECTRUN_LANG="ja")
         self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.4\n")
         self.assertEqual(self.startup.read_bytes().count(b"# Tectrun:"), 1)
         self.fixture_tool("curl", 'touch "$HOME/unexpected-download"; exit 91\n')
-        self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/missing")
+        self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/missing", TECTRUN_LANG="lv")
         self.assertFalse(self.program.exists())
         self.assertFalse(self.receipt.exists())
         self.assertFalse((self.home / "unexpected-download").exists())
@@ -480,9 +494,40 @@ exit 7
 
     def test_locks_and_stale_preflight(self) -> None:
         self.invoke()
-        for lock in (self.bin / ".sample-install.lock", self.home / ".cli-installer-path.lock"):
+        original = self.program.read_bytes()
+        self.program.write_bytes(b"locally modified executable")
+        modified = self.snapshot()
+        for locale, headline, remedy in (
+            (
+                "es",
+                "Se modificó el archivo ejecutable gestionado",
+                "Conserva tus cambios o elige otro directorio",
+            ),
+            ("de", "Die verwaltete ausführbare Datei wurde verändert", "wählen Sie ein anderes Verzeichnis"),
+            (
+                "ja",
+                "管理対象の実行ファイルが変更されています",
+                "変更内容を保持するか、別のディレクトリを選んでください",
+            ),
+        ):
+            with self.subTest(locale=locale):
+                refused = self.invoke(TAGS[1], "--replace-unmanaged", success=False, TECTRUN_LANG=locale)
+                self.assertIn(headline, refused.stderr)
+                self.assertIn(remedy, refused.stderr)
+                self.assertIn(str(self.receipt), refused.stderr)
+                self.assertEqual(self.snapshot(), modified)
+        self.program.write_bytes(original)
+        installed = self.snapshot()
+        for lock, locale, explanation in (
+            (self.bin / ".sample-install.lock", "es", "qué proceso posee el bloqueo"),
+            (self.home / ".cli-installer-path.lock", "de", "Prozess, der die Sperre hält"),
+        ):
             lock.mkdir()
-            self.invoke(TAGS[1], success=False)
+            result = self.invoke(TAGS[1], success=False, TECTRUN_LANG=locale)
+            self.assertIn(str(lock), result.stderr)
+            self.assertIn(explanation, result.stderr)
+            self.assertTrue(lock.is_dir())
+            self.assertEqual(self.snapshot(), installed)
             lock.rmdir()
         self.fixture_tool(
             "curl",
@@ -496,6 +541,39 @@ exit 7
         result = self.invoke(TAGS[1], success=False, SAMPLE_DOWNLOAD_BASE="https://mirror.invalid")
         self.assertIn("modified", result.stderr)
         self.assertEqual(self.program.read_bytes(), b"external replacement")
+
+        self.receipt.rename(self.root / "previous-receipt")
+        self.program.write_bytes(b"original unmanaged program")
+        result = self.invoke(
+            TAGS[1],
+            "--replace-unmanaged",
+            success=False,
+            TECTRUN_LANG="es",
+            SAMPLE_DOWNLOAD_BASE="https://mirror.invalid",
+        )
+        self.assertIn("Revisa el archivo de destino actual y vuelve a intentarlo", result.stderr)
+        self.assertEqual(self.program.read_bytes(), b"external replacement")
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(list(self.root.glob(".sample-recovery.*")))
+
+    def test_spanish_uninstall_refusal_preserves_the_shared_directory(self) -> None:
+        self.invoke()
+        neighbor = self.bin / "unrelated"
+        neighbor.write_bytes(b"unrelated file")
+        format_file = self.receipt / "format"
+        format_file.unlink()
+        before = self.snapshot()
+        result = self.invoke(
+            TAGS[0],
+            "--uninstall",
+            success=False,
+            TECTRUN_LANG="es",
+            SAMPLE_DOWNLOAD_BASE="/offline",
+        )
+        self.assertIn(str(format_file), result.stderr)
+        self.assertIn("No borres el directorio compartido.", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(neighbor.read_bytes(), b"unrelated file")
 
     def test_move_failure_and_signal_restore(self) -> None:
         self.invoke()
@@ -541,32 +619,41 @@ exit 7
         wrapper.unlink()
         self.invoke(TAGS[1], success=False)
 
-    def test_public_quick_install_checks_pinned_bytes(self) -> None:
+    def fixture_public_transport(self) -> None:
         self.fixture_tool(
             "curl",
             r"""
             out=
+            format=
             while [ "$#" -gt 1 ]; do
-                case "$1" in --output) out=$2; shift ;; --write-out) shift ;; esac
+                case "$1" in --output) out=$2; shift ;; --write-out) format=$2; shift ;; esac
                 shift
             done
             printf '%s\n' "$1" >> "$HOME/requests"
             case "$1" in
                 */latest)
-                    if [ "${MODE-}" = selector ]; then printf '%s\n' 'https://github.com/example/sample/releases/tag/v1.2.3'
-                    elif [ -f "$HOME/resolved" ]; then
-                        printf '%s' 'https://github.com/example/sample/releases/tag/v1.2.4'
-                    else
-                        touch "$HOME/resolved"
-                        printf '%s' 'https://github.com/example/sample/releases/tag/v1.2.3'
-                    fi ;;
+                    if [ -f "$HOME/resolved" ]; then tag=v1.2.4
+                    else touch "$HOME/resolved"; tag=v1.2.3; fi
+                    endpoint=https://github.com/example/sample/releases/tag/$tag
+                    case "${MODE-}" in
+                        selector) printf '%s\n' "$endpoint";;
+                        selector-missing-sentinel) printf '%s' "$endpoint";;
+                        selector-nul) printf '%s\000%s' "$endpoint" '#TECTRUN-END';;
+                        *) printf '%s%s' "$endpoint" "${format#'%{url_effective}'}";;
+                    esac ;;
                 */download/v1.2.3/*)
                     /bin/cp "$RELEASES/1.2.3/${1##*/}" "$out" || exit
-                    if [ "${MODE-}:${1##*/}" = partial:install.sh ]; then exit 18; fi ;;
+                    case "${MODE-}:${1##*/}" in
+                        partial:install.sh) exit 18 ;;
+                        payload-fail:cli-*.tar.gz) exit 22 ;;
+                    esac ;;
                 *) exit 98 ;;
             esac
         """,
         )
+
+    def test_public_quick_install_checks_pinned_bytes(self) -> None:
+        self.fixture_public_transport()
         quick = self.root / TAGS[0] / "quick-install.sh"
 
         def run(**env: str) -> subprocess.CompletedProcess[str]:
@@ -575,10 +662,18 @@ exit 7
                 [SHELL, quick], env=self.env | env, text=True, capture_output=True, timeout=30, check=False
             )
 
-        for option in ({"MODE": "partial"}, {"MODE": "selector"}, {"SAMPLE_DOWNLOAD_BASE": "/ambient"}):
+        for option in (
+            {"MODE": "partial"},
+            {"MODE": "selector"},
+            {"MODE": "selector-missing-sentinel"},
+            {"MODE": "selector-nul"},
+            {"SAMPLE_DOWNLOAD_BASE": "/ambient"},
+            {"SAMPLE_UNINSTALL": "1"},
+        ):
             result = run(**option)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertFalse(self.program.exists())
+            self.assertFalse(list(self.root.glob("tectrun-quick.*")))
         manifest = self.root / TAGS[0] / "installer-sha256sums"
         original = manifest.read_text()
         for invalid in (original + original, "0" * 64 + original[64:]):
@@ -586,6 +681,30 @@ exit 7
             self.assertNotEqual(run().returncode, 0)
             self.assertFalse(self.program.exists())
         manifest.write_text(original)
+        failed = run(MODE="payload-fail", SAMPLE_NO_MODIFY_PATH="0")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("Could not download cli-1.2.3.tar.gz.", failed.stderr)
+        (retained,) = self.root.glob("tectrun-quick.*")
+        self.assertEqual((retained / "install.sh").read_bytes(), (quick.parent / "install.sh").read_bytes())
+        retry = next(line for line in failed.stderr.splitlines() if line.startswith("sh "))
+        retry_args = shlex.split(retry)
+        self.assertEqual(Path(retry_args[1]), retained / "install.sh")
+        self.assertIn("--public", retry_args)
+        self.assertEqual(retry_args[retry_args.index("--version") + 1], "v" + TAGS[0])
+        self.assertNotIn("--no-modify-path", retry_args)
+        replay = subprocess.run(
+            [SHELL, "-c", retry],
+            env=self.env | {"SAMPLE_NO_MODIFY_PATH": "1"},
+            encoding="utf-8",
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+        self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\n")
+        self.assertEqual(self.startup.read_bytes(), self.original)
+        self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+        shutil.rmtree(retained)
         (self.home / "requests").unlink()
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -594,6 +713,318 @@ exit 7
         self.assertEqual(len(requests), 5, requests)
         self.assertTrue(all("/download/v1.2.3/" in request for request in requests[1:]))
         self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+
+    def test_localized_help_and_missing_prerequisite_without_tools(self) -> None:
+        empty_path = str(self.root / "no-tools")
+        anchors = VECTORS["anchors"]
+        for override, tag in VECTORS["overrides"].items():
+            with self.subTest(override=override):
+                help_result = self.invoke(TAGS[0], "--help", PATH=empty_path, TECTRUN_LANG=override)
+                self.assertIn(anchors[tag][0], help_result.stdout)
+                self.assertIn("Grid’s fixture – ' $", help_result.stdout)
+                self.assertEqual(help_result.stderr, "")
+                if tag == "ar":
+                    for token in (
+                        b"SAMPLE_VERSION",
+                        b"SAMPLE_INSTALL_DIR",
+                        b"SAMPLE_NO_MODIFY_PATH=1",
+                        b"SAMPLE_DOWNLOAD_BASE",
+                        b"--replace-unmanaged",
+                        b"--no-modify-path",
+                        b"--version",
+                    ):
+                        self.assertIn(token, help_result.stdout.encode("utf-8"))
+        for tag, (_, diagnostic, _) in anchors.items():
+            with self.subTest(tag=tag):
+                result = self.invoke(success=False, PATH=empty_path, TECTRUN_LANG=tag)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertIn("awk", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.bin.exists())
+
+    def test_automatic_language_selection_from_session(self) -> None:
+        if platform.system() == "Linux":
+            vectors = (
+                ("", "", "ja_JP.UTF-8", "fr:es_MX:ar", "es"),
+                ("fr_FR", "ar_SA", "ja_JP", "nope:lv-LV", "lv"),
+                ("C.UTF-8", "", "ja_JP", "ar", "en"),
+                ("", "de_CH", "ja_JP", "bad!:zh-Latn-TW", "de"),
+                ("", "invalid!", "ja_JP", "ko", "ko"),
+                ("", "", "fr_FR", "unknown", "en"),
+                ("", "", "invalid!", "", "en"),
+            )
+        else:
+            vectors = (
+                ("ar_SA.UTF-8", "ja_JP", "zh_TW", "lv", "ar"),
+                ("", "de_CH.UTF-8", "zh_TW", "lv", "de"),
+                ("C.UTF-8", "lv", "ar_SA", "ja", "en"),
+            )
+        for all_locale, messages, default, choices, expected in vectors:
+            result = self.invoke(
+                TAGS[0],
+                "--help",
+                TECTRUN_LANG="",
+                LC_ALL=all_locale,
+                LC_MESSAGES=messages,
+                LANG=default,
+                LANGUAGE=choices,
+            )
+            self.assertIn(VECTORS["anchors"][expected][0], result.stdout)
+
+        if platform.system() == "Darwin":
+            # Vary only the preferences returned by defaults. The emitted
+            # installer still runs its stock plutil adapter and fallback paths.
+            generated = (self.root / TAGS[0] / "install.sh").read_text(encoding="utf-8")
+            native_read = "/usr/bin/defaults read -g AppleLanguages"
+            self.assertEqual(generated.count(native_read), 1)
+            script = self.root / "preferences-install.sh"
+            script.write_text(
+                generated.replace(native_read, 'printf "%s" "$MOCK_APPLE_LANGUAGES"'),
+                encoding="utf-8",
+            )
+            for preferences, expected in (
+                ('("fr-FR", <abcd>, "bad!", "ja-JP")', "ja"),
+                ('("fr-FR")', "en"),
+                ("()", "en"),
+                ('{"0"="ja-JP";}', "de"),
+                ("unparseable preference)", "de"),
+            ):
+                with self.subTest(preferences=preferences):
+                    output = subprocess.check_output(
+                        [SHELL, script, "--help"],
+                        env=self.env
+                        | {
+                            "TECTRUN_LANG": "",
+                            "LC_ALL": "",
+                            "LC_MESSAGES": "",
+                            "LANG": "de_CH.UTF-8",
+                            "MOCK_APPLE_LANGUAGES": preferences,
+                        },
+                        encoding="utf-8",
+                        timeout=15,
+                    )
+                    self.assertIn(VECTORS["anchors"][expected][0], output)
+
+    def test_localized_refusal_explains_the_nonexecutable_unmanaged_target(self) -> None:
+        self.bin.mkdir()
+        original = b"existing file"
+        self.program.write_bytes(original)
+        self.program.chmod(0o644)
+        for tag, record, executable in (
+            ("de", "keinen Installationsnachweis", "keine lesbare ausführbare Datei"),
+            ("ja", "インストール記録がなく", "読み取り可能な実行ファイルでもありません"),
+        ):
+            with self.subTest(tag=tag):
+                result = self.invoke(TAGS[0], "--replace-unmanaged", success=False, TECTRUN_LANG=tag)
+                self.assertIn(record, result.stderr)
+                self.assertIn(executable, result.stderr)
+                self.assertIn(str(self.program), result.stderr)
+                self.assertEqual(self.program.read_bytes(), original)
+                self.assertFalse(self.receipt.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_quick_retry_preserves_verified_bytes_and_intent(self) -> None:
+        self.fixture_public_transport()
+        self.bin = self.root / "dir ' 日本語"
+        self.program = self.bin / "sample"
+        self.bin.mkdir()
+        original = b"#!/bin/sh\nexit 0\n"
+        self.program.write_bytes(original)
+        self.program.chmod(0o755)
+        quick = self.root / TAGS[0] / "quick-install.sh"
+        temporary = self.root / "tmp ' 暫存"
+        temporary.mkdir()
+        env = self.env | {
+            "TMPDIR": temporary.name,
+            "SAMPLE_INSTALL_DIR": str(self.bin),
+            "SAMPLE_NO_MODIFY_PATH": "1",
+            "TECTRUN_LANG": "ar",
+        }
+        result = subprocess.run(
+            [SHELL, "-s"],
+            input=quick.read_text(encoding="utf-8"),
+            cwd=self.root,
+            env=env,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("لا يوجد سجل تثبيت", result.stderr)
+        self.assertIn("حُفظ المثبّت", result.stderr)
+        (work,) = temporary.glob("tectrun-quick.*")
+        self.assertEqual(
+            (work / "install.sh").read_bytes(), (self.root / TAGS[0] / "install.sh").read_bytes()
+        )
+        commands = [line for line in result.stderr.splitlines() if line.startswith("sh ")]
+        self.assertEqual(len(commands), 2, result.stderr)
+        for command in commands:
+            self.assertFalse(any(char in command for char in "\u200f\u2066\u2067\u2068\u2069"))
+            args = shlex.split(command)
+            self.assertEqual(Path(args[1]), work / "install.sh")
+            self.assertIn("--public", args)
+            self.assertIn("--no-modify-path", args)
+            self.assertEqual(args[args.index("--install-dir") + 1], str(self.bin))
+            self.assertEqual(args[args.index("--version") + 1].removeprefix("v"), TAGS[0])
+        replace, retry = commands
+        self.assertNotIn("--replace-unmanaged", shlex.split(retry))
+        self.assertIn("--replace-unmanaged", shlex.split(replace))
+        retry_env = env | {
+            "TMPDIR": str(temporary),
+            "SAMPLE_INSTALL_DIR": str(self.root / "wrong"),
+            "SAMPLE_NO_MODIFY_PATH": "0",
+        }
+        for command, expected in ((retry, 1), (replace, 0)):
+            replay = subprocess.run(
+                [SHELL, "-c", command],
+                env=retry_env,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(replay.returncode, expected, replay.stdout + replay.stderr)
+        self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\n")
+        (backup,) = self.root.glob(".sample-recovery.*/sample")
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(self.startup.read_bytes(), self.original)
+        result = self.invoke(
+            TAGS[0],
+            "--uninstall",
+            "--install-dir",
+            str(self.bin),
+            SAMPLE_DOWNLOAD_BASE="/offline",
+            TECTRUN_LANG="zh-Hant",
+        )
+        self.assertIn("已解除安裝", result.stdout)
+        self.assertFalse(self.program.exists())
+        self.assertEqual(backup.read_bytes(), original)
+
+    def test_saved_quick_install_cancels_child_on_direct_term(self) -> None:
+        self.fixture_public_transport()
+        quick = self.root / TAGS[0] / "quick-install.sh"
+        self.archive(
+            TAGS[0],
+            program=b"""#!/bin/sh
+printf '%s\n' "$$" > "$HOME/version-probe-pid"
+while [ ! -f "$HOME/release-version-probe" ]; do /bin/sleep 0.02; done
+printf 'sample 1.2.3\n'
+""",
+        )
+        with subprocess.Popen(
+            [SHELL, quick],
+            env=self.env,
+            start_new_session=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as child:
+            try:
+                self._wait_for_probe_markers(child, "version-probe-pid")
+                probe = int((self.home / "version-probe-pid").read_text())
+                child.send_signal(signal.SIGTERM)
+                child.wait(timeout=10)
+                (self.home / "release-version-probe").touch()
+                stdout, stderr = child.communicate(timeout=10)
+                self.assertEqual(child.returncode, 143, stdout + stderr)
+                self.assertIn("Verified installer retained", stderr)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(probe, 0)
+                self.assertFalse(self.program.exists())
+                (saved,) = self.root.glob("tectrun-quick.*/install.sh")
+                self.assertEqual(saved.read_bytes(), (quick.parent / "install.sh").read_bytes())
+            finally:
+                (self.home / "release-version-probe").touch()
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+
+    def test_quick_retains_verified_child_on_interrupt_and_reports_cleanup_failure(self) -> None:
+        self.fixture_public_transport()
+        quick = self.root / TAGS[0] / "quick-install.sh"
+        self.archive(TAGS[0], program=HANGING_VERSION_PROBE)
+        for sig, pasted in ((signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGINT, True)):
+            (self.home / "resolved").unlink(missing_ok=True)
+            (self.home / "version-probe-pid").unlink(missing_ok=True)
+            with (
+                self.subTest(signal=sig, pasted=pasted),
+                quick.open("rb") as block,
+                subprocess.Popen(
+                    [SHELL, "-s"] if pasted else [SHELL, quick],
+                    stdin=block if pasted else None,
+                    env=self.env,
+                    start_new_session=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                ) as child,
+            ):
+                try:
+                    self._wait_for_probe_markers(child, "version-probe-pid")
+                    os.killpg(child.pid, sig)
+                    stdout, stderr = child.communicate(timeout=10)
+                finally:
+                    if child.poll() is None:
+                        os.killpg(child.pid, signal.SIGTERM)
+                        child.kill()
+                self.assertIn(child.returncode, {-sig, 128 + sig}, stdout + stderr)
+                self.assertIn("Verified installer retained", stderr)
+                (work,) = self.root.glob("tectrun-quick.*")
+                self.assertEqual(
+                    (work / "install.sh").read_bytes(), (self.root / TAGS[0] / "install.sh").read_bytes()
+                )
+                shutil.rmtree(work)
+                self.assertFalse(self.program.exists())
+
+        self.archive(TAGS[0])
+        (self.home / "resolved").unlink()
+        self.fixture_tool(
+            "rm",
+            'case "$*" in *tectrun-quick.*) exit 1 ;; esac\nexec /bin/rm "$@"\n',
+        )
+        result = subprocess.run(
+            [SHELL, quick],
+            env=self.env,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Could not clean Quick Install files", result.stderr)
+        self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\n")
+        self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+
+    def test_closed_output_after_activation_does_not_restore_the_previous_version(self) -> None:
+        self.invoke()
+        self.fixture_tool(
+            "mv",
+            r"""
+            /bin/mv "$@" || exit
+            case "$1" in
+                */new-state)
+                    printf moved > "$HOME/activation-moved"
+                    while [ ! -f "$HOME/close-output" ]; do /bin/sleep 0.02; done ;;
+            esac
+            """,
+        )
+        command = [SHELL, self.root / TAGS[1] / "install.sh"]
+        env = self.env | {"SAMPLE_DOWNLOAD_BASE": str(self.root / TAGS[1]), "TECTRUN_LANG": "ar"}
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                self._wait_for_probe_markers(child, "activation-moved")
+                child.stdout.close()
+                (self.home / "close-output").touch()
+                child.wait(timeout=10)
+                self.assertNotEqual(child.returncode, 0)
+                self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.4\n")
+                self.assertEqual((self.receipt / "version").read_bytes(), b"1.2.4\n")
+                self.assertFalse((self.bin / ".sample-install.lock").exists())
+            finally:
+                if child.poll() is None:
+                    (self.home / "close-output").touch()
+                    child.kill()
+        self.invoke(TAGS[1], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
 
     def test_flat_second_product_in_shared_directory(self) -> None:
         self.invoke()
@@ -610,9 +1041,8 @@ exit 7
         profile.write_text(settings, encoding="utf-8")
         version = TAGS[0]
         release = self.root / version
-        product, _ = load(profile, version)
         other = release / "other.sh"
-        other.write_bytes(script("install.sh", product, version, "a" * 40, "b" * 40))
+        other.write_bytes(bundle(profile, "v" + version, "a" * 40, "b" * 40)["install.sh"])
         asset = release / "other.tar.gz"
         with tarfile.open(asset, "w:gz") as archive:
             data = b"#!/bin/sh\nprintf 'other 1.2.3\\n'\n"
@@ -638,9 +1068,206 @@ exit 7
         self.bin.rename(moved)
         alias.unlink()
         alias.symlink_to(moved)
-        result = self.invoke(TAGS[0], "--uninstall", success=False, SAMPLE_INSTALL_DIR=str(alias))
-        self.assertIn("physical directory", result.stderr)
-        self.assertTrue((moved / "sample").is_file())
+        watched = [self.startup, *(path for path in moved.rglob("*") if path.is_file())]
+        before = {path: path.read_bytes() for path in watched}
+        for locale, headline, remedy in (
+            ("en", "physical directory", "Run the installer with the option below"),
+            ("es", "registro de instalación difiere", "con la opción que se muestra abajo"),
+            ("de", "Installationsnachweis vermerkte Verzeichnis", "unten angegebenen Option"),
+            ("ja", "インストール記録のディレクトリ", "下のオプションでインストーラーを実行してください"),
+        ):
+            with self.subTest(locale=locale):
+                result = self.invoke(
+                    TAGS[0], "--uninstall", success=False, SAMPLE_INSTALL_DIR=str(alias), TECTRUN_LANG=locale
+                )
+                self.assertIn(headline, result.stderr)
+                self.assertIn(remedy, result.stderr)
+                option = next(line for line in result.stderr.splitlines() if line.startswith("--install-dir"))
+                self.assertEqual(shlex.split(option), ["--install-dir", str(self.bin)])
+                self.assertEqual({path: path.read_bytes() for path in watched}, before)
+
+    def test_invalid_forwarded_message_keeps_rollback_and_failure_status(self) -> None:
+        self.invoke()
+        before = self.snapshot()
+        installer = self.root / TAGS[1] / "install.sh"
+        original = installer.read_bytes()
+        call = b"activation_move binary could-not-activate-the-program "
+        self.assertIn(call, original)
+        installer.write_bytes(original.replace(call, b"activation_move binary missing-activation-message "))
+        self.fixture_tool(
+            "mv",
+            'case "$*" in *new-binary*) exit 92 ;; esac\nexec /bin/mv "$@"\n',
+        )
+        result = self.invoke(TAGS[1], success=False)
+        self.assertIn("invalid message call 'missing-activation-message'", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(list(self.bin.glob(".sample-stage.*")))
+        self.assertFalse((self.bin / ".sample-install.lock").exists())
+
+    def test_admission_matrix(self) -> None:
+        self.fixture_public_transport()
+        switches = {
+            "public": ["--public"],
+            "uninstall": ["--uninstall"],
+            "replace": ["--replace-unmanaged"],
+            "version": ["--version", TAGS[0]],
+        }
+        asset_root = self.root / TAGS[0]
+        for label, flags, settings, accepted in ADMISSION_CASES:
+            with self.subTest(case=label):
+                (self.home / "requests").unlink(missing_ok=True)
+                env = {"SAMPLE_DOWNLOAD_BASE": ""}
+                env.update(
+                    {
+                        f"SAMPLE_{key}": str(asset_root) if value == "local" else value
+                        for key, value in settings.items()
+                    }
+                )
+                result = self.invoke(
+                    TAGS[0], *(arg for flag in flags for arg in switches[flag]), success=accepted, **env
+                )
+                if "UNINSTALL" in settings:
+                    self.assertIn("Remove SAMPLE_UNINSTALL=1", result.stderr)
+                if accepted and "uninstall" not in flags:
+                    self.assertTrue(self.program.exists())
+                    self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+                else:
+                    self.assertFalse(self.bin.exists())
+                    self.assertFalse((self.home / "requests").exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_manifest_and_version_byte_contracts(self) -> None:
+        release = self.root / TAGS[0]
+        asset = release / "cli-1.2.3.tar.gz"
+        manifest = release / "sha256sums"
+        for label, data, accepted in manifest_cases(asset.name, sha256(asset.read_bytes()).hexdigest()):
+            with self.subTest(manifest=label):
+                manifest.write_bytes(data)
+                self.invoke(success=accepted)
+                if accepted:
+                    self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+                self.assertFalse(self.bin.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+        for label, data, accepted, _ in version_cases(TAGS[0]):
+            with self.subTest(version=label):
+                escaped = "".join(f"\\{byte:03o}" for byte in data)
+                self.archive(TAGS[0], program=b"#!/bin/sh\nprintf '" + escaped.encode("ascii") + b"'\n")
+                result = subprocess.run(
+                    [SHELL, release / "install.sh"],
+                    env=self.env | {"SAMPLE_DOWNLOAD_BASE": str(release)},
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                if not accepted:
+                    self.assertIn(b"Expected the downloaded program to report", result.stderr)
+                if accepted:
+                    self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+                self.assertFalse(self.bin.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+
+        self.archive(
+            TAGS[0],
+            program=b"""#!/bin/sh
+if IFS= read -r line; then exit 91; fi
+dd if=/dev/zero bs=1024 count=512 >&2 2>/dev/null
+printf 'sample 1.2.3\n'
+""",
+        )
+        result = subprocess.run(
+            [SHELL, release / "install.sh"],
+            input=b"the probe must not read this\n",
+            env=self.env | {"SAMPLE_DOWNLOAD_BASE": str(release)},
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.program.exists())
+
+    def test_native_probe_diagnostics_remain_decodable_at_the_byte_limit(self) -> None:
+        self.invoke()
+        before = self.snapshot()
+        release = self.root / TAGS[1]
+        left, right = "\N{FULLWIDTH LEFT PARENTHESIS}", "\N{FULLWIDTH RIGHT PARENTHESIS}"
+        for native, expected in (
+            (("abc" + "猫" * 1500).encode("utf-8"), "abc" + "猫" * 1364),
+            (b"caf\xe9\ninvalid \xed\xa0\x80 tail \xe7", "caf�\ninvalid ��� tail �"),
+        ):
+            with self.subTest(sample=expected[:12]):
+                # The long sample puts the leading byte of a three-byte character at byte 4096.
+                encoded = "".join(f"\\{byte:03o}" for byte in native).encode("ascii")
+                self.archive(TAGS[1], program=b"#!/bin/sh\nprintf '" + encoded + b"' >&2\nexit 7\n")
+                result = subprocess.run(
+                    [SHELL, release / "install.sh"],
+                    env=self.env | {"SAMPLE_DOWNLOAD_BASE": str(release), "TECTRUN_LANG": "ja"},
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                diagnostic = result.stderr.decode("utf-8")
+                self.assertEqual(result.returncode, 1, diagnostic)
+                self.assertIn(
+                    f"候補プログラムの err{left}最初の 4096 バイト{right}:\n" + expected + "\n",
+                    diagnostic,
+                )
+                self.assertIn(
+                    f"検証済みのプログラムを実行できませんでした{left}終了コード 7{right}。",
+                    diagnostic,
+                )
+                self.assertEqual(self.snapshot(), before)
+                self.assertFalse((self.bin / ".sample-install.lock").exists())
+                self.assertFalse(list(self.bin.glob(".sample-stage.*")))
+                self.assertFalse(list(self.root.glob("sample-install.*")))
+
+    def test_help_prose_reordering_preserves_declared_argument_roles(self) -> None:
+        installer = self.root / "reordered.sh"
+        installer.write_bytes(reordered_help_bundle(self.profile)["install.sh"])
+        for locale, environment in (("de", "Umgebungsvariablen"), ("ja", "環境変数")):
+            with self.subTest(locale=locale):
+                text = subprocess.check_output(
+                    [SHELL, installer, "--help"],
+                    env=self.env | {"TECTRUN_LANG": locale},
+                    encoding="utf-8",
+                    timeout=10,
+                )
+                product, variables = (
+                    text.splitlines()[0],
+                    next(line for line in text.splitlines() if environment in line),
+                )
+                self.assertIn("Grid’s fixture – ' $", product)
+                self.assertNotIn("SAMPLE_VERSION", product)
+                self.assertIn("SAMPLE_VERSION", variables)
+                self.assertIn("SAMPLE_INSTALL_DIR", variables)
+                self.assertNotIn("Grid’s fixture", variables)
+
+    def test_startup_recheck_refusal_explains_the_cancelled_path_edit(self) -> None:
+        self.fixture_tool(
+            "grep",
+            r"""
+            for last do :; done
+            if [ "$1" = -Fxq ] && [ "$last" = "$HOME/.profile" ]; then
+                if [ -f "$HOME/recheck-planned" ]; then exit 2; fi
+                : > "$HOME/recheck-planned"
+            fi
+            if [ -x /usr/bin/grep ]; then exec /usr/bin/grep "$@"; fi
+            exec /bin/grep "$@"
+            """,
+        )
+        for locale, recheck, cancelled in (
+            ("de", "nicht erneut geprüft werden", "Aktivierung der Installation wurde abgebrochen"),
+            ("es", "volver a comprobar el archivo de inicio", "Se canceló la activación de la instalación"),
+        ):
+            with self.subTest(locale=locale):
+                (self.home / "recheck-planned").unlink(missing_ok=True)
+                result = self.invoke(success=False, TECTRUN_LANG=locale)
+                self.assertIn(recheck, result.stderr)
+                self.assertIn(cancelled, result.stderr)
+                self.assertIn(str(self.startup), result.stderr)
+                self.assertFalse(self.program.exists())
+                self.assertFalse(self.receipt.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
 
     def test_architecture_and_version_rejected_before_mutation(self) -> None:
         self.fixture_tool("uname", 'case "$1" in -s) printf "Linux\\n" ;; *) printf "other\\n" ;; esac\n')

@@ -27,7 +27,19 @@ Describe 'Generated PowerShell artifacts' {
     }
     It 'round trips quotes and Unicode through the actual help entry point' {
         $expected = "Grid$([char]0x2019)s Fixture ' $ " + [char]0x60 + ' ' + [char]0x03a9
-        $helpText = & $install -Help 6>&1 | Out-String
+        $original = $env:TECTRUN_LANG
+        $originalEncoding = [Console]::OutputEncoding
+        try {
+            $env:TECTRUN_LANG = 'en'
+            $before = [Console]::Out
+            $information = & $install -Help 6>&1
+            $information | Should -BeOfType ([Management.Automation.InformationRecord])
+            [object]::ReferenceEquals($before,[Console]::Out) | Should -BeTrue
+            [Console]::OutputEncoding.CodePage | Should -Be $originalEncoding.CodePage
+            $helpText = $information | Out-String
+        } finally {
+            $env:TECTRUN_LANG = $original
+        }
         $helpText | Should -Match ([regex]::Escape($expected))
         $ast = [Management.Automation.Language.Parser]::ParseFile($install, [ref]$null, [ref]$null)
         foreach ($parameter in $ast.ParamBlock.Parameters) {

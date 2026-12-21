@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Portions from PDFConcat, Copyright 2026 Ervins Strauhmanis.
 
-version_probe_seconds=20
 version_probe_pid=''
 version_watchdog_pid=''
 
@@ -9,37 +8,87 @@ detect_platform() {
     machine=$(uname -m)
     case "${identity_kernel}" in
         Darwin)
-            arm_hardware=$(/usr/sbin/sysctl -in hw.optional.arm64) || die 'Could not detect the native macOS processor.'
+            arm_hardware=$(/usr/sbin/sysctl -in hw.optional.arm64) || die could-not-detect-the-native-macos
             [ "${arm_hardware}" != 1 ] || machine=arm64
             kernel=macos
             ;;
         Linux) kernel=linux ;;
-        *) die "No POSIX installer target for ${identity_kernel}." ;;
+        *) die no-posix-installer-target-for "${identity_kernel}" ;;
     esac
     case "${machine}" in
         x86_64 | amd64) arch=x86_64 ;;
         aarch64 | arm64) arch=aarch64 ;;
-        *) die "Unsupported processor: ${machine}" ;;
+        *) die unsupported-processor "${machine}" ;;
     esac
     system="${kernel}:${arch}"
-    select_target "${system}" || die "No release target for ${system}."
+    select_target "${system}" || die no-release-target-for "${system}"
 }
 fetch() {
     case "${base}" in
-        https://*) public_download --output "$2" "${base}/$1" || die "Could not download $1." ;;
-        /*) cp "${base}/$1" "$2" || die "Could not copy $1." ;;
-        *) die 'The release mirror must be HTTPS or an absolute local directory.' ;;
+        https://*) public_download --output "$2" "${base}/$1" || die could-not-download "$1" ;;
+        /*) cp "${base}/$1" "$2" || die could-not-copy "$1" ;;
+        *) die the-release-mirror-must-be-https ;;
     esac
 }
+# Read bytes without asking awk or the host locale to decode the input.
+# Keep complete UTF-8 sequences, replacing malformed chunks. An unfinished
+# sequence at the sample boundary is skipped when there is additional output.
+render_candidate_sample() {
+    LC_ALL=C od -A n -v -t u1 "$1" | LC_ALL=C awk -v limit="$version_diagnostic_limit" '
+        function replacement() { printf "%c%c%c", 239, 191, 189 }
+        function emit(byte) {
+            if (pending) {
+                if (byte >= low && byte <= high) {
+                    sequence = sequence sprintf("%c", byte)
+                    low = 128
+                    high = 191
+                    if (--pending == 0) printf "%s", sequence
+                    return
+                }
+                replacement()
+                pending = 0
+            }
+            if (byte < 128) {
+                printf "%c", byte
+                return
+            }
+            low = 128
+            high = 191
+            if (byte >= 194 && byte <= 223) {
+                pending = 1
+            } else if (byte >= 224 && byte <= 239) {
+                pending = 2
+                if (byte == 224) low = 160
+                if (byte == 237) high = 159
+            } else if (byte >= 240 && byte <= 244) {
+                pending = 3
+                if (byte == 240) low = 144
+                if (byte == 244) high = 143
+            } else {
+                replacement()
+            }
+            sequence = sprintf("%c", byte)
+        }
+        {
+            for (i = 1; i <= NF; i++) {
+                if (++seen <= limit) emit($i + 0)
+            }
+        }
+        END {
+            if (pending && seen <= limit) replacement()
+        }
+    '
+}
+
 candidate_error() {
     for stream in out err; do
         if [ -s "${tmp}/version.${stream}" ]; then
-            printf 'Candidate %s (first 4096 bytes):\n' "${stream}" >&2
-            head -c 4096 "${tmp}/version.${stream}" >&2
+            warn candidate-output "${stream}" "${version_diagnostic_limit}"
+            render_candidate_sample "${tmp}/version.${stream}" >&2
             printf '\n' >&2
         fi
     done
-    die "$1"
+    die "$@"
 }
 
 version_watchdog() {
@@ -73,7 +122,12 @@ launch_version_probe() {
     esac
     supervisor=$(cat <<'END_VERSION_SUPERVISOR'
 platform=$2
+work=$3
+limit=$4
 child=""
+child_done=0
+output_reader=""
+error_reader=""
 cancelled=0
 cancel() {
     cancelled=1
@@ -81,23 +135,62 @@ cancel() {
     trap "" TERM
     if [ "$platform" = Darwin ]; then
         kill -s KILL -- "-$child" 2>/dev/null || :
-        wait "$child" 2>/dev/null || :
-    else
+    elif [ "$child_done" = 0 ]; then
         kill -s KILL "$child" 2>/dev/null || :
-        wait "$child" 2>/dev/null || :
-        kill -s KILL -- "-$$"
     fi
+    if [ "$child_done" = 0 ]; then wait "$child" 2>/dev/null || :; fi
+    for reader in "$output_reader" "$error_reader"; do
+        [ -z "$reader" ] || kill -s TERM "$reader" 2>/dev/null || :
+    done
+    for reader in "$output_reader" "$error_reader"; do
+        [ -z "$reader" ] || wait "$reader" 2>/dev/null || :
+    done
+    if [ "$platform" = Linux ]; then kill -s KILL -- "-$$"; fi
     exit 143
 }
+collect_prefix() {
+    reader=""
+    stopped=0
+    stop_capture() {
+        stopped=1
+        [ -n "$reader" ] || return 0
+        kill -s TERM "$reader" 2>/dev/null || :
+        wait "$reader" 2>/dev/null || :
+        exit 143
+    }
+    trap stop_capture TERM
+    exec 3<&0
+    head -c "$1" <&3 >"$2" &
+    reader=$!
+    [ "$stopped" = 0 ] || stop_capture
+    wait "$reader" || exit "$?"
+    reader=""
+    trap 'exit 143' TERM
+    [ "$stopped" = 0 ] || exit 143
+    exec cat <&3 >/dev/null
+}
 trap cancel TERM
+# Run readers alongside the probe. The supervisor must remain the probe's
+# direct parent so it can reap it before signalling the Linux process group.
+collect_prefix "$((limit + 1))" "$work/version.out" <"$work/version.stdout" &
+output_reader=$!
+collect_prefix "$((limit + 1))" "$work/version.err" <"$work/version.stderr" &
+error_reader=$!
 if [ "$platform" = Darwin ]; then set -m || exit 1; fi
-"$1" --version &
+"$1" --version </dev/null >"$work/version.stdout" 2>"$work/version.stderr" &
 child=$!
 if [ "$cancelled" = 1 ]; then cancel; fi
-wait "$child"
+status=0
+wait "$child" || status=$?
+child_done=1
+wait "$output_reader" || status=1
+output_reader=""
+wait "$error_reader" || status=1
+error_reader=""
+exit "$status"
 END_VERSION_SUPERVISOR
     )
-    exec "$@" -c "${supervisor}" tectrun-version "${candidate}" "${identity_kernel}"
+    exec "$@" -c "${supervisor}" tectrun-version "${candidate}" "${identity_kernel}" "${tmp}" "${version_diagnostic_limit}"
 }
 
 cancel_version_probe() {
@@ -118,6 +211,7 @@ stop_version_probe() {
 }
 
 probe_version() {
+    mkfifo "${tmp}/version.stdout" "${tmp}/version.stderr" || die could-not-prepare-program-version-probe
     probe_signal=0
     probe_failure=''
     probe_status=0
@@ -128,7 +222,7 @@ probe_version() {
     trap 'probe_failure=watchdog; cancel_version_probe' USR2
     # Keep the Linux launcher from becoming a group leader before setsid.
     set +m
-    launch_version_probe </dev/null >"${tmp}/version.out" 2>"${tmp}/version.err" &
+    launch_version_probe </dev/null 2>/dev/null &
     version_probe_pid=$!
     version_watchdog "$$" &
     version_watchdog_pid=$!
@@ -145,10 +239,10 @@ probe_version() {
     stop_version_probe
     trap - USR1 USR2
     case "${probe_failure}" in
-        timeout) candidate_error "The version probe timed out after ${version_probe_seconds} seconds." ;;
-        watchdog) die 'The version probe watchdog failed.' ;;
+        timeout) candidate_error the-version-probe-timed-out-after "${version_probe_seconds}" ;;
+        watchdog) die the-version-probe-watchdog-failed ;;
     esac
-    [ "${probe_status}" = 0 ] || candidate_error "The verified program could not run (exit ${probe_status})."
+    [ "${probe_status}" = 0 ] || candidate_error the-verified-program-could-not-run "${probe_status}"
 }
 
 download_and_verify() {
@@ -159,33 +253,33 @@ download_and_verify() {
         https://*)
             authority=${base#https://}
             authority=${authority%%/*}
-            case "${authority}" in '' | *@*) die 'Invalid HTTPS release mirror authority.' ;; esac
+            case "${authority}" in '' | *@*) die invalid-https-release-mirror-authority ;; esac
             backslash=$(printf '\134')
-            case "${base}" in *'?'* | *'#'* | *"${backslash}"* | *' '*) die 'Invalid HTTPS release mirror URL.' ;; esac
+            case "${base}" in *'?'* | *'#'* | *"${backslash}"* | *' '*) die invalid-https-release-mirror-url ;; esac
             ;;
         /*) : ;;
-        *) die 'The release mirror must be HTTPS or an absolute local directory.' ;;
+        *) die the-release-mirror-must-be-https ;;
     esac
     fetch "${checksum_name}" "${tmp}/checksums"
     fetch "${asset}" "${tmp}/payload.tar.gz"
     verify_download "${asset}" "${tmp}/checksums" "${tmp}/payload.tar.gz"
-    step Verified "${asset} matches the release checksums."
+    say matches-the-release-checksums "${asset}"
     mkdir "${tmp}/extract"
-    LC_ALL=C tar -tzf "${tmp}/payload.tar.gz" >"${tmp}/archive-list" || die 'Cannot read tar.gz archive.'
+    LC_ALL=C tar -tzf "${tmp}/payload.tar.gz" >"${tmp}/archive-list" || die cannot-read-tar-gz-archive
     member_prefix=''
     [ -z "${archive_root}" ] || member_prefix=${archive_root}/
     for name in "${archive_exe}" ${legal_files}; do
         member=${member_prefix}${name}
         count=$(LC_ALL=C awk -v member="${member}" '$0 == member { n++ } END { print n+0 }' "${tmp}/archive-list")
-        [ "${count}" = 1 ] || die "Archive must contain exactly one ${member}."
+        [ "${count}" = 1 ] || die archive-must-contain-exactly-one "${member}"
         LC_ALL=C tar -tvzf "${tmp}/payload.tar.gz" "${member}" >"${tmp}/member-type" ||
-            die "Could not inspect ${member}."
+            die could-not-inspect "${member}"
         LC_ALL=C awk 'NR != 1 || substr($0,1,1) != "-" { exit 1 } END { if (NR != 1) exit 1 }' "${tmp}/member-type" ||
-            die "Archive member is not a unique regular file: ${member}."
+            die archive-member-is-not-a-unique "${member}"
         # Only stream our reviewed member into a new file under our own basename.
         LC_ALL=C tar -xOzf "${tmp}/payload.tar.gz" "${member}" >"${tmp}/extract/${name}" ||
-            die "Could not extract ${member}."
-        [ -s "${tmp}/extract/${name}" ] || die "Required archive member is empty: ${member}."
+            die could-not-extract "${member}"
+        [ -s "${tmp}/extract/${name}" ] || die required-archive-member-is-empty "${member}"
     done
     candidate=${tmp}/extract/${archive_exe}
     chmod 755 "${candidate}"
@@ -196,9 +290,9 @@ download_and_verify() {
     cmp -s "${tmp}/version.expected" "${tmp}/version.out" || comparison_status=$?
     case "${comparison_status}" in
         0) : ;;
-        1) candidate_error "Expected the downloaded program to report ${command_name} ${version}." ;;
-        *) die 'Could not compare the downloaded program version output; check that cmp supports -s.' ;;
+        1) candidate_error expected-the-downloaded-program-to-report "${command_name}" "${version}" ;;
+        *) die could-not-compare-the-downloaded-program ;;
     esac
     new_version=${version}
-    step Tested "${command_name} ${new_version} runs on this system."
+    say runs-on-this-system "${command_name}" "${new_version}"
 }

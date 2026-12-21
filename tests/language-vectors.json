@@ -1,0 +1,30 @@
+{
+  "anchors": {
+    "en": ["Install, update or uninstall", "Required command is missing", "Obtain the installer from the requested release"],
+    "lv": ["Instalējiet, atjauniniet vai atinstalējiet", "Trūkst nepieciešamās komandas", "pieprasītā laidiena"],
+    "ar": ["ثبّت", "الأمر المطلوب غير متوفر", "الإصدار المطلوب"],
+    "ko": ["설치, 업데이트 또는 제거합니다", "필요한 명령이 없습니다", "요청한 릴리스"],
+    "ja": ["インストール、更新、またはアンインストールします", "必要なコマンドが見つかりません", "指定したリリース"],
+    "zh-Hans": ["安装、更新或卸载", "缺少必需的命令", "所请求的版本"],
+    "zh-Hant": ["安裝、更新或解除安裝", "缺少必要的命令", "所要求的版本"],
+    "es": ["Instala, actualiza o desinstala", "Falta un comando necesario", "versión solicitada"],
+    "de": ["Installieren, aktualisieren oder deinstallieren", "Ein erforderlicher Befehl fehlt", "angeforderten Veröffentlichung"]
+  },
+  "overrides": {
+    "en": "en", "C": "en", "posix.UTF-8": "en", "C.UTF-8": "en",
+    "lv-LV": "lv", "ar-SA": "ar", "ko-KR": "ko", "ja-JP": "ja",
+    "es-MX": "es", "de-CH": "de", "DE_ch.UTF-8@euro": "de",
+    "zh": "zh-Hans", "zh-CN": "zh-Hans", "zh-SG": "zh-Hans", "zh-Hans-TW": "zh-Hans",
+    "zh-TW": "zh-Hant", "zh-HK": "zh-Hant", "zh-MO": "zh-Hant", "zh-Hant-CN": "zh-Hant",
+    "zh-Hant-CN-u-co-stroke": "zh-Hant", "zh_HK.UTF-8@unknown": "zh-Hant",
+    "de-u-co-phonebk-x-demo": "de", "zh-Latn-TW": "en", "fr-FR": "en",
+    "de-": "en", "de--DE": "en", "de@": "en", "de.UTF8;": "en", "zh.TXO@bad!": "en", "de-u": "en",
+    "de-DE-u-ca-gregory-co-phonebk": "de", "zh-TW-u-ca-chinese-co-stroke": "zh-Hant",
+    "de-DE-a-aaa-b-bbb-ccc-x-u": "de", "zh-Hant-CN-u-ca-chinese-a-record": "zh-Hant",
+    "zh-Hans-TW-a-foo-u-co-stroke": "zh-Hans", "zh-Latn-HK-u-co-stroke": "en",
+    "de-DE-u-ca-gregory-U-co-phonebk": "en", "de-DE-u-ca-a": "en",
+    "de-DE-1901-1901": "en", "de-DE-rozaj-ROZAJ": "en",
+    "zh-TW-u-ca-a-foo-a-bar": "en", "de-DE-x-one-u-a": "de",
+    "de ch": "en", "de-$$": "en", "%%%%%%%%%%%%%%%%%%%%": "en"
+  }
+}

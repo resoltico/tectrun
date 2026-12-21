@@ -28,7 +28,7 @@ function Enter-PathLock {
     try {
         try { $held = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $held = $true }
-        if (-not $held) { Exit-Installer 'Another installer is changing user PATH. Nothing was changed; run this command after it finishes.' }
+        if (-not $held) { Exit-Installer another-installer-is-changing-user-path }
         return $mutex
     } catch { $mutex.Dispose(); throw }
 }
@@ -38,7 +38,7 @@ function Get-UserPath {
     try {
         if (-not $key -or $key.GetValueNames() -notcontains 'Path') { return @{ Exists = $false; Value = ''; Kind = [Microsoft.Win32.RegistryValueKind]::ExpandString } }
         $kind = $key.GetValueKind('Path')
-        if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String -and $kind -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { Exit-Installer 'User PATH is not a string value; it was left untouched.' }
+        if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String -and $kind -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { Exit-Installer user-path-is-not-a-string }
         return @{ Exists = $true; Value = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); Kind = $kind }
     } finally { if ($key) { $key.Close() } }
 }
@@ -64,8 +64,8 @@ public static class EnvironmentNotice {
     }
     $result = [UIntPtr]::Zero
     $sent = [CliInstaller.EnvironmentNotice]::SendMessageTimeout([IntPtr]0xffff, 0x001a, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
-    if ($sent -eq [IntPtr]::Zero) { Write-Step 'Note' 'PATH was saved; Explorer notification did not complete. Open a new terminal.' }
-    } catch { Write-Step 'Note' ("PATH was saved, but Explorer notification failed: " + $_.Exception.Message) }
+    if ($sent -eq [IntPtr]::Zero) { Show-Message path-was-saved-explorer-notification-did }
+    } catch { Show-Message explorer-notification-failed $_.Exception.Message }
 }
 function Test-PathEntry([hashtable]$Record) {
     $value = $Record.Value
@@ -80,11 +80,11 @@ function Get-OwnedPathRemoval([string]$Entry, [bool]$WasAbsent) {
     $parts = [Collections.Generic.List[string]]::new()
     foreach ($part in $record.Value.Split([char]';')) { $parts.Add($part) }
     $index = $parts.IndexOf($Entry)
-    if ($index -lt 0) { Write-Step 'Plan' "Keep user PATH. The owned entry is already absent: $Entry"; return }
-    Write-Step 'Plan' "Remove the owned user PATH entry: $Entry"
+    if ($index -lt 0) { Show-Message keep-user-path-the-owned-entry $Entry; return }
+    Show-Message remove-the-owned-user-path-entry $Entry
     $before = $record.Clone()
     if ($parts.LastIndexOf($Entry) -ne $index) {
-        Write-Step 'Note' "Duplicate user PATH entries were left unchanged: $Entry"
+        Show-Message duplicate-user-path-entries-were-left $Entry
         return
     }
     $parts.RemoveAt($index)

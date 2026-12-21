@@ -7,7 +7,7 @@ report_command_paths() {
         selected_identity=$(stat -L "${identity_option}" '%d:%i' "${found}" 2>/dev/null) || selected_identity=''
         installed_identity=$(stat -L "${identity_option}" '%d:%i' "${binary}" 2>/dev/null) || installed_identity=''
         if [ -z "${selected_identity}" ] || [ "${selected_identity}" != "${installed_identity}" ]; then
-            note PATH "The installer session finds another ${command_name}: ${found}"
+            say the-installer-session-finds-another "${command_name}" "${found}"
         fi
     fi
 }
@@ -19,12 +19,13 @@ install() {
     bind_destination
     acquire_path_lock
     if [ "${unmanaged}" = 1 ]; then
-        install_action=Replace
+        say plan-replace "${product_name}" "${new_version}" "${binary}"
     elif [ "${managed}" = 1 ]; then
-        install_action=Update
-    else install_action=Install; fi
-    step Plan "${install_action} ${product_name} ${new_version} at ${binary}."
-    stage=$(mktemp -d "${install_dir%/}/.${command_name}-stage.XXXXXX") || die 'Could not create private staging beside the destination.'
+        say plan-update "${product_name}" "${new_version}" "${binary}"
+    else
+        say plan-install "${product_name}" "${new_version}" "${binary}"
+    fi
+    stage=$(mktemp -d "${install_dir%/}/.${command_name}-stage.XXXXXX") || die could-not-create-private-staging-beside
     new_state=${stage}/new-state
     mkdir -p "${new_state}/legal" "${new_state}/paths"
     if [ "${managed}" = 1 ]; then
@@ -39,11 +40,11 @@ install() {
         done
     fi
     if [ "${unmanaged}" = 1 ]; then
-        note Replacing "Only ${binary} will be replaced; existing PATH entries remain unowned."
-        recovery=$(mktemp -d "${inventory_directory%/*}/.${command_name}-recovery.XXXXXX") || die 'Could not exclusively create a recovery directory outside the install directory.'
-        step Plan "Keep the original executable at ${recovery}/${command_name}."
-        cp -p "${binary}" "${recovery}/${command_name}" || die "Could not preserve the unmanaged executable: ${binary}"
-        note Recovery "Original executable retained at ${recovery}/${command_name}; uninstall will not delete it."
+        say only-will-be-replaced-existing-path "${binary}"
+        recovery=$(mktemp -d "${inventory_directory%/*}/.${command_name}-recovery.XXXXXX") || die could-not-exclusively-create-a-recovery
+        say keep-the-original-executable-at "${recovery}" "${command_name}"
+        cp -p "${binary}" "${recovery}/${command_name}" || die could-not-preserve-the-unmanaged-executable "${binary}"
+        say original-executable-retained-at-uninstall-will "${recovery}" "${command_name}"
     fi
     cp "${candidate}" "${stage}/new-binary"
     chmod 755 "${stage}/new-binary"
@@ -60,14 +61,17 @@ install() {
     if [ -s "${stage}/path-actions" ]; then
         while IFS= read -r planned_index; do
             planned_file=$(cat "${new_state}/paths/${planned_index}.file")
-            step Plan "Add a PATH entry to ${planned_file}."
+            say add-a-path-entry-to "${planned_file}"
         done <"${stage}/path-actions"
-    else step Plan 'Keep the existing shell startup configuration.'; fi
+    else say keep-the-existing-shell-startup-configuration; fi
     printf '%s\n' "${record_count}" >"${new_state}/path-count"
     seal_state "${new_state}"
     (
         inspect_state
-        [ "${fingerprint}" = "${locked_inventory}" ] || die "Installation changed before activation: ${binary}" 'Nothing was replaced. Inspect the current target and retry.'
+        [ "${fingerprint}" = "${locked_inventory}" ] || {
+            warn installation-changed-before-activation "${binary}"
+            warn nothing-was-replaced-inspect-the-current; exit 1
+        }
     )
     new_binary_id=$(stat -L "${identity_option}" '%d:%i' "${stage}/new-binary")
     new_binary_hash=$(cat "${new_state}/binary.sha256")
@@ -75,20 +79,19 @@ install() {
     transition=1
     append_owned_paths
     if [ "${path_receipt_changed}" = 1 ]; then seal_state "${new_state}"; fi
-    if [ "${managed}" = 1 ]; then activation_move previous-state "Could not stage previous installer state: ${state}" "${state}" "${stage}/previous-state"; fi
-    activation_move binary "Could not activate the program: ${binary}" -f "${stage}/new-binary" "${binary}"
-    activation_move ownership "Could not activate installer ownership: ${state}" "${new_state}" "${state}"
+    if [ "${managed}" = 1 ]; then activation_move previous-state could-not-stage-previous-installer-state "${state}" "${state}" "${stage}/previous-state"; fi
+    activation_move binary could-not-activate-the-program "${binary}" -f "${stage}/new-binary" "${binary}"
+    activation_move ownership could-not-activate-installer-ownership "${state}" "${new_state}" "${state}"
     transition=0
     remove_created_dir=0
     if [ -n "${old_version}" ] && [ "${old_version}" = "${new_version}" ]; then
-        step Installed "${binary} (reinstalled ${new_version})"
+        say reinstalled "${binary}" "${new_version}"
     elif [ -n "${old_version}" ]; then
-        step Installed "${binary} (updated from ${old_version})"
-    else step Installed "${binary}"; fi
+        say updated-from "${binary}" "${old_version}"
+    else say installed-at "${binary}"; fi
     if [ "${modify_path}" = 0 ]; then
-        note PATH 'persistent and current-session PATH left unchanged'
-    elif [ "${path_ready}" = 0 ]; then note PATH 'No startup entry was added; use the full path or configure PATH manually.'; fi
-    printf '\n%s %s is installed.\n' "${product_name}" "${new_version}"
+        say persistent-and-current-session-path-left
+    elif [ "${path_ready}" = 0 ]; then say no-startup-entry-was-added-use; fi
     report_command_paths
     case "${login_shell}" in
         */fish)
@@ -100,22 +103,22 @@ install() {
             quoted_install=$(shell_quote "${install_dir}")
             ;;
     esac
-    printf 'Open a new terminal after a PATH change. Run: %s --help\n' "${quoted_binary}"
-    printf 'To uninstall, save/reuse this reviewed installer as install.sh, then run:\n'
+    say get-started
+    printf '%s --help\n' "${quoted_binary}"
+    say save-offline-installer install.sh "v${new_version}" "${docs_url}/tag/v${new_version}"
     printf 'sh install.sh --uninstall --install-dir %s\n' "${quoted_install}"
-    printf 'Guide: %s\n' "${docs_url}"
 }
 
 uninstall() {
     inventory
     preflight=${fingerprint}
     if [ ! -d "${install_dir}" ]; then
-        printf '%s is not installed in %s. Nothing was changed.\n' "${product_name}" "${install_dir}"; return
+        say no-managed-install "${product_name}" "${install_dir}"; return
     fi
     acquire
     acquire_path_lock
     if [ "${managed}" = 0 ]; then
-        printf '%s is not installed in %s. Nothing was changed.\n' "${product_name}" "${install_dir}"; return
+        say no-managed-install "${product_name}" "${install_dir}"; return
     fi
     install_dir=${location}
     bind_destination
@@ -124,16 +127,16 @@ uninstall() {
         [ -e "${entry}" ] || [ -h "${entry}" ] || continue
         case "${entry}" in "${binary}" | "${state}" | "${lock}") ;; *) shared=1 ;; esac
     done
-    stage=$(mktemp -d "${install_dir%/}/.${command_name}-stage.XXXXXX") || die 'Could not create private staging beside the destination.'
-    step Plan "Uninstall ${product_name} ${old_version} at ${binary}."
+    stage=$(mktemp -d "${install_dir%/}/.${command_name}-stage.XXXXXX") || die could-not-create-private-staging-beside
+    say uninstall-at "${product_name}" "${old_version}" "${binary}"
     if [ "${modify_path}" = 0 ]; then
-        note PATH 'left unchanged by --no-modify-path; remove owned startup entries manually if needed'
+        say left-unchanged-by-no-modify-path
     elif [ "${shared}" = 1 ]; then
-        note PATH 'left unchanged because other files share this directory'
+        say left-unchanged-because-other-files-share
     else remove_owned_paths; fi
     uninstall_transition=1
-    if [ "${binary_present}" = 1 ]; then activation_move uninstall-binary "Could not stage the owned executable for removal: ${binary}" "${binary}" "${stage}/previous-binary"; fi
-    activation_move uninstall-state "Could not stage installer ownership for removal: ${state}" "${state}" "${stage}/previous-state"
+    if [ "${binary_present}" = 1 ]; then activation_move uninstall-binary could-not-stage-the-owned-executable "${binary}" "${binary}" "${stage}/previous-binary"; fi
+    activation_move uninstall-state could-not-stage-installer-ownership-for "${state}" "${state}" "${stage}/previous-state"
     # One assignment command is the commit point for files and PATH together.
     uninstall_transition=0 rewrite_owned=0
     # Empty installer-created fish fragments are removed only after PATH commits.
@@ -155,5 +158,5 @@ uninstall() {
         record_index=$((record_index + 1))
     done
     remove_created_dir=${created_dir}
-    printf '%s has been uninstalled.\n' "${product_name}"
+    say has-been-uninstalled "${product_name}"
 }

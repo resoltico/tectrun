@@ -14,6 +14,7 @@ from unittest.mock import patch
 from tectrun import publish as publishing
 from tectrun import render
 from tectrun.profile import release_version
+from tests.quick_body import extract_body
 
 
 class BuildTests(unittest.TestCase):
@@ -32,6 +33,7 @@ class BuildTests(unittest.TestCase):
             with self.subTest(profile=profile.name):
                 files = render.bundle(profile, *self.args[1:])
                 self.assertEqual(files, render.bundle(profile, *self.args[1:]))
+                self.assertTrue(files["quick-install.sh"].isascii())
                 meta = json.loads(files["bundle.json"])
                 self.assertEqual(meta["tectrun_version"], render.tectrun_version())
                 self.assertEqual(meta["product_tag"], "v1.2.3")
@@ -55,6 +57,57 @@ class BuildTests(unittest.TestCase):
                     render.verify(out, files)
                 with self.assertRaisesRegex(FileExistsError, "already exists"):
                     publishing.publish(out, files)
+
+    def test_quick_shellcheck_requires_a_complete_body(self) -> None:
+        artifact = render.bundle(*self.args)["quick-install.sh"]
+        opening = b"fi <<'TECTRUN_QUICK_INSTALL'\n"
+        closing = b"TECTRUN_QUICK_INSTALL\n"
+        self.assertIn(b"public_download --output", extract_body(artifact))
+        for bad in (
+            artifact.replace(opening, b"fi\n"),
+            artifact.removesuffix(closing),
+            artifact + b"echo outside\n",
+            artifact + closing,
+            b"#!/bin/sh\n" + opening + b"  \n" + closing,
+        ):
+            with (
+                self.subTest(script=bad[:100]),
+                self.assertRaisesRegex(ValueError, "POSIX Quick Install body"),
+            ):
+                extract_body(bad)
+
+    def test_artifact_catalog_is_independent_of_literal_call_spelling(self) -> None:
+        original = Path.read_bytes
+
+        def reformatted(path: Path) -> bytes:
+            raw = original(path)
+            if path.name == "options.sh":
+                return (
+                    raw.replace(b"say installer-help-posix", b"say  'installer-help-posix'")
+                    + b"\n# say quick-ready\n"
+                )
+            if path.name == "entry.ps1":
+                return (
+                    raw.replace(
+                        b"Show-Message installer-help-windows", b"Show-Message  'installer-help-windows'"
+                    )
+                    + b"\n# Show-Message quick-ready\n"
+                )
+            return raw
+
+        with patch.object(Path, "read_bytes", reformatted):
+            files = render.bundle(*self.args)
+        self.assertIn(b"en/installer-help-posix)", files["install.sh"])
+        self.assertIn(b"'en/installer-help-windows'", files["install.ps1"])
+        self.assertNotIn(b"en/quick-ready", files["install.sh"])
+        self.assertNotIn(b"en/quick-ready", files["install.ps1"])
+        if os.name != "nt":
+            installer = self.root / "install.sh"
+            installer.write_bytes(files["install.sh"])
+            result = subprocess.check_output(
+                ["/bin/sh", installer, "--help"], env=os.environ | {"TECTRUN_LANG": "en"}, timeout=10
+            )
+            self.assertIn(b"Install, update or uninstall Test Tile", result)
 
     def test_invalid_profiles(self) -> None:
         replacements = (
@@ -171,7 +224,9 @@ class BuildTests(unittest.TestCase):
         files = render.bundle(*self.args)
         path = self.root / "install.sh"
         path.write_bytes(files["install.sh"])
-        result = subprocess.check_output(["/bin/sh", path, "--help"]).decode("utf-8")
+        result = subprocess.check_output(
+            ["/bin/sh", path, "--help"], env=os.environ | {"TECTRUN_LANG": "en"}
+        ).decode("utf-8")
         self.assertIn(value, result)
 
     def test_toml_11_multiline_inline_table(self) -> None:
@@ -199,7 +254,9 @@ executable = "test-tile"
         if os.name != "nt":
             path = self.root / "install.sh"
             path.write_bytes(files["install.sh"])
-            result = subprocess.check_output(["/bin/sh", path, "--help"]).decode("utf-8")
+            result = subprocess.check_output(
+                ["/bin/sh", path, "--help"], env=os.environ | {"TECTRUN_LANG": "en"}
+            ).decode("utf-8")
             self.assertIn("Sample #! Widget", result)
             self.assertIn("--public requires an explicit --version", result)
 

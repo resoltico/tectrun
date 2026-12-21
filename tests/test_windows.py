@@ -3,6 +3,7 @@
 """Windows qualification against manifest-bound scripts, real files and processes."""
 
 import argparse
+import base64
 import ctypes
 import json
 import os
@@ -17,11 +18,14 @@ import unittest
 import warnings
 import zipfile
 from contextlib import suppress
+from ctypes import wintypes
 from hashlib import sha256
 from pathlib import Path
 
 from tectrun.publish import publish
 from tectrun.render import bundle, verify
+from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.test_localization import VECTORS, format_fixture, reordered_help_bundle
 
 if sys.platform == "win32":
     import winreg
@@ -44,7 +48,30 @@ using System;
 public static class Program {
     public static int Main(string[] args) {
         if (args.Length != 1) return 2;
-        if (args[0] == "--version") { Console.WriteLine("sample @VERSION@"); return 0; }
+        if (args[0] == "--version") {
+            string bytesFile = Environment.GetEnvironmentVariable("TECTRUN_TEST_VERSION_FILE");
+            if (bytesFile == null) { Console.WriteLine("sample @VERSION@"); return 0; }
+            int firstByte = Console.OpenStandardInput().ReadByte();
+            if (firstByte != -1) {
+                Console.Error.WriteLine("Version probe received stdin byte 0x{0:X2}.", firstByte);
+                return 94;
+            }
+            string pidFile = Environment.GetEnvironmentVariable("TECTRUN_TEST_VERSION_WAIT_PID");
+            if (pidFile != null) {
+                int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                System.IO.File.WriteAllText(pidFile, pid.ToString());
+                System.Threading.Thread.Sleep(120000);
+                return 95;
+            }
+            if (Environment.GetEnvironmentVariable("TECTRUN_TEST_VERSION_NOISE") == "1") {
+                var noise = new byte[8192];
+                var error = Console.OpenStandardError();
+                for (int i = 0; i < 128; i++) error.Write(noise, 0, noise.Length);
+            }
+            byte[] data = System.IO.File.ReadAllBytes(bytesFile);
+            Console.OpenStandardOutput().Write(data, 0, data.Length);
+            return 0;
+        }
         if (args[0] == "--hold") {
             Console.WriteLine("ready");
             return Console.ReadLine() == "release" ? 0 : 3;
@@ -74,17 +101,23 @@ public static class FixtureTransport {
         File.AppendAllText(Path.Combine(root, "requests"), url + "\n");
         string repository = "https://github.com/example/sample/releases/";
         if (url == repository + "latest") {
+            if (mode == "selector-exit") return 22;
             string flag = Path.Combine(root, "resolved");
             string version = File.Exists(flag) ? "1.2.4" : "1.2.3";
             File.WriteAllText(flag, "");
             string endpoint = repository + "tag/v" + version;
             if (mode == "selector") endpoint += "\nextra";
-            Console.Write(endpoint + "#TECTRUN-END");
+            if (mode == "selector-oversize") endpoint += new String('x', 5000);
+            if (mode != "selector-no-sentinel") endpoint += "#TECTRUN-END";
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(endpoint);
+            if (mode == "selector-binary") bytes[0] = 255;
+            Console.OpenStandardOutput().Write(bytes, 0, bytes.Length);
             return 0;
         }
         if (!url.StartsWith(repository + "download/v1.2.3/", StringComparison.Ordinal)) return 91;
         string asset = url.Substring(url.LastIndexOf('/') + 1);
         string dest = args[Array.IndexOf(args, "--output") + 1];
+        if (mode == "download-exit") return 22;
         if (mode == "cancel" && asset.StartsWith("cli-", StringComparison.Ordinal)) {
             File.WriteAllText(Path.Combine(root, "child-ready"), "");
             Thread.Sleep(20000);
@@ -150,6 +183,22 @@ def console_interrupt(pid: int) -> None:
     console.FreeConsole()
 
 
+def native_windows_target() -> str:
+    """Return the fixture target for the native operating system."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.IsWow64Process2.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.WORD),
+        ctypes.POINTER(wintypes.WORD),
+    )
+    kernel.IsWow64Process2.restype = wintypes.BOOL
+    process, native = wintypes.WORD(), wintypes.WORD()
+    if not kernel.IsWow64Process2(kernel.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {0xAA64: "aarch64", 0x8664: "x86_64"}[native.value]
+
+
 def require_standard_user(shell: Path) -> None:
     """Reject privileged and administrator-group tokens for the ACL lane."""
     command = (
@@ -211,6 +260,9 @@ class WindowsTests(unittest.TestCase):
             "SAMPLE_UNINSTALL",
             "SAMPLE_VERSION",
             "TECTRUN_HTTP_MODE",
+            "TECTRUN_TEST_VERSION_FILE",
+            "TECTRUN_TEST_VERSION_NOISE",
+            "TECTRUN_TEST_VERSION_WAIT_PID",
         ):
             self.env.pop(key, None)
         self.env.update(
@@ -218,6 +270,7 @@ class WindowsTests(unittest.TestCase):
             TEMP=str(self.home),
             TMP=str(self.home),
             TECTRUN_HTTP=str(self.home),
+            TECTRUN_LANG="en",
             SAMPLE_INSTALL_DIR=str(self.dest),
             SAMPLE_NO_MODIFY_PATH="1",
         )
@@ -314,8 +367,52 @@ class WindowsTests(unittest.TestCase):
             if path.is_file()
         }
 
-    def test_native_live_image_update_and_offline_cleanup(self) -> None:
+    def test_localized_record_refusals_leave_installation_intact(self) -> None:
         self.install()
+        original = self.program.read_bytes()
+        self.program.write_bytes(b"locally modified executable")
+        modified = self.snapshot()
+        for locale, headline, remedy in (
+            ("es", "ejecutable gestionado por el instalador ha cambiado", "Conserva e inspecciona"),
+            ("de", "verwaltete ausführbare Datei wurde verändert", "Bewahren und prüfen Sie"),
+            ("ja", "管理対象の実行ファイルが変更されています", "保持し、確認してください"),
+        ):
+            with self.subTest(locale=locale, refusal="modified"):
+                result = self.install(VERSIONS[1], "-ReplaceUnmanaged", success=False, TECTRUN_LANG=locale)
+                self.assertIn(headline, result)
+                self.assertIn(remedy, result)
+                self.assertEqual(self.snapshot(), modified)
+        self.program.write_bytes(original)
+
+        previous = self.dest
+        self.dest = self.home / "relocated tools"
+        previous.rename(self.dest)
+        self.program = self.dest / self.program.name
+        self.receipt = self.dest / self.receipt.name
+        relocated = self.snapshot()
+        for locale, remedy, safeguard in (
+            ("es", "Usa la opción de abajo", "puntos de reanálisis"),
+            ("de", "unten angegebene Option", "Aliasse über Analysepunkte"),
+            ("ja", "下のオプションを使ってください", "再解析ポイント経由の別名"),
+        ):
+            with self.subTest(locale=locale, refusal="moved"):
+                result = self.install(
+                    VERSIONS[0],
+                    "-Uninstall",
+                    "-InstallDir",
+                    str(self.dest),
+                    success=False,
+                    TECTRUN_LANG=locale,
+                    SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"),
+                )
+                self.assertIn(remedy, result)
+                self.assertIn(safeguard, result)
+                self.assertIn(str(previous), result)
+                self.assertEqual(self.snapshot(), relocated)
+                self.assertFalse(previous.exists())
+
+    def test_native_live_image_update_and_offline_cleanup(self) -> None:
+        self.install(TECTRUN_LANG="de")
         original = self.program.read_bytes()
         self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\r\n")
         child = subprocess.Popen([self.program, "--hold"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -324,7 +421,7 @@ class WindowsTests(unittest.TestCase):
             threading.Thread(target=lambda: ready.put(child.stdout.readline()), daemon=True).start()
             self.assertEqual(ready.get(timeout=10), b"ready\r\n")
             self.assertIsNone(child.poll())
-            self.install(VERSIONS[1], "-InstallDir", str(self.dest).upper())
+            self.install(VERSIONS[1], "-InstallDir", str(self.dest).upper(), TECTRUN_LANG="ja")
             [retired] = list(self.dest.glob(".sample-retired-*.exe"))
             self.assertIsNone(child.poll())
             self.assertEqual(retired.read_bytes(), original)
@@ -341,13 +438,24 @@ class WindowsTests(unittest.TestCase):
             if child.poll() is None:
                 child.kill()
                 child.communicate(timeout=10)
-        self.install(VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+        self.install(
+            VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"), TECTRUN_LANG="zh-Hant"
+        )
         self.assertFalse(self.program.exists())
         self.assertFalse(self.receipt.exists())
         self.assertFalse(retired.exists())
         self.assertFalse((self.home / "requests").exists())
 
     def test_archive_and_ownership_refusals(self) -> None:
+        ancestor = self.home / "ordinary file"
+        ancestor.write_bytes(b"untouched")
+        blocked = ancestor / "tools"
+        result = self.install(success=False, SAMPLE_INSTALL_DIR=str(blocked), TECTRUN_LANG="ar")
+        self.assertIn("أحد الأدلة", result)
+        self.assertIn("ليس دليلًا عاديًا", result)
+        self.assertIn(str(ancestor), result)
+        self.assertEqual(ancestor.read_bytes(), b"untouched")
+        self.assertFalse((self.home / "requests").exists())
         self.archive(VERSIONS[0], missing_legal=True)
         self.install(success=False)
         self.assertFalse(self.dest.exists())
@@ -558,7 +666,7 @@ class WindowsTests(unittest.TestCase):
             self._change_acl(self.receipt, "(DE)")
             try:
                 output = self.install(VERSIONS[0], "-Uninstall", success=False)
-                self.assertIn("Could not stage the installer receipt for uninstall", output)
+                self.assertIn("Could not stage the installation record for uninstall", output)
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(list(self.dest.glob(".sample-stage-*")), [])
             finally:
@@ -664,7 +772,7 @@ class WindowsTests(unittest.TestCase):
             self._change_acl(self.dest, None)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertTrue(marker.exists(), result.stdout)
-        self.assertIn(b"Could not stage the installer receipt for uninstall", result.stdout)
+        self.assertIn(b"Could not stage the installation record for uninstall", result.stdout)
         self.assertIn(b"Rollback incomplete", result.stdout)
         stage, previous = self._staged_uninstall(before)
         self.assertEqual(self.program.read_bytes(), b"unrelated executable arrived")
@@ -692,6 +800,558 @@ class WindowsTests(unittest.TestCase):
             command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=False
         )
 
+    def test_localized_help_and_diagnostics_use_independent_native_streams(self) -> None:
+        installer = self.home / VERSIONS[0] / "install.ps1"
+        for override, tag in VECTORS["overrides"].items():
+            with self.subTest(override=override):
+                env = self.env | {"TECTRUN_LANG": override}
+                result = subprocess.run(
+                    self.command(installer, "-Help"),
+                    env=env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertIn(VECTORS["anchors"][tag][0], result.stdout)
+                self.assertIn("Grid’s Fixture ' $ " + chr(96) + " Ω", result.stdout)
+
+        for tag, (_, _, diagnostic) in VECTORS["anchors"].items():
+            with self.subTest(tag=tag):
+                result = subprocess.run(
+                    self.command(installer, "-Version", "1.0.0"),
+                    env=self.env | {"TECTRUN_LANG": tag},
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(diagnostic, result.stderr)
+                self.assertFalse(self.dest.exists())
+
+    def test_top_level_saved_scripts_own_utf8_pipes(self) -> None:
+        release = self.home / VERSIONS[0]
+        quick_refusal = "公開リリース" if os.name == "nt" else "Windows が必要です"
+        encodings = ("ASCII",) if os.name == "nt" else ("ASCII", "Unicode")
+        for encoding in encodings:
+            for script, arguments, status, expected in (
+                ("install.ps1", ("-Help",), 0, VECTORS["anchors"]["ja"][0]),
+                ("install.ps1", ("-Version", "1.0.0"), 1, VECTORS["anchors"]["ja"][2]),
+                ("quick-install.ps1", (), 1, quick_refusal),
+            ):
+                with self.subTest(script=script, arguments=arguments, encoding=encoding):
+                    # Set the genuine console encoding before the entrypoint runs, without adding
+                    # a PowerShell caller frame or changing the qualification runner's console.
+                    original = (release / script).read_text(encoding="utf-8-sig")
+                    marker = "function Test-InstallerCliOutput("
+                    self.assertEqual(original.count(marker), 1)
+                    fixture = self.home / script
+                    fixture.write_text(
+                        original.replace(
+                            marker, f"[Console]::OutputEncoding = [Text.Encoding]::{encoding}\n{marker}"
+                        ),
+                        encoding="utf-8-sig",
+                    )
+                    result = subprocess.run(
+                        self.command(fixture, *arguments),
+                        env=self.env | {"TECTRUN_LANG": "ja", "SAMPLE_DOWNLOAD_BASE": "ambient"},
+                        creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0,
+                        encoding="utf-8",
+                        capture_output=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                    output, empty = (
+                        (result.stdout, result.stderr) if status == 0 else (result.stderr, result.stdout)
+                    )
+                    self.assertEqual(empty, "")
+                    self.assertIn(expected, output)
+                    self.assertNotIn("???", output)
+                    self.assertNotIn("\x00", output)
+                    self.assertNotIn("\ufeff", output)
+
+    def test_in_process_scripts_use_caller_owned_console_writers(self) -> None:
+        release = self.home / VERSIONS[0]
+        quick_refusal = "DOWNLOAD_BASE" if os.name == "nt" else "Windows"
+        command = """
+            [Console]::OutputEncoding = [Text.Encoding]::ASCII
+            $osOut = [Console]::Out
+            $osError = [Console]::Error
+            $outBytes = [IO.MemoryStream]::new()
+            $errorBytes = [IO.MemoryStream]::new()
+            $encoding = if ($env:TECTRUN_TEST_WRITER -eq 'same') {
+                [Console]::OutputEncoding
+            } else { [Text.UTF8Encoding]::new($false) }
+            $output = [IO.StreamWriter]::new($outBytes, $encoding)
+            $failure = [IO.StreamWriter]::new($errorBytes, $encoding)
+            $output.AutoFlush = $true
+            $failure.AutoFlush = $true
+            [Console]::SetOut($output)
+            [Console]::SetError($failure)
+            $expectedOut = [Console]::Out
+            $expectedError = [Console]::Error
+            try {
+                & $env:TECTRUN_TEST_INSTALLER -Help
+                & $env:TECTRUN_TEST_INSTALLER -Version 1.0.0
+                if ($LASTEXITCODE -ne 1) { exit 91 }
+                & $env:TECTRUN_TEST_QUICK
+                if ($LASTEXITCODE -ne 1) { exit 92 }
+                $installerError = @(& $env:TECTRUN_TEST_INSTALLER -Version 1.0.0 2>&1)
+                $quickError = @(& $env:TECTRUN_TEST_QUICK 2>&1)
+                if ($installerError.Count -ne 1 -or $quickError.Count -ne 1 -or
+                    $installerError[0] -isnot [Management.Automation.ErrorRecord] -or
+                    $quickError[0] -isnot [Management.Automation.ErrorRecord]) { exit 93 }
+                if ($LASTEXITCODE -ne 1 -or [Console]::OutputEncoding.CodePage -ne 20127 -or
+                    -not [object]::ReferenceEquals($expectedOut,[Console]::Out) -or
+                    -not [object]::ReferenceEquals($expectedError,[Console]::Error)) { exit 92 }
+            } finally {
+                [Console]::SetOut($osOut)
+                [Console]::SetError($osError)
+            }
+            foreach ($stream in @($outBytes, $errorBytes)) {
+                $osOut.WriteLine([Convert]::ToBase64String($stream.ToArray()))
+            }
+            exit 0
+        """
+        for writer in ("same", "utf8"):
+            with self.subTest(writer=writer):
+                result = subprocess.run(
+                    [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                    env=self.env
+                    | {
+                        "TECTRUN_TEST_INSTALLER": str(release / "install.ps1"),
+                        "TECTRUN_TEST_QUICK": str(release / "quick-install.ps1"),
+                        "TECTRUN_TEST_WRITER": writer,
+                        "TECTRUN_LANG": "ja",
+                        "SAMPLE_DOWNLOAD_BASE": "ambient",
+                    },
+                    creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(len(result.stdout.splitlines()), 2, result.stdout)
+                help_text, diagnostics = (
+                    base64.b64decode(line, validate=True).decode("utf-8")
+                    for line in result.stdout.splitlines()
+                )
+                self.assertIn("-Version X.Y.Z", help_text)
+                self.assertIn("v1.2.3", diagnostics)
+                self.assertIn(quick_refusal, diagnostics)
+                if writer == "utf8":
+                    self.assertIn(VECTORS["anchors"]["ja"][0], help_text)
+                    self.assertIn(VECTORS["anchors"]["ja"][2], diagnostics)
+                else:
+                    self.assertTrue(help_text.isascii())
+                    self.assertTrue(diagnostics.isascii())
+
+    def test_quick_install_classifies_native_exits_under_both_preferences(self) -> None:
+        release = self.home / VERSIONS[0]
+        installed = release / "install.ps1"
+        installed.write_bytes((self.home / VERSIONS[1] / "install.ps1").read_bytes())
+        (release / "installer-sha256sums").write_text(f"{digest(installed)}  install.ps1\n", encoding="ascii")
+        command = """
+            $expected = $env:TECTRUN_TEST_NATIVE_ERRORS -eq '1'
+            $PSNativeCommandUseErrorActionPreference = $expected
+            try {
+                & ([scriptblock]::Create([IO.File]::ReadAllText($env:TECTRUN_QUICK_FIXTURE)))
+                exit 92
+            } catch {
+                if ($PSNativeCommandUseErrorActionPreference -ne $expected) { exit 93 }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($_.Exception.Message)
+                [Console]::Error.WriteLine([Convert]::ToBase64String($bytes))
+                exit 1
+            }
+        """
+        for enabled in ("0", "1"):
+            for mode, diagnostic in (
+                ("selector-exit", "最新の安定したリリースを選択"),
+                ("download-exit", "をダウンロードできません"),
+                ("", "インストールの完了を確認できませんでした"),
+            ):
+                with self.subTest(enabled=enabled, mode=mode):
+                    (self.home / "resolved").unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                        env=self.env
+                        | {
+                            "TECTRUN_LANG": "ja",
+                            "TECTRUN_TEST_NATIVE_ERRORS": enabled,
+                            "TECTRUN_QUICK_FIXTURE": str(release / "quick-install.ps1"),
+                            "TECTRUN_HTTP_MODE": mode,
+                        },
+                        encoding="utf-8",
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    caught = base64.b64decode(result.stderr.splitlines()[-1]).decode("utf-8")
+                    self.assertIn(diagnostic, caught)
+                    self.assertNotIn("NativeCommandExitException", caught)
+                    self.assertFalse(self.program.exists())
+                    if mode:
+                        self.assertEqual(self.quick_dirs(), set())
+                    else:
+                        (saved,) = self.quick_dirs()
+                        self.assertEqual((saved / "install.ps1").read_bytes(), installed.read_bytes())
+                        self.assertIn("-Public -Version v1.2.3", result.stdout)
+                        shutil.rmtree(saved)
+
+    def test_latest_selector_byte_contract(self) -> None:
+        release = self.home / VERSIONS[0]
+        encodings = ("ASCII", "UTF8") if os.name == "nt" else ("ASCII", "UTF8", "Unicode")
+        command = """
+            $encoding = switch ($env:TECTRUN_TEST_ENCODING) {
+                'ASCII' { [Text.Encoding]::ASCII }
+                'Unicode' { [Text.Encoding]::Unicode }
+                default { [Text.Encoding]::UTF8 }
+            }
+            [Console]::OutputEncoding = $encoding
+            try {
+                & ([scriptblock]::Create([IO.File]::ReadAllText($env:TECTRUN_QUICK_FIXTURE)))
+                exit 92
+            } catch {
+                if ([Console]::OutputEncoding.CodePage -ne $encoding.CodePage) { exit 93 }
+                $payload = [Text.Encoding]::UTF8.GetBytes($_.Exception.Message)
+                $bytes = [Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String($payload))
+                [Console]::OpenStandardError().Write($bytes, 0, $bytes.Length)
+                exit 1
+            }
+        """
+        for encoding in encodings:
+            for fixture_mode in (
+                "download-exit",
+                "selector-exit",
+                "selector",
+                "selector-binary",
+                "selector-no-sentinel",
+                "selector-oversize",
+            ):
+                with self.subTest(encoding=encoding, mode=fixture_mode):
+                    (self.home / "resolved").unlink(missing_ok=True)
+                    (self.home / "requests").unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                        env=self.env
+                        | {
+                            "TECTRUN_TEST_ENCODING": encoding,
+                            "TECTRUN_QUICK_FIXTURE": str(release / "quick-install.ps1"),
+                            "TECTRUN_HTTP_MODE": fixture_mode,
+                        },
+                        creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0,
+                        capture_output=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    decoded = base64.b64decode(result.stderr, validate=True).decode("utf-8")
+                    root = "https://github.com/example/sample/releases/"
+                    expected = [root + "latest"]
+                    if fixture_mode == "download-exit":
+                        expected.append(root + "download/v1.2.3/install.ps1")
+                        self.assertIn("Could not download", decoded)
+                    else:
+                        self.assertIn("Could not select the latest stable release", decoded)
+                    self.assertEqual((self.home / "requests").read_text().splitlines(), expected)
+                    self.assertEqual(self.quick_dirs(), set())
+
+    def test_manifest_and_version_byte_contracts(self) -> None:
+        release = self.home / VERSIONS[0]
+        manifest = release / "sha256sums"
+        original = manifest.read_bytes()
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+        ) as key:
+            native, _ = winreg.QueryValueEx(key, "PROCESSOR_ARCHITECTURE")
+        suffix = {"arm64": "aarch64", "amd64": "x86_64"}[native.lower()]
+        name = f"cli-{VERSIONS[0]}-{suffix}.zip"
+        entries = {
+            line.split()[1].decode("ascii"): line.split()[0].decode("ascii") for line in original.splitlines()
+        }
+        other = b"".join(line + b"\n" for line in original.splitlines() if name.encode() not in line)
+        for label, data, accepted in manifest_cases(name, entries[name]):
+            with self.subTest(manifest=label):
+                manifest.write_bytes(
+                    other + data if label in ("no terminator", "lone final CR") else data + other
+                )
+                self.install(success=accepted)
+                if accepted:
+                    self.install(VERSIONS[0], "-Uninstall")
+                self.assertFalse(self.dest.exists())
+        manifest.write_bytes(original)
+
+        payload = self.home / "probe-version.bin"
+        for label, data, _, accepted in version_cases(VERSIONS[0]):
+            with self.subTest(version=label):
+                payload.write_bytes(data)
+                result = subprocess.run(
+                    self.command(release / "install.ps1"),
+                    input=b"the probe must not read this\n",
+                    env=self.env
+                    | {
+                        "SAMPLE_DOWNLOAD_BASE": str(release),
+                        "TECTRUN_TEST_VERSION_FILE": str(payload),
+                        "TECTRUN_TEST_VERSION_NOISE": "1",
+                    },
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                if accepted:
+                    self.install(VERSIONS[0], "-Uninstall")
+                self.assertFalse(self.dest.exists())
+
+    def _probe_with_bom_bearing_caller_input(self, **extra: str) -> subprocess.CompletedProcess[bytes]:
+        release = self.home / VERSIONS[1]
+        expected = self.home / "expected-version"
+        expected.write_bytes(b"sample 1.2.4\r\n")
+        command = """
+            $originalEncoding = [Console]::InputEncoding
+            $originalReader = [Console]::In
+            try {
+                [Console]::InputEncoding = [Text.UTF8Encoding]::new($true)
+                $encoding = [Console]::InputEncoding
+                if ([Convert]::ToBase64String($encoding.GetPreamble()) -cne '77u/') {
+                    throw 'The fixture could not set a BOM-bearing console input encoding.'
+                }
+                [Console]::SetIn([IO.StringReader]::new('caller managed reader'))
+                $reader = [Console]::In
+                & $env:TECTRUN_TEST_INSTALLER
+                $status = $LASTEXITCODE
+                $after = [Console]::InputEncoding
+                if (-not [object]::ReferenceEquals($reader,[Console]::In) -or
+                    [Console]::In.ReadToEnd() -cne 'caller managed reader' -or
+                    $after.CodePage -ne $encoding.CodePage -or
+                    [Convert]::ToBase64String($after.GetPreamble()) -cne '77u/') {
+                    throw 'The installer changed the caller console input reader or encoding.'
+                }
+                exit $status
+            } finally {
+                [Console]::InputEncoding = $originalEncoding
+                [Console]::SetIn($originalReader)
+            }
+        """
+        return subprocess.run(
+            [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+            env=self.env
+            | {
+                "SAMPLE_DOWNLOAD_BASE": str(release),
+                "TECTRUN_TEST_INSTALLER": str(release / "install.ps1"),
+                "TECTRUN_TEST_VERSION_FILE": str(expected),
+                **extra,
+            },
+            input=b"nonempty native caller stdin\n",
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_probe_receives_first_byte_eof_with_bom_bearing_caller_encoding(self) -> None:
+        self.install()
+        before = self.snapshot()
+        result = self._probe_with_bom_bearing_caller_input()
+        if b"Version probe received stdin byte" in b" ".join(result.stderr.split()):
+            self.assertEqual(self.snapshot(), before)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.program.read_bytes(), self.fixture[VERSIONS[1]].read_bytes())
+        self.install(VERSIONS[1], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+
+    def test_probe_timeout_preserves_caller_input_and_reaps_the_child(self) -> None:
+        self.install()
+        before = self.snapshot()
+        pid_file = self.home / "version-probe.pid"
+        result = self._probe_with_bom_bearing_caller_input(TECTRUN_TEST_VERSION_WAIT_PID=str(pid_file))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(b"Timed out checking the downloaded program version", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        pid = int(pid_file.read_text(encoding="ascii"))
+        probe_command = f"if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'running' }} "
+        probe_state = subprocess.check_output(
+            [SHELL, "-NoProfile", "-Command", probe_command + "else { 'reaped' }"], timeout=10
+        )
+        self.assertEqual(probe_state.strip(), b"reaped")
+        self.install(VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+
+    def test_admission_matrix(self) -> None:
+        release = self.home / VERSIONS[0]
+        switches = {
+            "public": ["-Public"],
+            "uninstall": ["-Uninstall"],
+            "replace": ["-ReplaceUnmanaged"],
+            "version": ["-Version", VERSIONS[0]],
+        }
+        for label, flags, settings, accepted in ADMISSION_CASES:
+            with self.subTest(case=label):
+                (self.home / "requests").unlink(missing_ok=True)
+                env = {"SAMPLE_DOWNLOAD_BASE": ""}
+                env.update(
+                    {
+                        f"SAMPLE_{key}": str(release) if value == "local" else value
+                        for key, value in settings.items()
+                    }
+                )
+                result = self.install(
+                    VERSIONS[0], *(arg for flag in flags for arg in switches[flag]), success=accepted, **env
+                )
+                if "UNINSTALL" in settings:
+                    self.assertIn("Remove SAMPLE_UNINSTALL=1", result)
+                if accepted and "uninstall" not in flags:
+                    self.assertTrue(self.program.exists())
+                    self.install(VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+                else:
+                    self.assertFalse(self.dest.exists())
+                    self.assertFalse((self.home / "requests").exists())
+
+    def test_help_prose_reordering_preserves_declared_argument_roles(self) -> None:
+        installer = self.home / "reordered.ps1"
+        installer.write_bytes(reordered_help_bundle(self.home / "tectrun.toml")["install.ps1"])
+        for locale, environment in (("de", "Umgebungsvariablen"), ("ja", "環境変数")):
+            with self.subTest(locale=locale):
+                text = subprocess.check_output(
+                    self.command(installer, "-Help"),
+                    env=self.env | {"TECTRUN_LANG": locale},
+                    encoding="utf-8",
+                    timeout=30,
+                )
+                product, variables = (
+                    text.splitlines()[0],
+                    next(line for line in text.splitlines() if environment in line),
+                )
+                self.assertIn("Grid’s Fixture", product)
+                self.assertNotIn("SAMPLE_VERSION", product)
+                self.assertIn("SAMPLE_VERSION", variables)
+                self.assertIn("SAMPLE_INSTALL_DIR", variables)
+                self.assertNotIn("Grid’s Fixture", variables)
+
+    def test_literal_rendering_in_the_generated_powershell_slice(self) -> None:
+        script, expected = format_fixture(windows=True)
+        path = self.home / "format.ps1"
+        path.write_text(script, encoding="utf-8-sig")
+        result = subprocess.run(
+            self.command(path),
+            env=self.env | {"TECTRUN_LANG": "zh-Hant"},
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        self.assertEqual(result.stdout, expected)
+        self.assertEqual(result.stderr, "")
+
+    def test_invalid_generated_message_call_fails_visibly(self) -> None:
+        script, _ = format_fixture(windows=True)
+        adapter = script.rsplit("\n", 2)[0]
+        path = self.home / "invalid-format.ps1"
+        for call in (
+            "Invoke-LiteralProbe missing-message one two",
+            "Invoke-LiteralProbe quick-ready tag",
+            "Invoke-LiteralProbe literal-probe one",
+            "Invoke-LiteralProbe literal-probe one two three",
+        ):
+            with self.subTest(call=call):
+                path.write_text(
+                    adapter + "\n" + call + "\nAssert-InstallerPresentation\n",
+                    encoding="utf-8-sig",
+                )
+                result = subprocess.run(
+                    self.command(path),
+                    env=self.env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Tectrun: invalid message call", result.stdout + result.stderr)
+
+    def test_pasted_quick_install_and_saved_child_share_language(self) -> None:
+        release = self.home / VERSIONS[0]
+        self.archive(VERSIONS[0], missing_legal=True)
+        env = self.env.copy()
+        del env["TECTRUN_LANG"]
+        env["TECTRUN_QUICK_FIXTURE"] = str(release / "quick-install.ps1")
+        # Choose a language different from the one a fresh installer process selects.
+        default_help = subprocess.check_output(
+            self.command(release / "install.ps1", "-Help"),
+            env=env,
+            encoding="utf-8",
+            timeout=30,
+        )
+        tag = "ja" if VECTORS["anchors"]["ar"][0] in default_help else "ar"
+        culture = {"ar": "ar-SA", "ja": "ja-JP"}[tag]
+        # Desktop can retain English host UI culture after the user's display language changes.
+        # Core uses the session UI culture even if the Windows display setting differs.
+        command = f"""
+            $desktop = $PSVersionTable.PSEdition -eq 'Desktop'
+            $hostCulture = if ($desktop) {{ 'en-US' }} else {{ '{culture}' }}
+            $windowsDisplay = if ($desktop) {{ '{culture}' }} else {{ 'en-US' }}
+            function Get-UICulture {{ [Globalization.CultureInfo]::GetCultureInfo($hostCulture) }}
+            function Get-WinUILanguageOverride {{
+                [Globalization.CultureInfo]::GetCultureInfo($windowsDisplay)
+            }}
+            [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            $before = [Console]::Out
+            try {{
+                & ([scriptblock]::Create([IO.File]::ReadAllText($env:TECTRUN_QUICK_FIXTURE)))
+                exit 93
+            }} catch {{
+                if ($null -ne $env:TECTRUN_LANG -or (Get-UICulture).Name -cne $hostCulture -or
+                    -not [object]::ReferenceEquals($before,[Console]::Out) -or
+                    [Console]::OutputEncoding.CodePage -ne 65001) {{ exit 94 }}
+                exit 1
+            }}
+        """
+        result = subprocess.run(
+            [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+            env=env,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        wrapper, verified, child = {
+            "ar": ("حُفظ المثبّت", "المجاميع الاختبارية للإصدار", "تعذّرت عملية المثبّت"),
+            "ja": ("検証済み", "リリースのチェックサム", "インストーラーの処理に失敗しました"),
+        }[tag]
+        tag_label = {"ar": "وسم الإصدار", "ja": "リリースタグ"}[tag]
+        self.assertIn(wrapper, result.stdout)
+        self.assertIn(tag_label, result.stdout)
+        self.assertIn(verified, result.stdout)
+        self.assertIn(child, result.stderr)
+        self.assertFalse(self.program.exists())
+        (saved_directory,) = self.quick_dirs()
+        saved = saved_directory / "install.ps1"
+        self.assertEqual(saved.read_bytes(), (release / "install.ps1").read_bytes())
+        retry = next(line for line in result.stdout.splitlines() if line.startswith("& "))
+        self.assertFalse(any(char in retry for char in "\u200f\u2066\u2067\u2068\u2069"))
+        self.assertIn("-Public -Version v1.2.3", retry)
+        self.assertIn("-NoModifyPath", retry)
+        self.archive(VERSIONS[0])
+        replay = subprocess.run(
+            [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", retry],
+            env=self.env | {"SAMPLE_INSTALL_DIR": str(self.home / "other"), "SAMPLE_NO_MODIFY_PATH": "0"},
+            encoding="utf-8",
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+        self.assertTrue(self.program.exists())
+        self.install(VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+
     def test_pinned_public_quick_install_and_false_success(self) -> None:
         release = self.home / VERSIONS[0]
         manifest = release / "installer-sha256sums"
@@ -707,11 +1367,24 @@ class WindowsTests(unittest.TestCase):
             self.assertFalse(self.dest.exists())
             self.assertEqual(sorted(self.quick_dirs()), [])
         (self.home / "requests").unlink(missing_ok=True)
+        target = native_windows_target()
         result = self.quick()
         self.assertEqual(result.returncode, 0, result.stdout)
         requests = (self.home / "requests").read_text().splitlines()
-        self.assertEqual(len(requests), 5, requests)
-        self.assertTrue(all("/download/v1.2.3/" in request for request in requests[1:]), requests)
+        releases = "https://github.com/example/sample/releases/"
+        self.assertEqual(
+            requests,
+            [releases + "latest"]
+            + [
+                releases + "download/v1.2.3/" + name
+                for name in (
+                    "install.ps1",
+                    "installer-sha256sums",
+                    "sha256sums",
+                    f"cli-1.2.3-{target}.zip",
+                )
+            ],
+        )
         self.assertEqual(self.program.read_bytes(), self.fixture[VERSIONS[0]].read_bytes())
         self.assertEqual(sorted(self.quick_dirs()), [])
         self.install(VERSIONS[0], "-Uninstall")

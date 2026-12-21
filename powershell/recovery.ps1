@@ -10,27 +10,27 @@ function Restore-Activation([hashtable]$Record) {
         $next = Get-ItemOrNull $Record.NextState
         $current = Get-ItemOrNull $stateDir
         if ($previous) {
-            if (-not $Record.OldReceiptHash) { throw "Unexpected prior state slot: $($Record.PreviousState)" }
+            if (-not $Record.OldReceiptHash) { throw (Get-Message unexpected-prior-state-slot ($Record.PreviousState)) }
             $prior = Read-Receipt $true $Record.PreviousState $Record.OldBinarySlot $Record.OldReceiptHash
-            if (-not $prior) { throw "Prior receipt is missing: $($Record.PreviousState)" }
+            if (-not $prior) { throw (Get-Message prior-receipt-is-missing ($Record.PreviousState)) }
             if ($current) {
-                if ($next) { throw "Both active and staged ownership exist: $stateDir and $($Record.NextState)" }
+                if ($next) { throw (Get-Message both-active-and-staged-ownership-exist $stateDir ($Record.NextState)) }
                 $active = Read-Receipt $true $stateDir $Record.Candidate $Record.NewReceiptHash
-                if (-not $active) { throw "Activated receipt is missing: $stateDir" }
+                if (-not $active) { throw (Get-Message activated-receipt-is-missing $stateDir) }
                 Invoke-StateRemoval $stateDir $active.Legal
             }
             [IO.Directory]::Move($Record.PreviousState, $stateDir)
         } elseif (-not $next -and -not $Record.OldReceiptHash) {
             if ($current) {
                 $active = Read-Receipt $true $stateDir $Record.Candidate $Record.NewReceiptHash
-                if (-not $active) { throw "Activated receipt is missing: $stateDir" }
+                if (-not $active) { throw (Get-Message activated-receipt-is-missing $stateDir) }
                 Invoke-StateRemoval $stateDir $active.Legal
             }
         } elseif ($Record.OldReceiptHash) {
             $prior = Read-Receipt $true $stateDir $Record.OldBinarySlot $Record.OldReceiptHash
-            if (-not $prior) { throw "Prior ownership cannot be restored from $($Record.PreviousState)" }
-        } elseif ($current) { throw "Unexpected installer state appeared: $stateDir" }
-    } catch { $failures.Add("Ownership restoration: $($_.Exception.Message)") }
+            if (-not $prior) { throw (Get-Message prior-ownership-cannot-be-restored-from ($Record.PreviousState)) }
+        } elseif ($current) { throw (Get-Message unexpected-installer-state-appeared $stateDir) }
+    } catch { $failures.Add((Get-Message ownership-restoration ($_.Exception.Message))) }
     try {
         $slot = if ($Record.OldBinarySlot) { Get-ItemOrNull $Record.OldBinarySlot } else { $null }
         $current = Get-ItemOrNull $exe
@@ -44,17 +44,17 @@ function Restore-Activation([hashtable]$Record) {
             } elseif (-not $candidate -and $digest -ceq $Record.NewBinaryHash) {
                 if ($Record.HadBinary) {
                     [void](Assert-Regular $Record.OldBinarySlot)
-                    if ((Get-Digest $Record.OldBinarySlot) -cne $Record.OldBinaryHash) { throw "Original executable backup changed: $($Record.OldBinarySlot)" }
+                    if ((Get-Digest $Record.OldBinarySlot) -cne $Record.OldBinaryHash) { throw (Get-Message original-executable-backup-changed ($Record.OldBinarySlot)) }
                 }
                 Remove-Item -LiteralPath $exe -Force
-            } else { throw "Executable changed or appeared during activation; preserved: $exe" }
+            } else { throw (Get-Message executable-changed-or-appeared-during-activation $exe) }
         }
         if ($restore -and $Record.HadBinary) {
             [void](Assert-Regular $Record.OldBinarySlot)
-            if ((Get-Digest $Record.OldBinarySlot) -cne $Record.OldBinaryHash) { throw "Original executable backup changed: $($Record.OldBinarySlot)" }
+            if ((Get-Digest $Record.OldBinarySlot) -cne $Record.OldBinaryHash) { throw (Get-Message original-executable-backup-changed ($Record.OldBinarySlot)) }
             [IO.File]::Move($Record.OldBinarySlot, $exe)
         }
-    } catch { $failures.Add("Executable restoration: $($_.Exception.Message)") }
+    } catch { $failures.Add((Get-Message executable-restoration ($_.Exception.Message))) }
     if ($Record.PathBefore) {
         try {
             $current = Get-UserPath
@@ -68,14 +68,14 @@ function Restore-Activation([hashtable]$Record) {
                     # The original raw record, or appended concurrent content,
                     # must still follow our exact first entry. Never restore a
                     # stale PATH snapshot or remove a reordered ambiguous entry.
-                    if (-not $current.Exists -or ($current.Value -cne $expected.Value -and -not $current.Value.StartsWith($expected.Value + ';', [StringComparison]::Ordinal))) { throw 'User PATH changed ambiguously; the planned entry was retained for inspection' }
+                    if (-not $current.Exists -or ($current.Value -cne $expected.Value -and -not $current.Value.StartsWith($expected.Value + ';', [StringComparison]::Ordinal))) { throw (Get-Message user-path-changed-ambiguously-the-planned) }
                     $parts.RemoveAt(0)
                     $current.Value = [string]::Join(';', $parts.ToArray())
                     if ($parts.Count -eq 0 -and -not $before.Exists -and $current.Kind -eq $expected.Kind) { $current.Exists = $false }
                     Save-UserPath $current
                 }
             }
-        } catch { $failures.Add("PATH restoration (exact entry $InstallDir): $($_.Exception.Message)") }
+        } catch { $failures.Add((Get-Message path-restoration-exact-entry $InstallDir ($_.Exception.Message))) }
     }
     return [string]::Join('; ', $failures.ToArray())
 }
@@ -84,7 +84,7 @@ function Invoke-RetiredRemoval([hashtable]$Receipt) {
     if ($Receipt -and $null -ne $Receipt.Retired) {
         $path = Join-Path $InstallDir $Receipt.Retired.Name
         if (Assert-Regular $path $true) {
-            if ((Get-Digest $path) -cne $Receipt.Retired.Hash) { Exit-Installer "Retired executable changed; it was left untouched: $path" }
+            if ((Get-Digest $path) -cne $Receipt.Retired.Hash) { Exit-Installer retired-executable-changed-it-was-left $path }
             Remove-Item -LiteralPath $path -Force
         }
     }
@@ -112,9 +112,9 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
         [IO.File]::WriteAllText($journal, ($evidence | ConvertTo-Json -Depth 4), $utf8)
         if ($hadBinary) { [IO.File]::Move($exe, $previous) }
         try { [IO.Directory]::Move($stateDir, $pending) }
-        catch { Exit-Installer "Could not stage the installer receipt for uninstall at $stateDir. $($_.Exception.Message)" }
+        catch { Exit-Installer could-not-stage-the-installer-receipt $stateDir ($_.Exception.Message) }
         if ($PathChange) {
-            if (-not (Test-PathRecord (Get-UserPath) $PathChange.Before)) { Exit-Installer 'User PATH changed during uninstall.' }
+            if (-not (Test-PathRecord (Get-UserPath) $PathChange.Before)) { Exit-Installer user-path-changed-during-uninstall }
             $pathStarted = $true
             Save-UserPath $PathChange.After
         }
@@ -126,7 +126,7 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
                 try {
                     $current = Get-UserPath
                     if (Test-PathRecord $current $PathChange.After) { Save-UserPath $PathChange.Before }
-                    elseif (-not (Test-PathRecord $current $PathChange.Before)) { throw 'User PATH changed during rollback.' }
+                    elseif (-not (Test-PathRecord $current $PathChange.Before)) { throw (Get-Message user-path-changed-during-rollback) }
                 } catch { $failures.Add($_.Exception.Message) }
             }
             try {
@@ -135,20 +135,20 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
                     [IO.Directory]::Move($pending, $stateDir)
                 }
                 if (Assert-Regular $previous $true) {
-                    if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { throw 'Staged executable changed.' }
+                    if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { throw (Get-Message staged-executable-changed) }
                     [IO.File]::Move($previous, $exe)
                 }
             } catch { $failures.Add($_.Exception.Message) }
             if ($failures.Count) {
-                Write-Warning ("Rollback incomplete. Preserve {0}. {1}" -f $stage, ($failures -join '; '))
+                Write-InstallerWarning uninstall-rollback-incomplete $stage ($failures -join '; ')
             } else {
                 try { Remove-Item -LiteralPath $stage -Recurse -Force }
-                catch { Write-Warning ("Could not clean uninstall staging in {0}: {1}" -f $stage, $_.Exception.Message) }
+                catch { Write-InstallerWarning uninstall-staging-cleanup $stage $_.Exception.Message }
             }
         }
     }
     if ($hadBinary) {
-        if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { Exit-Installer "Staged executable changed. Preserve $stage." }
+        if ((Get-Digest $previous) -cne $Receipt.BinaryHash) { Exit-Installer staged-executable-changed-preserve $stage }
         Remove-Item -LiteralPath $previous -Force
     }
     Remove-Item -LiteralPath $journal -Force

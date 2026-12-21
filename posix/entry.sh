@@ -9,19 +9,20 @@ main() {
     fi
     require_installer_commands "${action}" "${transport}"
     case "${identity_kernel}" in Darwin) identity_option=-f ;; *) identity_option=-c ;; esac
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/${command_name}-install.XXXXXX") || die 'Could not create a temporary directory.'
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/${command_name}-install.XXXXXX") || die could-not-create-a-temporary-directory
     trap cleanup 0
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
+    trap 'exit 1' PIPE
     if [ "${action}" = uninstall ]; then
         uninstall; return
     fi
-    printf '\n%s installer\n\n' "${product_name}"
+    say installer-title "${product_name}"
     detect_platform
-    step System "${system}"
+    say installer-system "${system}"
     inventory
     preflight=${fingerprint}
-    if [ "${unmanaged}" = 1 ]; then note Replacing "Explicit replacement selected for ${binary}; the original will be retained outside the install directory."; fi
+    if [ "${unmanaged}" = 1 ]; then say explicit-replacement-selected-for-the-original "${binary}"; fi
     download_and_verify
     install
 }

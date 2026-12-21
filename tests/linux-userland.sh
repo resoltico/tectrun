@@ -33,6 +33,12 @@ export TEST_TILE_INSTALL_DIR="$HOME/bin"
 printf '# Original profile without a final newline' >"$HOME/.profile"
 original_profile_digest=$(sha256sum <"$HOME/.profile")
 
+# Builtin-only localized help, then automatic selection on a stock locale database.
+TECTRUN_LANG=zh-Hant PATH="$HOME/no-tools" /bin/sh "$fixtures/1.2.3/install.sh" --help >"$HOME/help"
+grep -Fq '安裝、更新或解除安裝' "$HOME/help"
+TECTRUN_LANG='' LC_ALL=fr_FR.UTF-8 LANGUAGE=es_MX:ar /bin/sh "$fixtures/1.2.3/install.sh" --help >"$HOME/help"
+grep -Fq 'Instala, actualiza o desinstala' "$HOME/help"
+
 check_profile_bytes() {
     profile_digest=$(sha256sum <"$HOME/.profile")
     if [ "$profile_digest" != "$original_profile_digest" ]; then
@@ -46,7 +52,7 @@ if [ "$mode" = missing-cmp ]; then
         printf '%s\n' 'The stock-image control needs a host without cmp.' >&2
         exit 1
     fi
-    if TEST_TILE_DOWNLOAD_BASE="$HOME/absent" sh "$fixtures/1.2.3/install.sh" >"$HOME/log" 2>&1; then
+    if TECTRUN_LANG=en TEST_TILE_DOWNLOAD_BASE="$HOME/absent" sh "$fixtures/1.2.3/install.sh" >"$HOME/log" 2>&1; then
         printf '%s\n' 'Install unexpectedly succeeded without cmp.' >&2
         exit 1
     fi
@@ -61,7 +67,11 @@ fi
 
 [ "$mode" = smoke ]
 for version in 1.2.3 1.2.4; do
-    TEST_TILE_DOWNLOAD_BASE="$fixtures/$version" sh "$fixtures/$version/install.sh"
+    case "$version" in
+        1.2.3) language=de ;;
+        *) language=ja ;;
+    esac
+    TECTRUN_LANG="$language" TEST_TILE_DOWNLOAD_BASE="$fixtures/$version" sh "$fixtures/$version/install.sh"
     if ! /bin/sh -c '. "$HOME/.profile" && [ "$(command -v test-tile)" = "$HOME/bin/test-tile" ]'; then
         printf 'Startup PATH did not select test-tile after %s.\n' "$version" >&2
         exit 1
@@ -69,7 +79,7 @@ for version in 1.2.3 1.2.4; do
     [ "$("$HOME/bin/test-tile" --version)" = "test-tile $version" ]
 done
 grep -Fq 'Tectrun:' "$HOME/.profile"
-TEST_TILE_DOWNLOAD_BASE="$HOME/absent" sh "$fixtures/1.2.4/install.sh" --uninstall
+TECTRUN_LANG=lv TEST_TILE_DOWNLOAD_BASE="$HOME/absent" sh "$fixtures/1.2.4/install.sh" --uninstall
 [ ! -e "$HOME/bin/test-tile" ]
 [ ! -e "$HOME/bin/.test-tile-install" ]
 check_profile_bytes

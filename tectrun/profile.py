@@ -8,8 +8,8 @@ import unicodedata
 from dataclasses import dataclass
 lazy from pathlib import Path
 
-VERSION_PATTERN = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
-TAG_PATTERN = "v" + VERSION_PATTERN
+from .protocol import TAG_PATTERN
+
 SCHEMA_VERSION = 1
 MAX_PROFILE_BYTES = 65536
 MAX_NAME_LENGTH = 120

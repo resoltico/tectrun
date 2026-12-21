@@ -19,12 +19,12 @@ function Write-Receipt([string]$Directory, [hashtable]$Receipt) {
     [IO.File]::WriteAllText($receiptPath, ($Receipt | ConvertTo-Json -Depth 8), $utf8)
     [IO.File]::WriteAllText((Join-Path $Directory 'receipt.sha256'), ((Get-Digest $receiptPath) + "`n"), $utf8)
 }
-function Stop-ReceiptValidation([string]$Id, [string]$Name) {
+function Get-ReceiptInventoryError([string]$Id, [string]$Name) {
     $message = Get-Message $Id
     if ($Name -cmatch '\A[^\p{C}\p{Zl}\p{Zp}]{1,160}\z') {
         $message += "`n" + (Get-Message unexpected-receipt-member $Name)
     }
-    throw $message
+    return $message
 }
 function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [string]$Program = $exe, [string]$ExpectedHash = '', [switch]$FinishingUninstall) {
     # Recovery validates the same sealed inventory at its private staged path.
@@ -67,22 +67,22 @@ function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [stri
         foreach ($item in Get-ChildItem -LiteralPath $stateDir -Force) {
             $name = $item.Name
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                Stop-ReceiptValidation reparse-point-in-installer-state $name
+                throw (Get-ReceiptInventoryError reparse-point-in-installer-state $name)
             }
             if ($item.PSIsContainer) {
                 if ($expected.Count -eq 0 -or $name -cne 'legal') {
-                    Stop-ReceiptValidation unowned-state-directory $name
+                    throw (Get-ReceiptInventoryError unowned-state-directory $name)
                 }
                 foreach ($legalItem in Get-ChildItem -LiteralPath $item.FullName -Force) {
                     $relative = Join-Path 'legal' $legalItem.Name
                     if ($legalItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                        Stop-ReceiptValidation reparse-point-in-installer-state $relative
+                        throw (Get-ReceiptInventoryError reparse-point-in-installer-state $relative)
                     }
-                    if ($legalItem.PSIsContainer) { Stop-ReceiptValidation unowned-state-directory $relative }
-                    if ($known -cnotcontains $relative) { Stop-ReceiptValidation unowned-file-in-installer-state $relative }
+                    if ($legalItem.PSIsContainer) { throw (Get-ReceiptInventoryError unowned-state-directory $relative) }
+                    if ($known -cnotcontains $relative) { throw (Get-ReceiptInventoryError unowned-file-in-installer-state $relative) }
                 }
             } elseif ($known -cnotcontains $name) {
-                Stop-ReceiptValidation unowned-file-in-installer-state $name
+                throw (Get-ReceiptInventoryError unowned-file-in-installer-state $name)
             }
         }
         if (Assert-Regular $exe $AllowMissing) { if ((Get-Digest $exe) -cne $r.BinaryHash) { throw (Get-Message managed-executable-has-changed $exe) } }

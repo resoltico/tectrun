@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Publishers must test side-effect-free `--version` on each target and link product instructions from the release. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable)
+
+### Changes
+
+- Uninstall explains why PATH stayed unchanged and how to review a past entry after the installation record is discarded.
+- Install success shows the full executable path and links to the product release for setup instructions.
+
+### Fixed
+
+- Receipt inventory refusals identify an unexpected member when it can be displayed safely and direct users to preserve the record for inspection.
+
 ## [0.2.0] - 2026-12-21
 
 ### Action required

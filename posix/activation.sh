@@ -94,11 +94,8 @@ install() {
         say persistent-and-current-session-path-left
     elif [ "${path_ready}" = 0 ]; then say no-startup-entry-was-added-use; fi
     report_command_paths
-    quoted_binary=$(command_quote "${binary}")
     quoted_install=$(command_quote "${install_dir}")
     if [ "${startup_appended}" = 1 ]; then say open-a-new-terminal-after-path-change; fi
-    say get-started
-    printf '%s --help\n' "${quoted_binary}"
     say save-offline-installer install.sh "v${new_version}" "${docs_url}/tag/v${new_version}"
     printf 'sh install.sh --uninstall --install-dir %s\n' "${quoted_install}"
 }
@@ -122,6 +119,7 @@ uninstall() {
     done
     stage=$(mktemp -d "${install_dir%/}/.${command_name}-stage.XXXXXX") || die could-not-create-private-staging-beside
     say uninstall-at "${product_name}" "${old_version}" "${binary}"
+    path_left_for_review=0
     if [ "${modify_path}" = 0 ]; then
         say left-unchanged-by-no-modify-path
     elif [ "${shared}" = 1 ]; then
@@ -132,6 +130,11 @@ uninstall() {
     activation_move uninstall-state could-not-stage-installer-ownership-for "${state}" "${state}" "${stage}/previous-state"
     # One assignment command is the commit point for files and PATH together.
     uninstall_transition=0 rewrite_owned=0
+    if [ "${modify_path}" = 0 ] || [ "${shared}" = 1 ]; then
+        report_retained_startup_paths "${stage}/previous-state"
+    elif [ "${path_left_for_review}" = 1 ]; then
+        say retained-path-after-uninstall
+    fi
     # Empty installer-created fish fragments are removed only after PATH commits.
     record_index=0
     while [ "${record_index}" -lt "${rewrite_count}" ]; do

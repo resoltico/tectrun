@@ -24,9 +24,11 @@ If both routes are available, use the method you chose to update or remove the i
 
 Use the installer for a system and architecture listed by the product publisher. Tectrun targets x86-64 and ARM64 on macOS, Linux and Windows. macOS and Linux use a POSIX shell and [native command-line tools](RELEASE.md#posix-runtime-requirements). Windows uses Windows PowerShell 5.1 or PowerShell 7, requires a local drive for installation, and uses `curl.exe` for HTTPS downloads. Run the installer under the account that will use the tool. [Qualification targets and evidence](QUALIFICATION.md#qualification-targets-and-evidence)
 
+Installing, updating, reinstalling or selecting an older release manages the executable, its installation record, packaged legal files and tracked PATH edits. Uninstall removes those installer-owned resources where it can verify ownership. Application settings, user files and other app data remain. Follow the product’s release instructions for setup, data compatibility, reset and any supervised deployment. [Product integration contract](RELEASE.md#product-integration-contract)
+
 ### Use a saved installer
 
-Save `install.sh` for macOS or Linux, or `install.ps1` for Windows, from the product’s release page. Follow the publisher’s verification instructions before running it. [Check a saved installer’s checksum](RELEASE.md#quick-install-and-manual-review)
+Save `install.sh` for macOS or Linux, or `install.ps1` for Windows, from the product’s release page. Follow the publisher’s verification instructions before running it. [Check a saved installer’s checksum](RELEASE.md#verify-a-saved-installer)
 
 Open a terminal in the folder containing the verified script. Use PowerShell on Windows.
 
@@ -52,7 +54,7 @@ Use `--no-modify-path` or `-NoModifyPath` to leave persistent PATH configuration
 
 #### Uninstall
 
-Keep the verified script with its original filename and save the uninstall command printed during installation. Run that command from the folder containing the script. It names the original installation directory, so it also works for a custom directory or changed defaults. Leave the local installation record in place. Offline removal needs no release download.
+For offline removal, use the verified saved script for the exact installed release. Keep its original filename and save the uninstall command printed during installation. Run that command from the folder containing the script. It names the original installation directory, so it also works for a custom directory or changed defaults. Leave the local installation record in place. Offline removal needs no release download.
 
 If the installation uses the current default directory, run the applicable command below.
 
@@ -68,7 +70,9 @@ sh ./install.sh --uninstall
 .\install.ps1 -Uninstall
 ~~~
 
-Use the explicit uninstall switch with the saved installer for the installed version. Clear `*_UNINSTALL=1` if it is set. The installer can leave a PATH entry when the directory is shared or it cannot identify its entry uniquely.
+Use the explicit uninstall switch. Clear `*_UNINSTALL=1` if it is set. Admission requires a compatible installation record that matches the product, command and install location, and resolution of pending recovery. The product version printed by the saved script can differ from the installed version if those checks pass.
+
+A shared installation directory, PATH opt-out or a missing, edited or ambiguous entry can leave PATH configuration unchanged. Successful uninstall discards the installation record, so a later uninstall cannot clean up a retained entry. Before editing PATH manually, confirm that no other command needs the directory. On POSIX, inspect the current startup file and verify the exact line and its Tectrun marker. On Windows, inspect the current account’s user PATH and verify the exact directory segment. Leave duplicate or unattributable entries in place. These steps apply only to the startup files or user PATH involved in the installation.
 
 Run `sh ./install.sh --help` or `.\install.ps1 -Help` for options and the exact names of the product’s environment variables.
 

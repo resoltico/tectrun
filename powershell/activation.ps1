@@ -14,6 +14,7 @@ function Invoke-CliInstaller {
     $pathRoot = [IO.Path]::GetPathRoot($InstallDir)
     if ($InstallDir -eq $pathRoot) { Exit-Installer choose-a-user-install-directory-below-2 }
     Assert-OrdinaryDirectory $InstallDir
+    $pathOptOut = -not $ModifyPath
     if ($ModifyPath -and ($InstallDir.Contains(';') -or $InstallDir.Contains('%'))) {
         Show-Message this-directory-contains-a-path-delimiter
         $ModifyPath = $false
@@ -90,15 +91,19 @@ function Invoke-CliInstaller {
             if ($receipt.Retired) { $owned += Join-Path $InstallDir $receipt.Retired.Name }
             $others = @(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $owned -notcontains $_.FullName })
             $pathChange = $null
-            if ($receipt.PathEntry) {
-                if (-not $ModifyPath -or $others.Count -gt 0) {
-                    Show-Message keep-the-owned-user-path-entry ($receipt.PathEntry)
-                } else {
-                    $pathChange = Get-OwnedPathRemoval $receipt.PathEntry $receipt.PathWasAbsent
-                }
+            $leavePath = -not $ModifyPath -or $others.Count -gt 0
+            if ($pathOptOut) { Show-Message leave-user-path-by-request }
+            elseif ($ModifyPath -and $others.Count -gt 0) { Show-Message leave-user-path-for-shared-directory }
+            if ($receipt.PathEntry -and -not $leavePath) {
+                $pathChange = Get-OwnedPathRemoval $receipt.PathEntry $receipt.PathWasAbsent
             }
             Invoke-ManagedUninstall $receipt $pathChange
             $created = $receipt.DirectoryCreated
+            if ($leavePath) {
+                if ($receipt.PathEntry) { Show-Message recorded-user-path-entry ($receipt.PathEntry) }
+                else { Show-Message no-recorded-path-edit }
+            }
+            if ($receipt.PathEntry -and -not $pathChange) { Show-Message retained-path-after-uninstall }
             Show-Message has-been-uninstalled ($Product.Name)
             return
         }
@@ -205,11 +210,9 @@ function Invoke-CliInstaller {
             $machineConflict = Find-MachinePathConflict ([Environment]::GetEnvironmentVariable('Path', 'Machine')) $exe
             if ($machineConflict) { Show-Message a-new-windows-session-can-find $machineConflict }
         } catch { Show-Message could-not-check-the-machine-path ($_.Exception.Message) }
-        if (-not $receipt) { Show-Message windows-installed $Product.Name $newVersion $InstallDir }
-        elseif ($receipt.Version -ceq $newVersion) { Show-Message windows-reinstalled $Product.Name $newVersion $InstallDir }
-        else { Show-Message windows-updated $Product.Name $newVersion $receipt.Version $InstallDir }
-        Show-Message windows-get-started
-        Write-InstallerLine ('& ' + (ConvertTo-QuotedCommand $exe) + ' --help')
+        if (-not $receipt) { Show-Message windows-installed $Product.Name $newVersion $exe }
+        elseif ($receipt.Version -ceq $newVersion) { Show-Message windows-reinstalled $Product.Name $newVersion $exe }
+        else { Show-Message windows-updated $Product.Name $newVersion $receipt.Version $exe }
         Show-Message save-offline-installer install.ps1 "v$newVersion" "$($Product.Repository)/releases/tag/v$newVersion"
         Write-InstallerLine ('& .\install.ps1 -Uninstall -InstallDir ' + (ConvertTo-QuotedCommand $InstallDir))
     } catch {

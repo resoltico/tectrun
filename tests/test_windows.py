@@ -47,8 +47,9 @@ CLI = r"""
 using System;
 public static class Program {
     public static int Main(string[] args) {
-        if (args.Length != 1) return 2;
-        if (args[0] == "--version") {
+        if (args.Length == 1 && args[0] == "--version") {
+            string probeWrite = Environment.GetEnvironmentVariable("TECTRUN_TEST_PROBE_WRITE");
+            if (probeWrite != null) System.IO.File.WriteAllText(probeWrite, "");
             string bytesFile = Environment.GetEnvironmentVariable("TECTRUN_TEST_VERSION_FILE");
             if (bytesFile == null) { Console.WriteLine("sample @VERSION@"); return 0; }
             int firstByte = Console.OpenStandardInput().ReadByte();
@@ -77,10 +78,12 @@ public static class Program {
             Console.OpenStandardOutput().Write(data, 0, data.Length);
             return 0;
         }
-        if (args[0] == "--hold") {
+        if (args.Length == 1 && args[0] == "--hold") {
             Console.WriteLine("ready");
             return Console.ReadLine() == "release" ? 0 : 3;
         }
+        string invocation = Environment.GetEnvironmentVariable("TECTRUN_TEST_OTHER_INVOCATION");
+        if (invocation != null) System.IO.File.WriteAllText(invocation, "");
         return 2;
     }
 }
@@ -269,6 +272,8 @@ class WindowsTests(unittest.TestCase):
             "TECTRUN_TEST_VERSION_ERROR_FILE",
             "TECTRUN_TEST_VERSION_NOISE",
             "TECTRUN_TEST_VERSION_WAIT_PID",
+            "TECTRUN_TEST_PROBE_WRITE",
+            "TECTRUN_TEST_OTHER_INVOCATION",
         ):
             self.env.pop(key, None)
         self.env.update(
@@ -419,15 +424,6 @@ class WindowsTests(unittest.TestCase):
                 self.assertEqual(self.snapshot(), relocated)
                 self.assertFalse(previous.exists())
 
-        unrelated = self.receipt / "unrelated.txt"
-        unrelated.write_bytes(b"untouched")
-        with_extra = self.snapshot()
-        result = self.install(VERSIONS[0], *uninstall, success=False, SAMPLE_DOWNLOAD_BASE=offline)
-        self.assertIn("The installation state contains a file the installer does not manage.", result)
-        self.assertNotIn("-InstallDir", result)
-        self.assertEqual(self.snapshot(), with_extra)
-        unrelated.unlink()
-
         receipt_path, seal_path = self.receipt / "receipt.json", self.receipt / "receipt.sha256"
         record = json.loads(receipt_path.read_bytes())
         record["PathEntry"] = str(previous)
@@ -444,6 +440,123 @@ class WindowsTests(unittest.TestCase):
                 else:
                     self.assertIn(recovery_option, result)
                 self.assertEqual(self.snapshot(), sealed)
+
+    def test_receipt_inventory_refuses_unexpected_members_and_unsupported_schema(self) -> None:
+        self.install()
+        original = self.snapshot()
+        target = self.home / "outside-receipt"
+        target.mkdir()
+        (target / "unrelated").write_bytes(b"untouched target")
+        legal = self.receipt / "legal"
+        for kind, name, category in (
+            ("directory", "empty", "a directory the installer does not manage"),
+            ("junction", "junction", "a reparse point"),
+            ("file", "literal '$name.txt", "a file the installer does not manage"),
+            ("file", "東京", "a file the installer does not manage"),
+            ("file", "direction\u202e", "a file the installer does not manage"),
+        ):
+            with self.subTest(kind=kind, name=name):
+                path = legal / name
+                if kind == "junction":
+                    subprocess.run(
+                        [
+                            SHELL,
+                            "-NoProfile",
+                            "-Command",
+                            (
+                                "New-Item -ItemType Junction -Path $env:FIXTURE_JUNCTION "
+                                "-Target $env:FIXTURE_TARGET | Out-Null"
+                            ),
+                        ],
+                        env=self.env | {"FIXTURE_JUNCTION": str(path), "FIXTURE_TARGET": str(target)},
+                        check=True,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                elif kind == "directory":
+                    path.mkdir()
+                else:
+                    path.write_bytes(b"undisclosed contents")
+                mode = path.lstat().st_file_attributes
+                for version, args in ((VERSIONS[1], ()), (VERSIONS[0], ("-Uninstall",))):
+                    result = self.install(version, *args, success=False)
+                    self.assertIn(category, result)
+                    self.assertIn(str(self.receipt), result)
+                    if "\u202e" not in name:
+                        self.assertIn(
+                            "Unexpected installation record entry: " + str(Path("legal", name)), result
+                        )
+                    else:
+                        self.assertNotIn("Unexpected installation record entry", result)
+                    self.assertNotIn("undisclosed contents", result)
+                    self.assertEqual(path.lstat().st_file_attributes, mode)
+                    self.assertEqual((target / "unrelated").read_bytes(), b"untouched target")
+                    self.assertEqual({name: digest(Path(name)) for name in original}, original)
+                    if kind == "file":
+                        self.assertEqual(path.read_bytes(), b"undisclosed contents")
+                if kind == "file":
+                    path.unlink()
+                else:
+                    path.rmdir()
+
+        missing = legal / "NOTICE"
+        legal_bytes = missing.read_bytes()
+        missing.unlink()
+        result = self.install(VERSIONS[0], "-Uninstall", success=False)
+        self.assertIn("Required managed file is missing", result)
+        self.assertIn(str(missing), result)
+        self.assertNotIn("Unexpected installation record entry", result)
+        missing.write_bytes(legal_bytes)
+
+        receipt_path, seal_path = self.receipt / "receipt.json", self.receipt / "receipt.sha256"
+        receipt = json.loads(receipt_path.read_bytes())
+        receipt["Schema"] = "tectrun-windows-999"
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        seal_path.write_text(digest(receipt_path) + "\n", encoding="ascii")
+        sealed = self.snapshot()
+        result = self.install(VERSIONS[0], "-Uninstall", success=False)
+        self.assertIn("The installation record has an invalid identity or flags.", result)
+        self.assertEqual(self.snapshot(), sealed)
+
+    def test_packaged_version_probe_preservation_observer(self) -> None:
+        release = self.home / VERSIONS[0]
+        arch = native_windows_target()
+        asset = release / f"cli-{VERSIONS[0]}-{arch}.zip"
+        candidate = self.home / "candidate.exe"
+        with zipfile.ZipFile(asset) as archive:
+            candidate.write_bytes(archive.read("publish-1.2.3/packed.exe"))
+        app = self.home / "sample-config"
+        working = self.home / "unrelated-working-directory"
+        app.mkdir()
+        working.mkdir()
+        settings = app / "settings.toml"
+
+        def probe(**env: str) -> None:
+            result = subprocess.run(
+                [candidate, "--version"],
+                env=self.env | env,
+                cwd=working,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertEqual(result.stdout, b"sample 1.2.3\r\n")
+            self.assertEqual(result.stderr, b"")
+
+        for contents in (None, b'theme = "night"', b"[] nonsense", b"schema = 90210"):
+            with self.subTest(contents=contents):
+                if contents is not None:
+                    settings.write_bytes(contents)
+                probe()
+                self.assertEqual(list(working.iterdir()), [])
+                self.assertEqual(list(app.iterdir()), [settings] if contents is not None else [])
+                self.assertEqual(settings.read_bytes() if settings.exists() else None, contents)
+
+        probe_write = app / "probe-wrote"
+        probe(TECTRUN_TEST_PROBE_WRITE=str(probe_write))
+        self.assertEqual(set(app.iterdir()), {settings, probe_write})
+        self.assertEqual(probe_write.read_bytes(), b"")
 
     def test_native_live_image_update_and_offline_cleanup(self) -> None:
         self.install(TECTRUN_LANG="de")
@@ -579,6 +692,95 @@ class WindowsTests(unittest.TestCase):
             finally:
                 self._set_path(key, initial)
 
+    def test_lifecycle_preserves_product_state_and_retains_user_path(self) -> None:
+        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS)
+        settings = self.home / "sample-settings.toml"
+        settings.write_bytes(b'theme = "night"\n')
+        settings.chmod(0o400)
+        self.addCleanup(settings.chmod, 0o600)
+        sibling = self.dest / "operator notes"
+        invocation = self.home / "unexpected-product-launch"
+        env = {"SAMPLE_NO_MODIFY_PATH": "0", "TECTRUN_TEST_OTHER_INVOCATION": str(invocation)}
+        original = settings.read_bytes(), settings.lstat().st_file_attributes
+
+        def assert_product_state() -> None:
+            self.assertEqual((settings.read_bytes(), settings.lstat().st_file_attributes), original)
+            self.assertEqual(sibling.read_bytes(), b"keep beside the program")
+            self.assertFalse(invocation.exists())
+
+        with key:
+            initial = self._raw_path(key)
+            raw = r"%TECTRUN_SYNTHETIC_ROOT%\bin"
+            recorded = (str(self.dest) + ";" + raw, winreg.REG_EXPAND_SZ)
+
+            def assert_installed(version: str) -> None:
+                self.assertEqual(self.program.read_bytes(), self.fixture[version].read_bytes())
+                self.assertEqual(json.loads((self.receipt / "receipt.json").read_bytes())["Version"], version)
+                self.assertEqual(self._raw_path(key), recorded)
+                assert_product_state()
+
+            try:
+                self._set_path(key, (raw, winreg.REG_EXPAND_SZ))
+                self.install(**env)
+                sibling.write_bytes(b"keep beside the program")
+                assert_installed(VERSIONS[0])
+                before = self.snapshot()
+                self.archive(VERSIONS[1], identity=VERSIONS[0])
+                self.install(VERSIONS[1], success=False, **env)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self._raw_path(key), recorded)
+                assert_product_state()
+                self.archive(VERSIONS[1])
+                for version in (VERSIONS[1], VERSIONS[0]):
+                    self.install(version, **env)
+                    assert_installed(version)
+
+                offline = env | {"SAMPLE_DOWNLOAD_BASE": str(self.home / "offline")}
+                result = self.install(VERSIONS[0], "-Uninstall", **offline)
+                self.assertIn("record listed this user PATH entry: " + str(self.dest), result)
+                self.assertFalse(self.program.exists())
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse((self.home / "requests").exists())
+                assert_product_state()
+                self.install(VERSIONS[0], "-Uninstall", **offline)
+                self.assertEqual(self._raw_path(key), recorded)
+                self.install(**env)
+                assert_installed(VERSIONS[0])
+            finally:
+                self._set_path(key, initial)
+
+    def test_retained_user_path_distinguishes_opt_out_and_past_record(self) -> None:
+        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS)
+        env = {"SAMPLE_NO_MODIFY_PATH": "0", "SAMPLE_DOWNLOAD_BASE": str(self.home / VERSIONS[0])}
+        with key:
+            initial = self._raw_path(key)
+            raw = (r"C:\unrelated", winreg.REG_SZ)
+            try:
+                self._set_path(key, raw)
+                self.install(**env)
+                self._set_path(key, raw)
+                result = self.install(VERSIONS[0], "-Uninstall", "-NoModifyPath", **env)
+                self.assertIn("User PATH was left unchanged by request (-NoModifyPath", result)
+                self.assertIn("record listed this user PATH entry: " + str(self.dest), result)
+                self.assertIn("Check the current user PATH", result)
+                self.assertIn("Uninstall discarded the installation record", result)
+                self.assertNotIn("other files share this directory", result)
+                self.assertEqual(self._raw_path(key), raw)
+
+                preexisting = (str(self.dest) + ";" + raw[0], raw[1])
+                self._set_path(key, preexisting)
+                self.install(**env)
+                sibling = self.dest / "keep"
+                sibling.touch()
+                result = self.install(VERSIONS[0], "-Uninstall", **env)
+                self.assertIn("other files share this directory", result)
+                self.assertIn("listed no PATH edit", result)
+                self.assertNotIn("listed this user PATH entry", result)
+                self.assertEqual(self._raw_path(key), preexisting)
+                self.assertTrue(sibling.exists())
+            finally:
+                self._set_path(key, initial)
+
     def test_registry_keeps_duplicates_and_unrepresentable_paths(self) -> None:
         key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS)
         with key:
@@ -589,15 +791,18 @@ class WindowsTests(unittest.TestCase):
                 self.install(SAMPLE_NO_MODIFY_PATH="0")
                 duplicate = (str(self.dest) + ";" + raw + ";" + str(self.dest), winreg.REG_SZ)
                 self._set_path(key, duplicate)
-                self.install(VERSIONS[0], "-Uninstall", SAMPLE_NO_MODIFY_PATH="0")
+                result = self.install(VERSIONS[0], "-Uninstall", SAMPLE_NO_MODIFY_PATH="0")
+                self.assertIn("Duplicate user PATH entries were left unchanged", result)
+                self.assertNotIn("Remove the owned user PATH entry", result)
                 self.assertEqual(self._raw_path(key), duplicate)
                 for directory in ("with;delimiter", "with%expansion%"):
                     path = self.home / directory
                     self.install(SAMPLE_NO_MODIFY_PATH="0", SAMPLE_INSTALL_DIR=str(path))
                     self.assertEqual(self._raw_path(key), duplicate)
-                    self.install(
+                    result = self.install(
                         VERSIONS[0], "-Uninstall", SAMPLE_NO_MODIFY_PATH="0", SAMPLE_INSTALL_DIR=str(path)
                     )
+                    self.assertNotIn("User PATH was left unchanged by request (-NoModifyPath", result)
                     self.assertEqual(self._raw_path(key), duplicate)
             finally:
                 self._set_path(key, initial)
@@ -872,10 +1077,11 @@ class WindowsTests(unittest.TestCase):
         destination = self.home / "العربية O'Brien e\u0301 東京"
         result = self.install(SAMPLE_INSTALL_DIR=str(destination), TECTRUN_LANG="ar")
         self.assertIn("لم يتغير متغير PATH الخاص بالمستخدم.", result)
-        self.assertIn(f"\u2068{destination}\u2069", result)
+        self.assertIn(f"\u2068{destination / 'sample.exe'}\u2069", result)
+        self.assertEqual(result.count("https://github.com/example/sample/releases/tag/v1.2.3"), 1)
+        self.assertNotIn(" --help", result)
         quoted = str(destination).replace("'", "''")
         lines = result.splitlines()
-        self.assertIn(f"& '{quoted}\\sample.exe' --help", lines)
         uninstall = next(line for line in lines if line.startswith("& .\\install.ps1 -Uninstall"))
         self.assertEqual(uninstall, f"& .\\install.ps1 -Uninstall -InstallDir '{quoted}'")
         subprocess.run(

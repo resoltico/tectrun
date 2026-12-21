@@ -44,6 +44,7 @@ function Get-RemoteFile([string]$Url, [string]$Destination) {
 }
 
 function ConvertTo-QuotedCommand([string]$Text) {
+    if ($Text -match '[\r\n]') { Exit-Installer paths-containing-newline-or-carriage-return }
     $escaped = [regex]::Replace($Text, "['\u2018\u2019\u201a\u201b]", { param($Match) $Match.Value + $Match.Value })
     return "'" + $escaped + "'"
 }

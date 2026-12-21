@@ -114,6 +114,10 @@ fi
 
 The Bash harness requires a completion marker. The final control must reject an interpreter that exits zero without running the corpus. Tests build and verify manifest-bound bundles in a temporary directory, isolate HOME and inject controlled public transfer outcomes through fixture curl.
 
+On WSL, use an ext4 workspace and output directory, such as a work directory under the Linux home directory. For a shared-checkout control, check the same clean Windows worktree from Windows Git and WSL Git. Edit a catalog in a disposable checkout and verify that the build refuses it. Test unsupported atomic publication separately on the Windows mount and check that no output or staging directory remains.
+
+On systems with an affected uutils `mkdir`, point `TECTRUN_TEST_MKDIR` at the absolute executable path of a conforming provider for the native corpus. The suite supplies it as `mkdir` in each fixture PATH. Test refusal with the stock provider separately. [POSIX runtime requirements](RELEASE.md#posix-runtime-requirements)
+
 ### Linux distribution coverage
 
 | Environment | Scope |
@@ -168,6 +172,16 @@ Run the standard-user cases in addition to the full native suite. They cover ACL
 
 ~~~powershell
 .\tests\windows-standard.ps1 -DisposableVm -Python $qualificationBasePython -Edition $editions -SourceRevision $revision
+~~~
+
+The launcher gives each edition its own worker and ten-minute budget. On timeout it terminates the worker’s Windows job and waits for its descendants to exit before workspace cleanup. The failed edition’s captured output accompanies the error. Use `-WorkerTimeoutSeconds` for a bounded timeout control in a disposable VM.
+
+If the supervisor is stopped abruptly, Windows closes its job handle and terminates the worker and its job descendants. The PowerShell cleanup cannot run after an abrupt stop. The disposable account, its profile, and the `TectrunCheck-*` workspace under `ProgramData` may remain. Discard the VM after an interrupted qualification.
+
+Run the cancellation control in an elevated disposable Windows Sandbox. It stops its own supervisor and checks both fixture processes and the held file. Account and workspace presence are reported separately.
+
+~~~powershell
+.\tests\windows-standard-cancel.ps1 -DisposableVm -SourceRevision $revision
 ~~~
 
 The full Windows suite includes a first-byte stdin check under a BOM-bearing `Console.InputEncoding` with nonempty caller input. It exercises the real saved installer and verifies the caller’s managed reader, encoding, and input are preserved. Run it on Desktop 5.1 as well as Core. Desktop’s .NET Framework constructs its input writer from the console encoding and enables autoflush. For a BOM-bearing encoding, Tectrun uses the same console code page without a preamble during process launch and restores the original encoding and reader. Qualify this path independently of Core. [Process reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/System/services/monitoring/system/diagnosticts/Process.cs) · [StreamWriter reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/mscorlib/system/io/streamwriter.cs)

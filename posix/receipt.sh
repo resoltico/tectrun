@@ -37,10 +37,13 @@ refuse_unmanaged() {
     # With stdin execution, $0 names the shell rather than a saved installer.
     case "${0##*/}" in sh | dash | bash | ash | ksh | zsh | -*) : ;;
         *) if [ -f "$0" ] && [ -r "$0" ]; then
-            case "$0" in /*) retry_script=$0 ;; *) retry_script=$(pwd -P)/$0 ;; esac
+            case "$0" in
+                /*) retry_script=$0 ;;
+                *) if read_physical_directory .; then retry_script=${physical_directory%/}/$0; fi ;;
+            esac
         fi ;;
     esac
-    if [ -n "${retry_script}" ]; then
+    if [ -n "${retry_script}" ] && is_single_line_path "${retry_script}"; then
         warn replacement-command
     else
         retry_script=./install-${command_name}.sh
@@ -67,8 +70,29 @@ inventory() {
         fi
     fi
     inspect_state
+    preflight=${fingerprint}
+    destination_path=${install_dir}
+    if [ -d "${install_dir}" ]; then
+        destination_present=1
+        destination_directory=${inventory_directory}
+    else
+        destination_present=0
+        destination_anchor=${checked}
+        resolve_physical_directory "${checked}" || die could-not-resolve-install-directory "${checked}"
+        anchor_directory=${physical_directory}
+        anchor_identity=$(directory_identity "${anchor_directory}") || die could-not-identify-install-directory "${checked}"
+        walk_missing_destination record >"${tmp}/destination-route"
+    fi
+}
+resolve_physical_directory() {
+    read_physical_directory "$1" || return 1
+    require_line_path "${physical_directory}"
+}
+directory_identity() {
+    stat -L "${identity_option}" '%d:%i' "${1%/}/."
 }
 inspect_state() {
+    inventory_directory=''
     managed=0
     binary_present=0
     old_version=''
@@ -122,8 +146,9 @@ inspect_state() {
         fingerprint="${fingerprint}:${inventory_state}"
     fi
     if [ -d "${install_dir}" ]; then
-        inventory_directory=$(cd "${install_dir}" && pwd -P) || die could-not-resolve-install-directory "${install_dir}"
-        inventory_identity=$(stat -L "${identity_option}" '%d:%i' "${install_dir}/.") || die could-not-identify-install-directory "${install_dir}"
+        resolve_physical_directory "${install_dir}" || die could-not-resolve-install-directory "${install_dir}"
+        inventory_directory=${physical_directory}
+        inventory_identity=$(directory_identity "${install_dir}") || die could-not-identify-install-directory "${install_dir}"
         if [ "${unmanaged}" = 1 ] && [ "${inventory_directory}" = / ]; then {
             warn cannot-preserve-an-unmanaged-recovery-backup
             warn nothing-was-changed-preserve-the-executable; exit 1
@@ -169,16 +194,7 @@ validate_state() {
     for member in format owner location binary.sha256 version created-dir path-count legal-files state.sha256; do require_regular "${state}/${member}"; done
     format=$(cat "${state}/format")
     owner=$(cat "${state}/owner")
-    location=$(cat "${state}/location")
     if [ "${format}" = tectrun-posix-1 ] && [ "${owner}" = "${product_id}:${command_name}" ]; then :; else owned_error; fi
-    case "${location}" in /*) : ;; *) owned_error ;; esac
-    require_line_path "${location}"
-    requested_physical=$(cd "${install_dir}" && pwd -P) || owned_error
-    if [ "${requested_physical}" != "${location}" ]; then
-        warn receipt-location "${location}"
-        printf '%s %s\n' '--install-dir' "$(shell_quote "${location}")" >&2
-        exit 1
-    fi
     created_dir=$(cat "${state}/created-dir")
     case "${created_dir}" in 0 | 1) ;; *) owned_error ;; esac
     record_count=$(cat "${state}/path-count")
@@ -203,6 +219,15 @@ validate_state() {
     cmp -s "${tmp}/expected-dirs" "${tmp}/actual-dirs" || owned_error
     manifest_for "${state}" >"${tmp}/computed-manifest"
     cmp -s "${state}/state.sha256" "${tmp}/computed-manifest" || owned_error
+    IFS= read -r location <"${state}/location" || owned_error
+    case "${location}" in /*) : ;; *) owned_error ;; esac
+    is_single_line_path "${location}" || owned_error
+    # Some shells discard NUL during reads. Check the exact serialized bytes
+    # and tie the path used below to the manifest we just verified.
+    printf '%s\n' "${location}" >"${tmp}/serialized-location"
+    cmp -s "${state}/location" "${tmp}/serialized-location" || owned_error
+    location_digest=$(sha256_of "${tmp}/serialized-location") || owned_error
+    grep -Fxq -- "${location_digest}  location" "${tmp}/computed-manifest" || owned_error
     record_index=0
     while [ "${record_index}" -lt "${record_count}" ]; do
         path_created=$(cat "${state}/paths/${record_index}.created")
@@ -229,4 +254,10 @@ validate_state() {
     fi
     old_version=$(cat "${state}/version")
     stable_version "${old_version}" || owned_error
+    resolve_physical_directory "${install_dir}" || owned_error
+    if [ "${physical_directory}" != "${location}" ]; then
+        warn receipt-location "${location}"
+        printf '%s %s\n' '--install-dir' "$(command_quote "${location}")" >&2
+        exit 1
+    fi
 }

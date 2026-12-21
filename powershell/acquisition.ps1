@@ -13,6 +13,22 @@ function Read-VersionCapture([IO.Stream]$Stream, [int]$Limit) {
     }
 }
 
+function Format-VersionSample([hashtable]$Capture) {
+    $limit = [Math]::Min($Capture.Length, $versionDiagnosticLimit)
+    $clipped = $Capture.Length -gt $limit
+    $characters = [char[]]::new($limit)
+    $decoder = [Text.Encoding]::UTF8.GetDecoder()
+    # Omit an incomplete trailing character only when the sample was clipped.
+    $count = $decoder.GetChars($Capture.Sample, 0, $limit, $characters, 0, (-not $clipped))
+    $detail = [string]::new($characters, 0, $count).Replace('\', '\\').Replace('"', '\"')
+    $detail = [regex]::Replace($detail, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', {
+        param($Match)
+        '\u{0:X4}' -f [int][char]$Match.Value
+    })
+    if ($clipped) { return '"' + $detail + '"…' }
+    return '"' + $detail + '"'
+}
+
 function Get-ProbeInputEncoding([Text.Encoding]$Encoding) {
     switch ($Encoding.CodePage) {
         65001 { [Text.UTF8Encoding]::new($false) }
@@ -54,7 +70,8 @@ function Get-ProgramVersion([string]$Program, [string]$Command, [string]$Version
             $process = [Diagnostics.Process]::Start($start)
         }
         $process.StandardInput.Close()
-        $stdout = Read-VersionCapture ($process.StandardOutput.BaseStream) ($expected.Length + 3)
+        $comparisonLimit = $expected.Length + 3
+        $stdout = Read-VersionCapture ($process.StandardOutput.BaseStream) ([Math]::Max($comparisonLimit, $versionDiagnosticLimit + 1))
         $stderr = Read-VersionCapture ($process.StandardError.BaseStream) ($versionDiagnosticLimit + 1)
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $exitTime = $null
@@ -83,18 +100,13 @@ function Get-ProgramVersion([string]$Program, [string]$Command, [string]$Version
             }
         } while ($stdout.Read -or $stderr.Read -or -not $process.HasExited)
         # Compare byte identities so BOMs and UTF-16 output cannot become a plausible version.
-        $actual = [Convert]::ToBase64String($stdout.Sample, 0, $stdout.Length)
+        $actual = [Convert]::ToBase64String($stdout.Sample, 0, [Math]::Min($stdout.Length, $comparisonLimit))
         $accepted = @(
             [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$expected`n"))
             [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$expected`r`n"))
         )
         if ($process.ExitCode -ne 0 -or $actual -cnotin $accepted) {
-            $limit = [Math]::Min($stderr.Length, $versionDiagnosticLimit)
-            $characters = [char[]]::new($limit)
-            $decoder = [Text.Encoding]::UTF8.GetDecoder()
-            # With more bytes beyond the display limit, omit any partial final character.
-            $count = $decoder.GetChars($stderr.Sample, 0, $limit, $characters, 0, ($stderr.Length -le $limit))
-            $detail = [string]::new($characters, 0, $count)
+            $detail = 'stdout: {0}; stderr: {1}' -f (Format-VersionSample $stdout), (Format-VersionSample $stderr)
             Exit-Installer expected-the-downloaded-program-to-report-2 $Command $Version ($process.ExitCode) $detail
         }
     } finally {

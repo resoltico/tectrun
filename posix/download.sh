@@ -6,9 +6,24 @@ require_commands() {
             die required-command-is-missing "${required_command}"
     done
 }
+select_exclusive_mkdir() {
+    exclusive_mkdir=$(command -v mkdir)
+    if mkdir_version=$(LC_ALL=C "${exclusive_mkdir}" --version 2>/dev/null); then
+        # uutils reports the upstream version even for distro backports.
+        # See uutils/coreutils#13970. Remove this refusal once supported providers
+        # include the fix and pass the one-winner lock control.
+        case "${mkdir_version}" in
+            'mkdir (uutils coreutils) 0.'[1-9].* | 'mkdir (uutils coreutils) 0.10.'*)
+                die mkdir-cannot-guarantee-exclusive-locks "${mkdir_version}"
+                ;;
+            *) : ;;
+        esac
+    fi
+}
 require_installer_commands() {
     # Uninstall still verifies its receipt and can restore startup files.
     require_commands awk cat cmp cp dd find grep head mkdir mktemp mv rm rmdir sed sort stat tail tr uname wc
+    select_exclusive_mkdir
     identity_kernel=$(uname -s)
     if [ "$1" = install ]; then
         require_commands chmod mkfifo od sleep tar

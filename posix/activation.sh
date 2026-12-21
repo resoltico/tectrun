@@ -93,16 +93,9 @@ install() {
         say persistent-and-current-session-path-left
     elif [ "${path_ready}" = 0 ]; then say no-startup-entry-was-added-use; fi
     report_command_paths
-    case "${login_shell}" in
-        */fish)
-            quoted_binary=$(fish_quote "${binary}")
-            quoted_install=$(fish_quote "${install_dir}")
-            ;;
-        *)
-            quoted_binary=$(shell_quote "${binary}")
-            quoted_install=$(shell_quote "${install_dir}")
-            ;;
-    esac
+    quoted_binary=$(command_quote "${binary}")
+    quoted_install=$(command_quote "${install_dir}")
+    if [ "${startup_appended}" = 1 ]; then say open-a-new-terminal-after-path-change; fi
     say get-started
     printf '%s --help\n' "${quoted_binary}"
     say save-offline-installer install.sh "v${new_version}" "${docs_url}/tag/v${new_version}"
@@ -111,8 +104,7 @@ install() {
 
 uninstall() {
     inventory
-    preflight=${fingerprint}
-    if [ ! -d "${install_dir}" ]; then
+    if [ "${destination_present}" = 0 ]; then
         say no-managed-install "${product_name}" "${install_dir}"; return
     fi
     acquire

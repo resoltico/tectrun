@@ -3,6 +3,7 @@
 """Publish a complete directory without replacing an independent writer's output."""
 
 import ctypes
+import errno
 import os
 import sys
 import tempfile
@@ -34,7 +35,14 @@ def rename_exclusive(stage: Path, output: Path) -> None:
     try:
         if rename(directory, os.fsencode(stage.name), directory, os.fsencode(output.name), flags) != 0:
             code = ctypes.get_errno()
-            raise OSError(code, os.strerror(code), str(output))
+            detail = os.strerror(code)
+            if sys.platform == "linux" and code in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
+                detail = (
+                    "Atomic no-replace directory publication (renameat2 with RENAME_NOREPLACE) "
+                    f"was rejected: {detail}. Try an output directory on a native Linux filesystem "
+                    "such as ext4"
+                )
+            raise OSError(code, detail, str(output))
     finally:
         os.close(directory)
 

@@ -10,9 +10,8 @@ rewrite_count=0 rewrite_owned=0 rewrite_recovery=0 cleaning=0
 uninstall_transition=0 uninstall_binary_moved=0 uninstall_state_moved=0
 
 fish_quote() {
-    printf "'"
-    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g"
-    printf "'"
+    quoted_fish_word=$(printf '%s\n' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")
+    printf "'%s'" "$quoted_fish_word"
 }
 die() {
     warn "$@"

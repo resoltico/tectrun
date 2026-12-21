@@ -45,6 +45,16 @@ printf '%s\\n' "$$" > "$HOME/version-probe-pid"
 /bin/sh -c 'trap "" TERM; printf "%s\\n" "$$" > "$HOME/version-helper-pid"; exec /bin/sleep 120'
 printf 'sample 1.2.4\\n'
 """
+WAIT_MARKER = r"""
+wait_marker() {
+    ticks=0
+    while [ ! -f "$HOME/$1" ]; do
+        ticks=$((ticks + 1))
+        [ "$ticks" -lt 100 ] || exit 98
+        sleep .05
+    done
+}
+"""
 
 
 def checksum(path: Path) -> str:
@@ -82,6 +92,11 @@ class PosixTests(unittest.TestCase):
             "LC_ALL": "C",
             "TECTRUN_LANG": "en",
         }
+        provider = os.environ.get("TECTRUN_TEST_MKDIR") or shutil.which("mkdir", path="/usr/bin:/bin")
+        self.assertIsNotNone(provider)
+        self.env["FIXTURE_MKDIR"] = str(provider)
+        if "TECTRUN_TEST_MKDIR" in os.environ:
+            (self.tools / "mkdir").symlink_to(str(provider))
         kernel = {"Darwin": "macos", "Linux": "linux"}[platform.system()]
         machine = platform.machine()
         if kernel == "macos" and machine == "x86_64":
@@ -176,6 +191,7 @@ legal_files = ["LICENSE"]
 
     def fixture_tool(self, name: str, body: str) -> Path:
         path = self.tools / name
+        path.unlink(missing_ok=True)
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o755)
         return path
@@ -188,7 +204,7 @@ legal_files = ["LICENSE"]
         """
         for name in (*commands.split(), "sha256sum", "shasum"):
             executable = shutil.which(name, path="/usr/bin:/bin")
-            if executable:
+            if executable and not (self.tools / name).exists():
                 (self.tools / name).symlink_to(executable)
         return self.tools
 
@@ -551,10 +567,250 @@ exit 7
             TECTRUN_LANG="es",
             SAMPLE_DOWNLOAD_BASE="https://mirror.invalid",
         )
+        self.assertIn("La instalación cambió desde la comprobación inicial", result.stderr)
         self.assertIn("Revisa el archivo de destino actual y vuelve a intentarlo", result.stderr)
         self.assertEqual(self.program.read_bytes(), b"external replacement")
         self.assertFalse(self.receipt.exists())
         self.assertFalse(list(self.root.glob(".sample-recovery.*")))
+
+    def test_refuses_known_bad_mkdir_before_mutation(self) -> None:
+        tool = self.fixture_tool(
+            "mkdir",
+            """
+            if [ "$1" = --version ]; then printf '%s\\n' 'mkdir (uutils coreutils) 0.10.0'; exit; fi
+            : > "$HOME/bad-mkdir-used"
+            exec "$FIXTURE_MKDIR" "$@"
+            """,
+        )
+        self.assertIn("Usage:", self.invoke(TAGS[0], "--help").stdout)
+        result = self.invoke(success=False)
+        self.assertIn("Cannot lock safely", result.stderr)
+        self.assertFalse(self.bin.exists())
+        self.assertEqual(self.startup.read_bytes(), self.original)
+        self.assertFalse((self.home / "bad-mkdir-used").exists())
+        real = self.env["FIXTURE_MKDIR"]
+        tool.unlink()
+        tool.symlink_to(real)
+        self.invoke()
+        before = self.snapshot()
+        self.fixture_tool("mkdir", "printf '%s\\n' 'mkdir (uutils coreutils) 0.10.0'\n")
+        self.assertIn("Cannot lock safely", self.invoke(TAGS[0], "--uninstall", success=False).stderr)
+        self.assertEqual(self.snapshot(), before)
+        tool.unlink()
+        tool.symlink_to(real)
+        self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+        self.assertFalse(self.bin.exists())
+        self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_first_install_winner_does_not_claim_the_losers_leaf(self) -> None:
+        self.archive(
+            TAGS[0],
+            program=(
+                "#!/bin/sh\n"
+                + WAIT_MARKER
+                + ': > "$HOME/ready-$RACER"\n'
+                + 'if [ "$RACER" = A ]; then wait_marker ready-B; else wait_marker leaf; fi\n'
+                + "printf 'sample 1.2.3\\n'\n"
+            ).encode(),
+        )
+        self.fixture_tool(
+            "mkdir",
+            WAIT_MARKER
+            + """
+            case "$RACER:$*" in
+                "A:$SAMPLE_INSTALL_DIR" | "A:-p $SAMPLE_INSTALL_DIR")
+                    "$FIXTURE_MKDIR" "$@" || exit
+                    : > "$HOME/leaf"
+                    wait_marker winner-holds
+                    ;;
+                "A:$SAMPLE_INSTALL_DIR/.sample-install.lock")
+                    "$FIXTURE_MKDIR" "$@" && exit 97
+                    : > "$HOME/loser-refused"
+                    exit 1
+                    ;;
+                "B:$SAMPLE_INSTALL_DIR/.sample-install.lock")
+                    "$FIXTURE_MKDIR" "$@" || exit
+                    : > "$HOME/winner-holds"
+                    wait_marker loser-refused
+                    ;;
+                *) exec "$FIXTURE_MKDIR" "$@" ;;
+            esac
+            """,
+        )
+        release = self.root / TAGS[0]
+        command = [SHELL, release / "install.sh", "--no-modify-path"]
+        env = self.env | {"SAMPLE_DOWNLOAD_BASE": str(release)}
+        with subprocess.Popen(
+            command, env=env | {"RACER": "A"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ) as loser:
+            winner = subprocess.run(
+                command, env=env | {"RACER": "B"}, capture_output=True, timeout=25, check=False
+            )
+            lost_out, lost_err = loser.communicate(timeout=25)
+        self.assertEqual(winner.returncode, 0, winner.stdout + winner.stderr)
+        self.assertEqual(loser.returncode, 1, lost_out + lost_err)
+        self.assertIn(b"already locked", lost_err)
+        self.assertEqual(set(self.bin.iterdir()), {self.program, self.receipt})
+        self.assertIn(b"sample 1.2.3", winner.stdout)
+        self.assertEqual((self.receipt / "created-dir").read_bytes(), b"0\n")
+        self.invoke(
+            TAGS[0], "--uninstall", "--no-modify-path", RACER="offline", SAMPLE_DOWNLOAD_BASE="/offline"
+        )
+        self.assertEqual(list(self.bin.iterdir()), [])
+
+    def test_late_destination_changes_are_preserved(self) -> None:
+        for scenario in ("identity", "anchor", "redirect", "binary", "receipt", "stage"):
+            with self.subTest(scenario=scenario):
+                parent = self.root / scenario
+                parent.mkdir()
+                target = parent / "bin"
+                if scenario == "identity":
+                    target.mkdir()
+                self.archive(
+                    TAGS[0],
+                    program=b"""#!/bin/sh
+                    set -e
+                    case "$SCENARIO" in
+                        identity)
+                            mv "$SAMPLE_INSTALL_DIR" "$SAMPLE_INSTALL_DIR.old"
+                            mkdir "$SAMPLE_INSTALL_DIR"
+                            ;;
+                        anchor) mv "$PARENT" "$PARENT.old"; mkdir "$PARENT" ;;
+                        redirect) mkdir "$PARENT/other"; ln -s "$PARENT/other" "$SAMPLE_INSTALL_DIR" ;;
+                        *) mkdir "$SAMPLE_INSTALL_DIR" ;;
+                    esac
+                    if [ "$SCENARIO" != anchor ]; then touch "$SAMPLE_INSTALL_DIR/neighbor"; fi
+                    case "$SCENARIO" in
+                        binary)
+                            printf 'external executable' > "$SAMPLE_INSTALL_DIR/sample"
+                            chmod +x "$SAMPLE_INSTALL_DIR/sample"
+                            ;;
+                        receipt) printf 'external' > "$SAMPLE_INSTALL_DIR/.sample-install" ;;
+                        stage)
+                            mkdir "$SAMPLE_INSTALL_DIR/.sample-stage.external"
+                            printf 'external evidence' > "$SAMPLE_INSTALL_DIR/.sample-stage.external/evidence"
+                            ;;
+                    esac
+                    printf 'sample 1.2.3\\n'
+                    """,
+                )
+                result = self.invoke(
+                    TAGS[0],
+                    "--replace-unmanaged",
+                    success=False,
+                    SAMPLE_INSTALL_DIR=str(target),
+                    SCENARIO=scenario,
+                    PARENT=str(parent),
+                )
+                self.assertNotIn("version probe", result.stderr)
+                self.assertFalse((target / ".sample-install.lock").exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                if scenario == "anchor":
+                    self.assertFalse(target.exists())
+                else:
+                    self.assertTrue((target / "neighbor").is_file())
+                    self.assertEqual((target / "sample").exists(), scenario == "binary")
+                    if scenario == "binary":
+                        self.assertEqual((target / "sample").read_bytes(), b"external executable")
+                    if scenario == "receipt":
+                        self.assertEqual((target / ".sample-install").read_bytes(), b"external")
+                    if scenario == "stage":
+                        evidence = target / ".sample-stage.external/evidence"
+                        self.assertEqual(evidence.read_bytes(), b"external evidence")
+
+    def test_install_leaf_ownership_through_parent_and_alias(self) -> None:
+        parent = self.root / "no-parent-write"
+        parent.mkdir()
+        destination = parent / "existing"
+        destination.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(destination)
+        parent.chmod(0o500)
+        try:
+            normal = self.env | {"SAMPLE_INSTALL_DIR": str(alias)}
+            self.invoke(**normal)
+            self.assertEqual((destination / ".sample-install/created-dir").read_bytes(), b"0\n")
+            self.invoke(TAGS[0], "--uninstall", **normal)
+            self.assertEqual(list(destination.iterdir()), [])
+        finally:
+            parent.chmod(0o700)
+        nested = destination / "missing" / "leaf"
+        target = {"SAMPLE_INSTALL_DIR": f"{alias}/missing/./leaf"}
+        self.invoke(**target)
+        self.invoke(TAGS[1], **target)
+        self.assertEqual((nested / ".sample-install/created-dir").read_bytes(), b"1\n")
+        self.invoke(TAGS[1], "--uninstall", **target)
+        self.assertFalse(nested.exists())
+        self.assertTrue(nested.parent.is_dir())
+
+    def test_alias_with_trailing_line_break_never_mutates_sibling(self) -> None:
+        sibling = self.root / "destination"
+        sibling.mkdir()
+        neighbor = sibling / "unrelated.txt"
+        neighbor.write_bytes(b"untouched")
+        destination = self.root / "destination\n"
+        destination.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(destination)
+        target = destination / "bin"
+        for present in (False, True):
+            with self.subTest(present=present):
+                if present:
+                    target.mkdir()
+                error = self.invoke(TAGS[0], success=False, SAMPLE_INSTALL_DIR=str(alias / "bin")).stderr
+                self.assertIn("Paths containing newline or carriage return", error)
+                self.assertEqual(list(sibling.iterdir()), [neighbor])
+                self.assertEqual(neighbor.read_bytes(), b"untouched")
+                self.assertEqual(list(destination.iterdir()), [target] if present else [])
+                if present:
+                    self.assertEqual(list(target.iterdir()), [])
+                self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_existing_alias_after_missing_parent_traversal(self) -> None:
+        destination = self.root / "destination"
+        destination.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(destination)
+        skipped = self.root / "fresh"
+        path = f"{skipped}/../alias/bin"
+        self.invoke(TAGS[0], "--no-modify-path", SAMPLE_INSTALL_DIR=path)
+        leaf = destination / "bin"
+        program = leaf / "sample"
+        result = subprocess.check_output([program, "--version"], timeout=10)
+        self.assertEqual(result, b"sample 1.2.3\n")
+        self.assertEqual((leaf / ".sample-install/created-dir").read_bytes(), b"1\n")
+        self.invoke(
+            TAGS[0],
+            "--uninstall",
+            "--no-modify-path",
+            SAMPLE_INSTALL_DIR=path,
+            SAMPLE_DOWNLOAD_BASE="/offline",
+        )
+        self.assertFalse(leaf.exists())
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(list(skipped.iterdir()), [])
+        self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_late_alias_refuses_before_creating_missing_parent(self) -> None:
+        destination = self.root / "destination"
+        destination.mkdir()
+        neighbor = destination / "neighbor"
+        neighbor.write_bytes(b"untouched")
+        self.archive(
+            TAGS[0],
+            program=b"""#!/bin/sh
+            set -e
+            ln -s "$RELEASES/destination" "$RELEASES/alias"
+            printf 'sample 1.2.3\\n'
+            """,
+        )
+        skipped = self.root / "fresh"
+        result = self.invoke(TAGS[0], success=False, SAMPLE_INSTALL_DIR=f"{skipped}/../alias/bin")
+        self.assertIn("Installation changed since preflight", result.stderr)
+        self.assertFalse(skipped.exists())
+        self.assertEqual(list(destination.iterdir()), [neighbor])
+        self.assertEqual(neighbor.read_bytes(), b"untouched")
+        self.assertEqual(self.startup.read_bytes(), self.original)
 
     def test_spanish_uninstall_refusal_preserves_the_shared_directory(self) -> None:
         self.invoke()
@@ -823,16 +1079,74 @@ exit 7
                 self.assertFalse(self.receipt.exists())
                 self.assertEqual(self.startup.read_bytes(), self.original)
 
+    def test_saved_replacement_retry_preserves_script_path_and_options(self) -> None:
+        self.fixture_public_transport()
+        reviewed = self.root / TAGS[0] / "install.sh"
+        original = b"#!/bin/sh\nexit 0\n"
+        for index, (cwd_suffix, script_name, absolute, fallback) in enumerate(
+            (
+                (r" ' review\\directory", "install.sh", False, False),
+                ("\n", "install.sh", False, True),
+                ("", "install\r.sh", False, True),
+                ("\n", "install.sh", True, True),
+                ("", "install\n.sh", True, True),
+            )
+        ):
+            with self.subTest(cwd_suffix=cwd_suffix, script_name=script_name, absolute=absolute):
+                cwd = self.root / f"review-{index}{cwd_suffix}"
+                cwd.mkdir()
+                saved = cwd / script_name
+                shutil.copyfile(reviewed, saved)
+                target = self.root / rf"target-{index}\\bin"
+                target.mkdir()
+                program = target / "sample"
+                program.write_bytes(original)
+                program.chmod(0o755)
+                invoked = str(saved) if absolute else f"./{script_name}"
+                intent = ["--install-dir", str(target), "--version", TAGS[0], "--no-modify-path", "--public"]
+                result = subprocess.run(
+                    [SHELL, invoked, *intent],
+                    cwd=cwd,
+                    env=self.env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(program.read_bytes(), original)
+                self.assertEqual("Save the installer as" in result.stderr, fallback)
+                [command] = [line for line in result.stderr.splitlines() if line.startswith("sh ")]
+                args = shlex.split(command)
+                self.assertEqual(args[2:], [*intent, "--replace-unmanaged"])
+                if fallback:
+                    self.assertEqual(args[1], "./install-sample.sh")
+                    shutil.copyfile(reviewed, cwd / args[1])
+                else:
+                    self.assertEqual(Path(args[1]), saved)
+                subprocess.run(
+                    [SHELL, "-c", command],
+                    cwd=cwd,
+                    env=self.env,
+                    capture_output=True,
+                    timeout=30,
+                    check=True,
+                )
+                self.assertEqual(
+                    subprocess.check_output([program, "--version"], timeout=10), b"sample 1.2.3\n"
+                )
+                self.assertEqual(self.startup.read_bytes(), self.original)
+
     def test_quick_retry_preserves_verified_bytes_and_intent(self) -> None:
         self.fixture_public_transport()
-        self.bin = self.root / "dir ' 日本語"
+        self.bin = self.root / r"dir ' 日本語\\bin"
         self.program = self.bin / "sample"
         self.bin.mkdir()
         original = b"#!/bin/sh\nexit 0\n"
         self.program.write_bytes(original)
         self.program.chmod(0o755)
         quick = self.root / TAGS[0] / "quick-install.sh"
-        temporary = self.root / "tmp ' 暫存"
+        temporary = self.root / r"tmp ' 暫存\\work"
         temporary.mkdir()
         env = self.env | {
             "TMPDIR": temporary.name,
@@ -1026,9 +1340,7 @@ printf 'sample 1.2.3\n'
                     child.kill()
         self.invoke(TAGS[1], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
 
-    def test_flat_second_product_in_shared_directory(self) -> None:
-        self.invoke()
-        original = self.program.read_bytes()
+    def _second_product(self, program: bytes = b"#!/bin/sh\nprintf 'other 1.2.3\\n'\n") -> Path:
         profile = self.root / "other.toml"
         settings = (
             self.profile.read_text(encoding="utf-8")
@@ -1045,12 +1357,19 @@ printf 'sample 1.2.3\n'
         other.write_bytes(bundle(profile, "v" + version, "a" * 40, "b" * 40)["install.sh"])
         asset = release / "other.tar.gz"
         with tarfile.open(asset, "w:gz") as archive:
-            data = b"#!/bin/sh\nprintf 'other 1.2.3\\n'\n"
             member = tarfile.TarInfo("packaged-sample")
-            member.size = len(data)
-            archive.addfile(member, io.BytesIO(data))
+            member.size = len(program)
+            archive.addfile(member, io.BytesIO(program))
         with (release / "sha256sums").open("a", encoding="ascii") as manifest:
             manifest.write(checksum(asset))
+        return other
+
+    def test_flat_second_product_in_shared_directory(self) -> None:
+        self.invoke()
+        original = self.program.read_bytes()
+        version = TAGS[0]
+        release = self.root / version
+        other = self._second_product()
         env = self.env | {"SAMPLE_DOWNLOAD_BASE": str(release)}
         subprocess.run([SHELL, other, "--no-modify-path"], env=env, check=True, capture_output=True)
         self.assertEqual(self.program.read_bytes(), original)
@@ -1059,8 +1378,66 @@ printf 'sample 1.2.3\n'
         self.assertIn(b"# Tectrun: test-sample", self.startup.read_bytes())
         subprocess.run([SHELL, other, "--uninstall"], env=env, check=True, capture_output=True)
 
+    def test_shared_path_lock_serializes_different_products(self) -> None:
+        self.archive(
+            TAGS[0],
+            program=(
+                "#!/bin/sh\n" + WAIT_MARKER + "wait_marker ready-other\nprintf 'sample 1.2.3\\n'\n"
+            ).encode(),
+        )
+        other = self._second_product(
+            (
+                "#!/bin/sh\n"
+                + WAIT_MARKER
+                + 'if [ "${RACER:-}" = other ]; then : > "$HOME/ready-other"; wait_marker path-held; fi\n'
+                + "printf 'other 1.2.3\\n'\n"
+            ).encode()
+        )
+        self.fixture_tool(
+            "mkdir",
+            WAIT_MARKER
+            + """
+            case "${RACER:-}:$*" in
+                "sample:$HOME/.cli-installer-path.lock")
+                    "$FIXTURE_MKDIR" "$@" || exit
+                    : > "$HOME/path-held"
+                    wait_marker path-refused
+                    ;;
+                "other:$HOME/.cli-installer-path.lock")
+                    [ -d "$SAMPLE_INSTALL_DIR/.other-install.lock" ] || exit 99
+                    "$FIXTURE_MKDIR" "$@" && exit 97
+                    : > "$HOME/path-refused"
+                    exit 1
+                    ;;
+                *) exec "$FIXTURE_MKDIR" "$@" ;;
+            esac
+            """,
+        )
+        release = self.root / TAGS[0]
+        second_dir = self.root / "other bin"
+        env = self.env | {"SAMPLE_DOWNLOAD_BASE": str(release)}
+        other_env = env | {"SAMPLE_INSTALL_DIR": str(second_dir)}
+        with subprocess.Popen(
+            [SHELL, other], env=other_env | {"RACER": "other"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ) as contender:
+            self.invoke(RACER="sample")
+            output, error = contender.communicate(timeout=25)
+        self.assertEqual(contender.returncode, 1, output + error)
+        self.assertIn(b"Another installer is editing PATH", error)
+        self.assertFalse(second_dir.exists())
+        self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+        self.assertEqual(self.startup.read_bytes().count(b"# Tectrun:"), 1)
+        subprocess.run([SHELL, other], env=other_env, timeout=30, check=True, capture_output=True)
+        self.assertEqual(self.startup.read_bytes().count(b"# Tectrun:"), 2)
+        subprocess.run(
+            [SHELL, other, "--uninstall"], env=other_env, timeout=30, check=True, capture_output=True
+        )
+        self.invoke(TAGS[0], "--uninstall")
+        self.assertEqual(self.startup.read_bytes(), self.original)
+
     def test_saved_installer_refuses_a_moved_alias(self) -> None:
         alias = self.root / "alias"
+        self.bin = self.root / r"recorded ' directory\\bin"
         self.bin.mkdir()
         alias.symlink_to(self.bin)
         self.invoke(SAMPLE_INSTALL_DIR=str(alias))
@@ -1085,6 +1462,38 @@ printf 'sample 1.2.3\n'
                 option = next(line for line in result.stderr.splitlines() if line.startswith("--install-dir"))
                 self.assertEqual(shlex.split(option), ["--install-dir", str(self.bin)])
                 self.assertEqual({path: path.read_bytes() for path in watched}, before)
+
+        location = moved / ".sample-install/location"
+        seal = location.with_name("state.sha256")
+        original_location = before[location]
+        original_digest = sha256(original_location).hexdigest().encode("ascii")
+        self.assertIn(original_digest + b"  location\n", before[seal])
+        unrelated = self.root / "unrelated"
+        unrelated.mkdir()
+        marker = unrelated / "sample"
+        marker.write_bytes(b"untouched")
+        for label, recorded, reseal in (
+            ("unverified location", os.fsencode(unrelated) + b"\n", False),
+            ("extra line", original_location + b"\n", True),
+            ("missing terminator", original_location.rstrip(b"\n"), True),
+            ("carriage return", original_location[:-1] + b"\r\n", True),
+            ("embedded NUL", b"/\0" + original_location[1:], True),
+        ):
+            with self.subTest(case=label):
+                damaged_seal = before[seal]
+                if reseal:
+                    digest = sha256(recorded).hexdigest().encode("ascii")
+                    damaged_seal = damaged_seal.replace(original_digest, digest)
+                location.write_bytes(recorded)
+                seal.write_bytes(damaged_seal)
+                result = self.invoke(TAGS[0], "--uninstall", success=False, SAMPLE_INSTALL_DIR=str(alias))
+                self.assertIn("Cannot verify installation record", result.stderr)
+                self.assertNotIn("\n--install-dir", result.stderr)
+                self.assertEqual(
+                    {path: path.read_bytes() for path in watched},
+                    before | {location: recorded, seal: damaged_seal},
+                )
+                self.assertEqual(marker.read_bytes(), b"untouched")
 
     def test_invalid_forwarded_message_keeps_rollback_and_failure_status(self) -> None:
         self.invoke()
@@ -1198,7 +1607,10 @@ printf 'sample 1.2.3\n'
             with self.subTest(sample=expected[:12]):
                 # The long sample puts the leading byte of a three-byte character at byte 4096.
                 encoded = "".join(f"\\{byte:03o}" for byte in native).encode("ascii")
-                self.archive(TAGS[1], program=b"#!/bin/sh\nprintf '" + encoded + b"' >&2\nexit 7\n")
+                self.archive(
+                    TAGS[1],
+                    program=b"#!/bin/sh\nprintf 'fixture banner'\nprintf '" + encoded + b"' >&2\nexit 7\n",
+                )
                 result = subprocess.run(
                     [SHELL, release / "install.sh"],
                     env=self.env | {"SAMPLE_DOWNLOAD_BASE": str(release), "TECTRUN_LANG": "ja"},
@@ -1208,6 +1620,9 @@ printf 'sample 1.2.3\n'
                 )
                 diagnostic = result.stderr.decode("utf-8")
                 self.assertEqual(result.returncode, 1, diagnostic)
+                self.assertIn(
+                    f"候補プログラムの out{left}最初の 4096 バイト{right}:\nfixture banner\n", diagnostic
+                )
                 self.assertIn(
                     f"候補プログラムの err{left}最初の 4096 バイト{right}:\n" + expected + "\n",
                     diagnostic,
@@ -1255,9 +1670,19 @@ printf 'sample 1.2.3\n'
             exec /bin/grep "$@"
             """,
         )
-        for locale, recheck, cancelled in (
-            ("de", "nicht erneut geprüft werden", "Aktivierung der Installation wurde abgebrochen"),
-            ("es", "volver a comprobar el archivo de inicio", "Se canceló la activación de la instalación"),
+        for locale, recheck, cancelled, terminal_cue in (
+            (
+                "de",
+                "nicht erneut geprüft werden",
+                "Aktivierung der Installation wurde abgebrochen",
+                "Öffnen Sie ein neues Terminal",
+            ),
+            (
+                "es",
+                "volver a comprobar el archivo de inicio",
+                "Se canceló la activación de la instalación",
+                "Abre una terminal nueva",
+            ),
         ):
             with self.subTest(locale=locale):
                 (self.home / "recheck-planned").unlink(missing_ok=True)
@@ -1267,7 +1692,36 @@ printf 'sample 1.2.3\n'
                 self.assertIn(str(self.startup), result.stderr)
                 self.assertFalse(self.program.exists())
                 self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.bin.exists())
+                self.assertNotIn(terminal_cue, result.stdout)
+                self.assertNotIn(" --help\n", result.stdout)
                 self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_terminal_cue_and_printed_offline_uninstall(self) -> None:
+        for path_state in ("opt-out", "existing-path", "append", "already-persisted"):
+            with self.subTest(path_state=path_state):
+                args = ["--no-modify-path"] if path_state == "opt-out" else []
+                env = {"PATH": f"{self.bin}:{self.env['PATH']}"} if path_state == "existing-path" else {}
+                result = self.invoke(TAGS[0], *args, **env)
+                self.assertEqual("Open a new terminal" in result.stdout, path_state == "append")
+                self.assertIn("To get started, run:", result.stdout)
+                help_line = next(line for line in result.stdout.splitlines() if line.endswith(" --help"))
+                self.assertEqual(shlex.split(help_line), [str(self.program), "--help"])
+                if path_state == "append":
+                    continue
+                uninstall = next(
+                    line for line in result.stdout.splitlines() if line.startswith("sh install.sh")
+                )
+                subprocess.run(
+                    [SHELL, "-c", uninstall],
+                    cwd=self.root / TAGS[0],
+                    env=self.env | {"SAMPLE_DOWNLOAD_BASE": "/offline"},
+                    timeout=30,
+                    check=True,
+                    capture_output=True,
+                )
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                self.assertFalse(self.bin.exists())
 
     def test_architecture_and_version_rejected_before_mutation(self) -> None:
         self.fixture_tool("uname", 'case "$1" in -s) printf "Linux\\n" ;; *) printf "other\\n" ;; esac\n')

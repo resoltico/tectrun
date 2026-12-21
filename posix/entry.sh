@@ -21,7 +21,6 @@ main() {
     detect_platform
     say installer-system "${system}"
     inventory
-    preflight=${fingerprint}
     if [ "${unmanaged}" = 1 ]; then say explicit-replacement-selected-for-the-original "${binary}"; fi
     download_and_verify
     install

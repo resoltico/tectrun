@@ -68,6 +68,11 @@ public static class Program {
                 var error = Console.OpenStandardError();
                 for (int i = 0; i < 128; i++) error.Write(noise, 0, noise.Length);
             }
+            string errorFile = Environment.GetEnvironmentVariable("TECTRUN_TEST_VERSION_ERROR_FILE");
+            if (errorFile != null) {
+                byte[] error = System.IO.File.ReadAllBytes(errorFile);
+                Console.OpenStandardError().Write(error, 0, error.Length);
+            }
             byte[] data = System.IO.File.ReadAllBytes(bytesFile);
             Console.OpenStandardOutput().Write(data, 0, data.Length);
             return 0;
@@ -261,6 +266,7 @@ class WindowsTests(unittest.TestCase):
             "SAMPLE_VERSION",
             "TECTRUN_HTTP_MODE",
             "TECTRUN_TEST_VERSION_FILE",
+            "TECTRUN_TEST_VERSION_ERROR_FILE",
             "TECTRUN_TEST_VERSION_NOISE",
             "TECTRUN_TEST_VERSION_WAIT_PID",
         ):
@@ -833,6 +839,30 @@ class WindowsTests(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
                 self.assertFalse(self.dest.exists())
 
+    def test_localized_path_wording_and_printed_offline_uninstall(self) -> None:
+        release = self.home / VERSIONS[0]
+        destination = self.home / "العربية O'Brien e\u0301 東京"
+        result = self.install(SAMPLE_INSTALL_DIR=str(destination), TECTRUN_LANG="ar")
+        self.assertIn("لم يتغير متغير PATH الخاص بالمستخدم.", result)
+        self.assertIn(f"\u2068{destination}\u2069", result)
+        quoted = str(destination).replace("'", "''")
+        lines = result.splitlines()
+        self.assertIn(f"& '{quoted}\\sample.exe' --help", lines)
+        uninstall = next(line for line in lines if line.startswith("& .\\install.ps1 -Uninstall"))
+        self.assertEqual(uninstall, f"& .\\install.ps1 -Uninstall -InstallDir '{quoted}'")
+        subprocess.run(
+            [SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", uninstall],
+            cwd=release,
+            env=self.env | {"SAMPLE_DOWNLOAD_BASE": "Z:\\offline", "TECTRUN_LANG": "es"},
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        self.assertFalse(destination.exists())
+        error = self.install(VERSIONS[0], "-InstallDir", "relative", success=False, TECTRUN_LANG="es")
+        self.assertIn("Se requiere una ruta absoluta en una unidad local.", error)
+        self.assertFalse(self.dest.exists())
+
     def test_top_level_saved_scripts_own_utf8_pipes(self) -> None:
         release = self.home / VERSIONS[0]
         quick_refusal = "公開リリース" if os.name == "nt" else "Windows が必要です"
@@ -1111,6 +1141,46 @@ class WindowsTests(unittest.TestCase):
                     self.install(VERSIONS[0], "-Uninstall")
                 self.assertFalse(self.dest.exists())
 
+    def test_version_refusal_displays_bounded_inert_stdout_and_stderr(self) -> None:
+        release = self.home / VERSIONS[0]
+        stdout = self.home / "probe-version.bin"
+        stderr = self.home / "probe-error.bin"
+        env = self.env | {
+            "SAMPLE_DOWNLOAD_BASE": str(release),
+            "TECTRUN_TEST_VERSION_FILE": str(stdout),
+            "TECTRUN_TEST_VERSION_ERROR_FILE": str(stderr),
+        }
+        cases = (
+            (
+                b"Verbose fixture\r\nsample 1.2.3\n",
+                b"",
+                'stdout: "Verbose fixture\\u000D\\u000Asample 1.2.3\\u000A"; stderr: ""',
+            ),
+            (b"", b"error: \xff\x1b[31m\xe7", 'stdout: ""; stderr: "error: �\\u001B[31m�"'),
+            (
+                b"x" * 4095 + "猫".encode() + b"dropped" * 65536,
+                b"other\x00\xe2\x80\xae",
+                'stdout: "' + "x" * 4095 + '"…; stderr: "other\\u0000\\u202E"',
+            ),
+        )
+        for out, err, expected in cases:
+            with self.subTest(sample=expected[:40]):
+                stdout.write_bytes(out)
+                stderr.write_bytes(err)
+                result = subprocess.run(
+                    self.command(release / "install.ps1"),
+                    env=env,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("(exit 0). " + expected, result.stderr)
+                self.assertNotIn("stdout:", result.stdout)
+                self.assertNotIn("\x1b", result.stderr)
+                self.assertFalse(self.dest.exists())
+
     def _probe_with_bom_bearing_caller_input(self, **extra: str) -> subprocess.CompletedProcess[bytes]:
         release = self.home / VERSIONS[1]
         expected = self.home / "expected-version"
@@ -1354,6 +1424,17 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
         self.assertTrue(self.program.exists())
         self.install(VERSIONS[0], "-Uninstall", SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"))
+
+    def test_quick_install_refuses_multiline_retry_destination_before_download(self) -> None:
+        for separator in ("\r", "\n"):
+            with self.subTest(separator=separator):
+                result = self.quick(SAMPLE_INSTALL_DIR=f"{self.dest}{separator}extra")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(b"Paths containing newline or carriage return", result.stdout)
+                self.assertNotIn(b"-InstallDir", result.stdout)
+                self.assertFalse((self.home / "requests").exists())
+                self.assertFalse(self.dest.exists())
+                self.assertEqual(self.quick_dirs(), set())
 
     def test_pinned_public_quick_install_and_false_success(self) -> None:
         release = self.home / VERSIONS[0]

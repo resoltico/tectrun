@@ -14,9 +14,8 @@ work_parent=${TMPDIR:-/tmp}
 case "${work_parent}" in
     /*) : ;;
     *)
-        working_directory=$(pwd -P && printf .) || die quick-current-directory
-        working_directory=${working_directory%.}
-        work_parent=${working_directory%?}/${work_parent}
+        read_physical_directory . || die quick-current-directory
+        work_parent=${physical_directory%/}/${work_parent}
         ;;
 esac
 require_line_path "${work_parent}"

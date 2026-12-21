@@ -195,7 +195,7 @@ function Invoke-CliInstaller {
             $onSessionPath = @($env:Path.Split([char]';') | Where-Object { $_ -and (Test-SamePath $_ $InstallDir) }).Count -gt 0
             if (-not $onSessionPath) { $env:Path = $InstallDir + ';' + $env:Path }
             Show-Message open-a-new-terminal-to-use
-        } else { Show-Message left-unchanged }
+        } else { Show-Message user-path-left-unchanged }
         $exeName = $Product.Command + '.exe'
         $found = Microsoft.PowerShell.Core\Get-Command -Name $exeName -CommandType Application -ListImported -TotalCount 1 -ErrorAction SilentlyContinue
         if ($found -and -not (Test-SamePath $found.Path $exe)) {

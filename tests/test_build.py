@@ -2,6 +2,7 @@
 # Copyright 2026 Ervins Strauhmanis
 """Portable renderer and exact-bundle checks."""
 
+import errno
 import json
 import os
 import subprocess
@@ -275,6 +276,33 @@ executable = "test-tile"
         self.assertTrue(os.path.samestat(output.stat(), created[0]))
         self.assertEqual(list(output.iterdir()), [])
         self.assertEqual(set(self.root.iterdir()), {output, self.profile})
+
+    def test_linux_publication_reports_the_rejected_operation_and_preserves_errno(self) -> None:
+        output = self.root / "new"
+        for code, error_type, diagnosed in (
+            (errno.EINVAL, OSError, True),
+            (errno.EOPNOTSUPP, OSError, True),
+            (errno.EACCES, PermissionError, False),
+            (errno.EEXIST, FileExistsError, False),
+        ):
+            with (
+                self.subTest(code=code),
+                patch.object(publishing.sys, "platform", "linux"),
+                patch.object(publishing.ctypes, "CDLL") as libc,
+                patch.object(publishing.ctypes, "get_errno", return_value=code),
+                patch.object(publishing, "os", wraps=os) as native_os,
+                self.assertRaises(error_type) as failure,
+            ):
+                libc.return_value.renameat2.return_value = -1
+                native_os.O_RDONLY = os.O_RDONLY
+                native_os.O_DIRECTORY = 0
+                native_os.open.return_value = 10
+                native_os.close.return_value = None
+                publishing.publish(output, {"first": b"one"})
+            self.assertEqual(failure.exception.errno, code)
+            self.assertEqual(failure.exception.filename, str(output))
+            self.assertEqual("RENAME_NOREPLACE" in str(failure.exception), diagnosed)
+            self.assertEqual(set(self.root.iterdir()), {self.profile})
 
     def test_exact_target_pairs_accept_sparse_profiles(self) -> None:
         for system in ("macos", "linux", "windows"):

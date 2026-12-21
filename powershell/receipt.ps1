@@ -43,11 +43,10 @@ function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [stri
         if ($seal -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z' -or (Get-Digest $receiptPath) -cne $seal.TrimEnd("`r", "`n")) { throw (Get-Message installer-receipt-changed-or-its-seal) }
         $r = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json
         if ($r.Directory -isnot [string]) { throw (Get-Message receipt-has-no-valid-install-directory) }
-        if (-not [string]::Equals((Get-AbsoluteDirectory $r.Directory), $InstallDir, [StringComparison]::OrdinalIgnoreCase)) { $option = '-InstallDir ' + (ConvertTo-QuotedCommand $r.Directory)
-            throw ((Get-Message windows-receipt-location $r.Directory) + "`n" + $option) }
+        $recordedDirectory = Get-AbsoluteDirectory $r.Directory
         if ($r.Schema -cne 'tectrun-windows-1' -or $r.Owner -cne $Product.Id -or $r.Command -cne $Product.Command -or $r.DirectoryCreated -isnot [bool] -or $r.PathWasAbsent -isnot [bool]) { throw (Get-Message invalid-receipt-identity-or-flags) }
         if ([string]$r.Version -cnotmatch ('\A' + $stable + '\z')) { throw (Get-Message invalid-receipt-version) }
-        if ($null -ne $r.PathEntry -and ($r.PathEntry -isnot [string] -or -not (Test-SamePath $r.PathEntry $InstallDir))) { throw (Get-Message invalid-owned-path-entry) }
+        if ($null -ne $r.PathEntry -and ($r.PathEntry -isnot [string] -or -not (Test-SamePath $r.PathEntry $recordedDirectory))) { throw (Get-Message invalid-owned-path-entry) }
         # Only the current file inventory is supported; receipts are never converted.
         $expected = @()
         if ([string]$r.BinaryHash -notmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-binary-digest) }
@@ -82,6 +81,10 @@ function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [stri
             if ([string]$r.Retired.Name -cnotmatch ('\A\.' + [regex]::Escape($Product.Command) + '-retired-[0-9a-f]{32}\.exe\z') -or [string]$r.Retired.Hash -notmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-retired-file-ownership) }
             $path = Join-Path $InstallDir $r.Retired.Name
             if (Assert-Regular $path $true) { if ((Get-Digest $path) -cne $r.Retired.Hash) { throw (Get-Message retired-executable-has-changed $path) } }
+        }
+        if (-not [string]::Equals($recordedDirectory, $InstallDir, [StringComparison]::OrdinalIgnoreCase)) {
+            $option = '-InstallDir ' + (ConvertTo-QuotedCommand $r.Directory)
+            throw ((Get-Message windows-receipt-location $r.Directory) + "`n" + $option)
         }
         return @{ Schema = 'tectrun-windows-1'; Owner = $r.Owner; Directory = $r.Directory; Command = $r.Command; Version = $r.Version; BinaryHash = $r.BinaryHash; Legal = @($r.Legal); DirectoryCreated = $r.DirectoryCreated; PathEntry = $r.PathEntry; PathWasAbsent = $r.PathWasAbsent; Retired = $r.Retired }
     } catch { Exit-Installer cannot-verify-installer-state-at-preserve $stateDir ($_.Exception.Message) }

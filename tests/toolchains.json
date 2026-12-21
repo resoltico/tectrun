@@ -18,8 +18,8 @@
     }
   },
   "Pester": {
-    "version": "5.7.1",
-    "sha256": "4a27904c6814a5fbe4758f8e49861f6a1994aee77b71165a5c43c0371ba6c580"
+    "version": "6.3.0",
+    "sha256": "cb60972ace947c6f4ca37b4d32fef91b49bfc317bc3a66fddf74d4193fc2a3a2"
   },
   "PSScriptAnalyzer": {
     "version": "1.25.0",

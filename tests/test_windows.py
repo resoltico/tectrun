@@ -396,6 +396,10 @@ class WindowsTests(unittest.TestCase):
         self.program = self.dest / self.program.name
         self.receipt = self.dest / self.receipt.name
         relocated = self.snapshot()
+        uninstall = ("-Uninstall", "-InstallDir", str(self.dest))
+        offline = str(self.home / "offline")
+        quoted = str(previous).replace("'", "''")
+        recovery_option = f"-InstallDir '{quoted}'"
         for locale, remedy, safeguard in (
             ("es", "Usa la opción de abajo", "puntos de reanálisis"),
             ("de", "unten angegebene Option", "Aliasse über Analysepunkte"),
@@ -404,18 +408,42 @@ class WindowsTests(unittest.TestCase):
             with self.subTest(locale=locale, refusal="moved"):
                 result = self.install(
                     VERSIONS[0],
-                    "-Uninstall",
-                    "-InstallDir",
-                    str(self.dest),
+                    *uninstall,
                     success=False,
                     TECTRUN_LANG=locale,
-                    SAMPLE_DOWNLOAD_BASE=str(self.home / "offline"),
+                    SAMPLE_DOWNLOAD_BASE=offline,
                 )
                 self.assertIn(remedy, result)
                 self.assertIn(safeguard, result)
-                self.assertIn(str(previous), result)
+                self.assertIn(recovery_option, result)
                 self.assertEqual(self.snapshot(), relocated)
                 self.assertFalse(previous.exists())
+
+        unrelated = self.receipt / "unrelated.txt"
+        unrelated.write_bytes(b"untouched")
+        with_extra = self.snapshot()
+        result = self.install(VERSIONS[0], *uninstall, success=False, SAMPLE_DOWNLOAD_BASE=offline)
+        self.assertIn("The installation state contains a file the installer does not manage.", result)
+        self.assertNotIn("-InstallDir", result)
+        self.assertEqual(self.snapshot(), with_extra)
+        unrelated.unlink()
+
+        receipt_path, seal_path = self.receipt / "receipt.json", self.receipt / "receipt.sha256"
+        record = json.loads(receipt_path.read_bytes())
+        record["PathEntry"] = str(previous)
+        for owner in (record["Owner"], "other-sample"):
+            with self.subTest(owner=owner):
+                record["Owner"] = owner
+                receipt_path.write_text(json.dumps(record), encoding="utf-8")
+                seal_path.write_text(digest(receipt_path) + "\n", encoding="ascii")
+                sealed = self.snapshot()
+                result = self.install(VERSIONS[0], *uninstall, success=False, SAMPLE_DOWNLOAD_BASE=offline)
+                if owner == "other-sample":
+                    self.assertIn("The installation record has an invalid identity or flags.", result)
+                    self.assertNotIn("-InstallDir", result)
+                else:
+                    self.assertIn(recovery_option, result)
+                self.assertEqual(self.snapshot(), sealed)
 
     def test_native_live_image_update_and_offline_cleanup(self) -> None:
         self.install(TECTRUN_LANG="de")

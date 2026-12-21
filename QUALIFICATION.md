@@ -20,11 +20,25 @@ Use **Required qualification** as the pull-request status check when configuring
 
 When changing CPython, update both [`.python-version`](.python-version) and the tag and digest of the Alpine Python image in [Qualification](.github/workflows/qualify.yml).
 
-## Qualify a Tectrun source tag
+## Qualify and publish a Tectrun source tag
 
 Release qualification checks a stable tag matching [`VERSION`](VERSION) on the default branch’s history. The tagged commit must contain both workflow files and a `CHANGELOG.md` section headed `## [X.Y.Z] - YYYY-MM-DD` with at least one release-note bullet outside a code fence. See the [product integration guide](RELEASE.md) for a downstream product’s release.
 
-To dispatch the check manually, set `TECTRUN_SOURCE_TAG` to an existing generator tag that meets these requirements. Use a checkout whose default branch contains the release-qualification workflow. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+1. Prepare `VERSION` and the dated changelog section on the default branch. Tag the reviewed commit with `vX.Y.Z` and push that tag. The tag push starts fresh release qualification.
+2. In the **Release qualification** run for the tag, confirm that **Verify the tagged Tectrun source** and **qualification / Required qualification** passed. Keep the run URL with the release.
+3. Publish a GitHub Release from the existing tag using the matching changelog section as its release notes. The workflow retains synthetic qualification bundles in Actions. The source release uses GitHub’s source archives.
+
+With GitHub CLI, set `TECTRUN_SOURCE_TAG` to the qualified tag and `TECTRUN_RELEASE_NOTES` to a file containing that tag’s notes. Then publish from the checkout. The command requires the tag to already exist on the remote. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
+
+~~~sh
+gh release create "${TECTRUN_SOURCE_TAG:?Set the qualified source tag}" \
+  --verify-tag --title "Tectrun $TECTRUN_SOURCE_TAG" \
+  --notes-file "${TECTRUN_RELEASE_NOTES:?Set the release notes file}"
+~~~
+
+### Dispatch fresh qualification for an existing tag
+
+Use this route if the tag has no usable fresh release qualification run. Use a checkout whose default branch contains the release-qualification workflow. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ~~~sh
 gh workflow run release-qualification.yml --ref "${TECTRUN_SOURCE_TAG:?Set the Tectrun source tag}"
@@ -75,7 +89,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 Ruff’s pin, `py315` target, `ALL` rule selection and exceptions live in [pyproject.toml](pyproject.toml). The gate rejects nested Ruff configuration and inline lint and formatting bypasses in the files it checks. ShellCheck checks the generated scripts and both shell harnesses. shfmt checks the POSIX fragments and both shell harnesses. PowerShell compatibility checks and the console-output exception are in [PSScriptAnalyzerSettings.psd1](tests/PSScriptAnalyzerSettings.psd1). The [remaining tool pins](tests/toolchains.json) cover ShellCheck, shfmt, PSScriptAnalyzer, Pester and both PowerShell 7 test engines.
 
-ShellCheck is GPL-3.0. PowerShell, Ruff and PSScriptAnalyzer use the MIT license. CPython uses the PSF terms. shfmt is BSD-3-Clause and Pester is Apache-2.0. Tectrun obtains these tools separately. [shfmt license](https://github.com/mvdan/sh/blob/v3.15.0/LICENSE) · [Pester license](https://github.com/pester/Pester/blob/5.7.1/LICENSE)
+ShellCheck is GPL-3.0. PowerShell, Ruff and PSScriptAnalyzer use the MIT license. CPython uses the PSF terms. shfmt is BSD-3-Clause and Pester is Apache-2.0. Tectrun obtains these tools separately. [shfmt license](https://github.com/mvdan/sh/blob/master/LICENSE) · [Pester license](https://github.com/pester/Pester/blob/main/LICENSE)
 
 ## macOS and Linux
 
@@ -114,7 +128,7 @@ fi
 
 The Bash harness requires a completion marker. The final control must reject an interpreter that exits zero without running the corpus. Tests build and verify manifest-bound bundles in a temporary directory, isolate HOME and inject controlled public transfer outcomes through fixture curl.
 
-On WSL, use an ext4 workspace and output directory, such as a work directory under the Linux home directory. For a shared-checkout control, check the same clean Windows worktree from Windows Git and WSL Git. Edit a catalog in a disposable checkout and verify that the build refuses it. Test unsupported atomic publication separately on the Windows mount and check that no output or staging directory remains.
+On WSL, use an ext4 workspace and output directory, such as a work directory under the Linux home directory. For a shared-checkout control, check the same clean Windows worktree from Windows Git and WSL Git. Test unsupported atomic publication separately on the Windows mount and check that no output or staging directory remains.
 
 On systems with an affected uutils `mkdir`, point `TECTRUN_TEST_MKDIR` at the absolute executable path of a conforming provider for the native corpus. The suite supplies it as `mkdir` in each fixture PATH. Test refusal with the stock provider separately. [POSIX runtime requirements](RELEASE.md#posix-runtime-requirements)
 
@@ -123,8 +137,8 @@ On systems with an affected uutils `mkdir`, point `TECTRUN_TEST_MKDIR` at the ab
 | Environment | Scope |
 |---|---|
 | Ubuntu 24.04, x86-64 and ARM64 | Full POSIX corpus under dash and Bash. |
-| Alpine 3.25.1, ARM64 | Stock BusyBox userland smoke and full POSIX corpus in the pinned CPython image for Alpine. |
-| Fedora 44, ARM64 | Stock-image refusal for missing `cmp`, followed by install, update, PATH restoration and offline uninstall with the runtime prerequisite provided. |
+| Alpine, ARM64 | Stock BusyBox userland smoke and full POSIX corpus in the pinned CPython image for Alpine. |
+| Fedora, ARM64 | Stock-image refusal for missing `cmp`, followed by install, update, PATH restoration and offline uninstall with the runtime prerequisite provided. |
 
 The [Linux userland workflow](.github/workflows/qualify.yml) pins the container images. It builds and verifies the fixture bundles on the host. The unprivileged userland smoke runs without a network or a Python test setup inside the stock image. After each install or update, a fresh shell sources the fixture startup file and checks that PATH selects the installed command. The Fedora refusal must report the missing command and leave the install directory absent. Both the refusal and the full lifecycle verify the original startup file byte for byte using its digest. The Alpine controls suppress PATH setup on the first install or append a NUL after uninstall. Neither can emit a completion marker. The scenarios cover the container userspace and synthetic releases. Qualify the exact downstream executable and any host policy relevant to that product separately. See [Linux compatibility](RELEASE.md#linux-compatibility).
 
@@ -184,7 +198,7 @@ Run the cancellation control in an elevated disposable Windows Sandbox. It stops
 .\tests\windows-standard-cancel.ps1 -DisposableVm -SourceRevision $revision
 ~~~
 
-The full Windows suite includes a first-byte stdin check under a BOM-bearing `Console.InputEncoding` with nonempty caller input. It exercises the real saved installer and verifies the caller’s managed reader, encoding, and input are preserved. Run it on Desktop 5.1 as well as Core. Desktop’s .NET Framework constructs its input writer from the console encoding and enables autoflush. For a BOM-bearing encoding, Tectrun uses the same console code page without a preamble during process launch and restores the original encoding and reader. Qualify this path independently of Core. [Process reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/System/services/monitoring/system/diagnosticts/Process.cs) · [StreamWriter reference source](https://raw.githubusercontent.com/microsoft/referencesource/main/mscorlib/system/io/streamwriter.cs)
+The full Windows suite exercises the saved installer with a BOM-bearing `Console.InputEncoding` and nonempty caller input. It verifies the first byte seen by the child and checks that the caller’s managed reader, encoding, and input are preserved on Desktop 5.1 and Core.
 
 ## Installer localization
 

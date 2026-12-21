@@ -13,10 +13,10 @@ Tectrun fits publishers who provide a command-line executable for each supported
 | Decision | Generated Tectrun installer | Native Linux package, such as a DEB or RPM |
 |---|---|---|
 | Where to get it | Download the installer from the product’s GitHub release or use the publisher’s Quick Install block. | Get the package from an enabled software source or install a package file supplied by the publisher. |
-| Who manages it | The script runs under your account, uses a directory you can write to, and records the files and PATH entries it manages. PATH is the list of directories the shell searches for commands. | The package manager records the installed files and can manage shared system directories and services. |
+| Who manages it | The script records the files and command-search PATH entries it manages under your account. | The package manager records installed files and can manage shared system directories and services. |
 | Dependencies | The publisher lists the supported systems and any libraries or tools you need. | Packages declare dependencies. The package manager can install available dependencies from enabled sources. |
-| Updates and removal | Run the target release’s installer against the original installation directory. For offline removal, keep the exact-release installer, the printed command and the local installation record. | Use the package manager to update or remove the package. Updates depend on the enabled sources offering a newer version. |
-| Verification | Quick Install checks the downloaded installer, and the installer checks the program archive. Both use the publisher’s checksum manifests. | Repository installs use the package manager’s configured authentication policy. For a directly downloaded package file, follow the publisher’s verification instructions. |
+| Updates and removal | Run the installer for the desired version against the original installation directory. For offline removal, keep the installed version’s installer, printed uninstall command, and local installation record. | Use the package manager to update or remove the package. Repository updates depend on the versions available from enabled sources. |
+| Verification | Quick Install checks the saved script against the publisher’s installer checksum. The saved script checks the archive against the publisher’s archive checksum and verifies the executable’s version before activation. | Follow the package manager’s repository authentication policy and the publisher’s verification instructions for directly downloaded packages. |
 
 If both routes are available, use the method you chose to update or remove the installation. [Debian package management](https://www.debian.org/doc/manuals/debian-reference/ch02.en.html) · [DNF5 installation](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) · [Tectrun release trust](RELEASE.md#trust-and-recovery)
 
@@ -46,7 +46,7 @@ sh ./install.sh
 
 The script installs the version of the release you downloaded. If you request a version explicitly or through the product’s `*_VERSION` variable, it must match that release. To update, run the target release’s installer against the same directory. To use a nondefault directory, pass its absolute path with `--install-dir` on macOS or Linux or `-InstallDir` on Windows.
 
-The installer prefers the command-line directory, then the product’s `*_INSTALL_DIR` setting. The default is `$XDG_BIN_HOME` or `$HOME/.local/bin` on macOS and Linux, and `%LOCALAPPDATA%\Programs\<windows_folder>` on Windows. The publisher chooses `windows_folder`.
+The installer prefers the command-line directory, then the product’s `*_INSTALL_DIR` setting. The default is `$XDG_BIN_HOME` when set and nonempty, otherwise `$HOME/.local/bin`, on macOS and Linux. On Windows the default is `%LOCALAPPDATA%\Programs\<windows_folder>`, where the publisher chooses `windows_folder`.
 
 Use `--no-modify-path` or `-NoModifyPath` to leave persistent PATH configuration alone. The installer prints the full path to the executable. If the POSIX installer adds an entry to a startup file, open a new terminal to use that entry.
 
@@ -68,7 +68,7 @@ sh ./install.sh --uninstall
 .\install.ps1 -Uninstall
 ~~~
 
-The installer refuses the product’s `*_UNINSTALL=1` setting. Remove that setting and use the explicit uninstall switch. The installer can leave a PATH entry when the directory is shared or it cannot identify its entry uniquely.
+Use the explicit uninstall switch with the saved installer for the installed version. Clear `*_UNINSTALL=1` if it is set. The installer can leave a PATH entry when the directory is shared or it cannot identify its entry uniquely.
 
 Run `sh ./install.sh --help` or `.\install.ps1 -Help` for options and the exact names of the product’s environment variables.
 
@@ -114,11 +114,13 @@ If PowerShell blocks the script, inspect the effective settings with `Get-Execut
 
 With Windows PowerShell 5.1, choose an install directory shorter than 248 characters with room for files and staging directories underneath it. PowerShell 7 can use longer directories where the host and filesystem support them. [Windows path length limits](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
 
+Use an ordinary absolute local-drive path, such as `C:\Users\you\Tools\my-tool`. Choose a directory whose ancestors contain no junctions or other reparse points. When allowing the installer to edit PATH, keep semicolons and percent signs out of the installation path.
+
 ## Build from a clean checkout
 
 Use Git and the CPython release in [`.python-version`](.python-version). Run from the Tectrun checkout root. Use `python3` if that is the name of the pinned interpreter on your system. The output directory must be new, and its parent must support atomic directory rename without replacing an existing destination.
 
-On WSL, choose a new directory on the Linux filesystem, for example `--output "$HOME/tectrun-dist"` on ext4. Some Windows-mounted locations reject the required atomic rename.
+On WSL, choose a new directory on the Linux filesystem, for example `--output "$HOME/tectrun-dist"` on ext4. Some Windows-mounted locations reject the required atomic rename. When building on Windows with an active Sandbox, place the output outside any Sandbox-mapped directory if publication reports a sharing violation.
 
 The [rooted Windows example](examples/versioned-rooted.toml) uses separate archive and installer manifests. To build the [flat Unix example](examples/minimal-unix.toml) with a shared manifest, substitute its profile path in both commands and choose a new output directory.
 

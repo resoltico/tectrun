@@ -1,12 +1,12 @@
 # Product integration and release verification
 
-This guide is for maintainers who publish a product with generated Tectrun installers. To qualify a tag of the Tectrun generator itself, use [Tectrun source-tag qualification](QUALIFICATION.md#qualify-a-tectrun-source-tag). Build installers from a Git checkout of the reviewed Tectrun revision.
+This guide is for maintainers who publish a product with generated Tectrun installers. Build installers from a Git checkout of the reviewed Tectrun revision. To release the generator itself, follow the [Tectrun source release procedure](QUALIFICATION.md#qualify-and-publish-a-tectrun-source-tag).
 
 1. Pin a reviewed Tectrun Git revision and use the CPython release in [.python-version](.python-version). Commit the [product profile](CONFIG.md) with the downstream product. Build from the Tectrun checkout with the product’s exact release tag and the full Git object ID used to build the archives. The publisher verifies that the profile and payload correspond to that revision.
-2. Run `python -m tectrun verify` with the same profile, tag, revision and output directory. Keep the verified five-file bundle. Check the downstream executable’s version, architecture, archive members and legal files. Exercise install, update and offline uninstall with the exact scripts on the product’s supported systems. [Bundle build example](README.md#build-from-a-clean-checkout) · [Generator qualification](QUALIFICATION.md)
-3. Stage the archives and release copies of the installer scripts in a separate directory and [generate the checksum manifests](#checksum-manifests). Preserve the installer bytes, including line endings and the PowerShell byte-order mark.
+2. Run `python -m tectrun verify` with the same profile, tag, revision and output directory. Keep the five-file bundle. Check the downstream executable’s architecture, version output, archive members and legal files. [Bundle build example](README.md#build-from-a-clean-checkout) · [Generator qualification](QUALIFICATION.md)
+3. Stage the archives and release copies of the installer scripts in a separate directory and [generate the checksum manifests](#checksum-manifests). Preserve the exact script bytes, including the PowerShell byte-order mark. Exercise install, update and offline uninstall on the product’s supported systems. If offering Quick Install, [rehearse the exact paste block](#rehearse-quick-install) with these staged files.
 4. Upload the applicable saved installer, product archives and manifests to the tagged GitHub release. Retain the profile, verified bundle, and both source revisions. Distribute the [corresponding source and notices](PROJECT-NOTICE.md) required by the license.
-5. Download the published assets by exact tag and compare them byte for byte with the reviewed files. If you publish the whole bundle, run `python -m tectrun verify` against its downloaded directory. Smoke-test the published install, update and offline uninstall on the supported systems. If you offer Quick Install, [rehearse the matching release and paste route](#rehearse-quick-install) before exposing the new block.
+5. Download the published assets by exact tag and compare them byte for byte with the reviewed files. If you publish the whole bundle, run `python -m tectrun verify` against its downloaded directory. Smoke-test the published install, update and offline uninstall on the supported systems. If offering Quick Install, check the live Latest selection and complete a fresh install with the published paste route before exposing the block.
 
 ## Checksum manifests
 
@@ -83,7 +83,7 @@ For a candidate such as `v1.2.3`, rehearse in a disposable account using the can
 
 Force a failure after the child’s checksum verifies. Check that the retained script matches the reviewed file and that the printed retry preserves the tag, public mode, destination and PATH opt-out. When the installer refuses an unmanaged executable, check that its separate replacement command requires an explicit choice. Clear the controlled failure and run the printed retry. Use the exact saved installer to rehearse offline removal.
 
-Repeat the positive paste check with the final GitHub Latest selection before exposing the new instructions. A valid checksum establishes which bytes were downloaded. The rehearsal checks that the saved installer accepts the matching block’s invocation and completes successfully. [Controlled release transport cases](QUALIFICATION.md#acceptance-evidence)
+After publishing the tagged release and selecting it as Latest, run the positive paste check against the live release before exposing the instructions. Use the same reviewed block and a fresh destination. [Controlled release transport cases](QUALIFICATION.md#acceptance-evidence)
 
 ### Verify a saved installer
 

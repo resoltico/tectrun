@@ -41,10 +41,15 @@ function Invoke-QuickInstall {
     }
     Assert-ExplicitInstallerAction $Product.Environment
     Assert-PublicIntent $Product.Environment
+    $installDirectory = [Environment]::GetEnvironmentVariable($Product.Environment + '_INSTALL_DIR')
+    $directoryArgument = if ($installDirectory) { ConvertTo-QuotedCommand $installDirectory }
+    $noModify = [Environment]::GetEnvironmentVariable($Product.Environment + '_NO_MODIFY_PATH') -eq '1'
+    $hostPath = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
     $work = Join-Path ([IO.Path]::GetTempPath()) ('tectrun-quick-' + [guid]::NewGuid().ToString('N'))
+    $saved = Join-Path $work 'install.ps1'
+    $retryPrefix = '& ' + (ConvertTo-QuotedCommand $hostPath) + ' -NoProfile -File ' + (ConvertTo-QuotedCommand $saved)
     try { [void][IO.Directory]::CreateDirectory($work) }
     catch { Exit-Installer temporary-directory-native $_.Exception.Message }
-    $saved = Join-Path $work 'install.ps1'
     $verified = $false
     $completed = $false
     $retry = $null
@@ -60,14 +65,11 @@ function Invoke-QuickInstall {
         Assert-ReleaseDigest 'install.ps1' $manifest $saved
         $verified = $true
 
-        $installDirectory = [Environment]::GetEnvironmentVariable($Product.Environment + '_INSTALL_DIR')
-        $noModify = [Environment]::GetEnvironmentVariable($Product.Environment + '_NO_MODIFY_PATH') -eq '1'
-        $hostPath = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
         $options = @('-Public', '-Version', $tag)
-        $retry = '& ' + (ConvertTo-QuotedCommand $hostPath) + ' -NoProfile -File ' + (ConvertTo-QuotedCommand $saved) + " -Public -Version $tag"
+        $retry = $retryPrefix + " -Public -Version $tag"
         if ($installDirectory) {
             $options += @('-InstallDir', $installDirectory)
-            $retry += ' -InstallDir ' + (ConvertTo-QuotedCommand $installDirectory)
+            $retry += ' -InstallDir ' + $directoryArgument
         }
         if ($noModify) { $options += '-NoModifyPath'; $retry += ' -NoModifyPath' }
         $token = [guid]::NewGuid().ToString('N')

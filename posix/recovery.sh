@@ -47,7 +47,7 @@ profile_rewrite() {
     rw_before=$2
     rw_after=$3
     rw_dir=${stage}/rewrite.${rewrite_count}
-    mkdir "${rw_dir}" || return 0
+    "${exclusive_mkdir}" "${rw_dir}" || return 0
     printf '%s\n' "${rw_file}" >"${rw_dir}/file" || return 0
     stat -L "${identity_option}" '%d:%i' "${rw_file}" >"${rw_dir}/identity" || return 0
     cp "${rw_before}" "${rw_dir}/preimage" || return 0
@@ -214,9 +214,10 @@ rollback() {
     fi
 }
 cleanup() {
-    cleanup_status=$?
+    cleanup_status=$1
     cleaning=1
     trap '' INT TERM HUP PIPE USR1 USR2
+    trap - 0
     stop_version_probe
     if [ "${uninstall_transition}" = 1 ]; then
         if [ "${uninstall_state_moved}" = 1 ]; then
@@ -244,7 +245,7 @@ cleanup() {
         [ "${cleanup_status}" != 0 ] || cleanup_status=1
         warn could-not-remove-path-lock "${path_lock}"
     }; fi
-    if [ "${locked}" = 1 ]; then rmdir "${lock}" || {
+    if [ "${locked}" = 1 ] && [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then rmdir "${lock}" || {
         [ "${cleanup_status}" != 0 ] || cleanup_status=1
         warn could-not-remove-installer-lock "${lock}"
     }; fi
@@ -252,48 +253,114 @@ cleanup() {
         [ "${cleanup_status}" != 0 ] || cleanup_status=1
         warn temporary-files-retained "${tmp}"
     fi
-    if [ "${remove_created_dir:-0}" = 1 ] && [ "${install_dir}" != / ]; then rmdir "${install_dir}" 2>/dev/null || :; fi
-    if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
-    exit "${cleanup_status}"
-}
-acquire() {
-    created_dir=0
-    if [ ! -d "${install_dir}" ]; then
-        [ "${action}" = install ] || return
-        mkdir -p "${install_dir}" || die could-not-create-the-install-directory
-        created_dir=1
+    if [ "${remove_created_dir:-0}" = 1 ] &&
+        [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then
+        rmdir "${install_dir}" 2>/dev/null || :
     fi
-    install_dir=$(cd "${install_dir}" && pwd -P) || die could-not-resolve-the-install-directory
-    require_line_path "${install_dir}"
-    [ "${install_dir}" != / ] || die choose-a-user-install-directory-below
+    if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    return "${cleanup_status}"
+}
+destination_changed() {
+    warn installation-changed-since-preflight "${binary}"
+    warn nothing-was-replaced-inspect-the-current; exit 1
+}
+
+check_destination_anchor() {
+    resolve_physical_directory "${destination_anchor}" &&
+        [ "${physical_directory}" = "${anchor_directory}" ] &&
+        [ "$(directory_identity "${anchor_directory}" 2>/dev/null)" = "${anchor_identity}" ] || destination_changed
+}
+
+walk_missing_destination() {
+    check_destination_anchor
+    destination_directory=${anchor_directory}
+    remaining=${destination_path#"$destination_anchor"}
+    while [ -n "${remaining}" ]; do
+        component=${remaining%%/*}
+        case "${remaining}" in */*) remaining=${remaining#*/} ;; *) remaining='' ;; esac
+        case "${component}" in
+            '' | .) continue ;;
+            ..)
+                destination_directory=${destination_directory%/*}
+                destination_directory=${destination_directory:-/}
+                created_identity=''
+                continue
+                ;;
+            *) destination_directory=${destination_directory%/}/${component} ;;
+        esac
+        created_identity=''
+        route_identity=''
+        if [ -h "${destination_directory}" ]; then
+            # A preceding missing component can be followed by '..', making
+            # an already existing alias reachable without creating anything.
+            alias_identity=$(stat "${identity_option}" '%d:%i' "${destination_directory}") || destination_changed
+            resolve_physical_directory "${destination_directory}" || destination_changed
+            destination_directory=${physical_directory}
+            target_identity=$(directory_identity "${destination_directory}") || destination_changed
+            route_identity=${alias_identity}:${target_identity}
+        elif [ -e "${destination_directory}" ] && [ ! -d "${destination_directory}" ]; then
+            die could-not-create-the-install-directory
+        fi
+        if [ "$1" = record ]; then
+            printf '%s\n%s\n' "${destination_directory}" "${route_identity}"
+        else
+            IFS= read -r expected_directory <&3 && IFS= read -r expected_identity <&3 &&
+                [ "${expected_directory}" = "${destination_directory}" ] &&
+                [ "${expected_identity}" = "${route_identity}" ] || destination_changed
+        fi
+        if [ "$1" = create ]; then
+            if [ ! -d "${destination_directory}" ] && "${exclusive_mkdir}" "${destination_directory}" 2>/dev/null; then
+                created_identity=$(directory_identity "${destination_directory}") || destination_changed
+            fi
+            [ -d "${destination_directory}" ] && [ ! -h "${destination_directory}" ] || destination_changed
+        fi
+    done
+    check_destination_anchor
+}
+
+acquire() {
+    created_identity=''
+    if [ "${destination_present}" = 0 ]; then
+        # Reject changes already visible before creating any missing parents.
+        walk_missing_destination verify 3<"${tmp}/destination-route"
+        walk_missing_destination create 3<"${tmp}/destination-route"
+    fi
+    install_dir=${destination_directory}
+    resolve_physical_directory "${destination_path}" &&
+        [ "${physical_directory}" = "${install_dir}" ] || destination_changed
+    if [ "${install_dir}" = / ]; then die choose-a-user-install-directory-below; fi
+    locked_directory_identity=$(directory_identity "${install_dir}") || destination_changed
+    if [ "${created_identity}" != "${locked_directory_identity}" ]; then created_identity=''; fi
     bind_destination
-    mkdir "${lock}" 2>/dev/null || {
+    "${exclusive_mkdir}" "${lock}" 2>/dev/null || {
         warn installation-is-already-locked-or-the "${lock}"
         warn no-retries-are-performed-inspect-any; exit 1
     }
     locked=1
-    [ "${created_dir}" = 0 ] || remove_created_dir=1
-    acquired_created=${created_dir}
+    if [ "${destination_present}" = 0 ]; then check_destination_anchor; fi
+    resolve_physical_directory "${destination_path}" &&
+        [ "${physical_directory}" = "${install_dir}" ] || destination_changed
+    if [ -n "${created_identity}" ]; then remove_created_dir=1; fi
     inspect_state
-    # A new directory is an expected result of this transaction, not a preflight conflict.
-    if [ "${acquired_created}" = 0 ]; then
-        [ "${fingerprint}" = "${preflight}" ] || {
-            warn installation-changed-since-preflight "${binary}"
-            warn nothing-was-replaced-inspect-the-current; exit 1
-        }
+    [ "${inventory_directory}" = "${install_dir}" ] &&
+        [ "${inventory_identity:-}" = "${locked_directory_identity}" ] || destination_changed
+    if [ "${destination_present}" = 1 ]; then
+        [ "${fingerprint}" = "${preflight}" ] || destination_changed
     else
         [ "${managed}:${unmanaged}:${binary_present}" = '0:0:0' ] || {
             warn installation-appeared-since-preflight "${binary}"
             warn nothing-was-replaced-inspect-and-retry; exit 1
         }
-        created_dir=1
+        created_dir=${remove_created_dir:-0}
     fi
 }
 
 acquire_path_lock() {
     [ "${modify_path}" = 1 ] || return 0
     path_lock=${HOME}/.cli-installer-path.lock
-    mkdir "${path_lock}" 2>/dev/null || {
+    "${exclusive_mkdir}" "${path_lock}" 2>/dev/null || {
         warn another-installer-is-editing-path-or "${path_lock}"
         warn no-retries-are-performed-inspect-stale; exit 1
     }

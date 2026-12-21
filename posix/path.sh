@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Portions from PDFConcat, Copyright 2026 Ervins Strauhmanis.
 
+shell_quote() {
+    quoted_shell_word=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
+    printf "'%s'" "$quoted_shell_word"
+}
+
 posix_line() {
     quoted=$(shell_quote "${install_dir}")
     dollar='$'
@@ -155,6 +160,7 @@ rollback_paths() {
 append_owned_paths() {
     : >"${stage}/applied-paths"
     path_receipt_changed=0
+    startup_appended=0
     while IFS= read -r record_index; do
         file=$(cat "${new_state}/paths/${record_index}.file")
         line=$(cat "${new_state}/paths/${record_index}.line")
@@ -213,6 +219,7 @@ append_owned_paths() {
         cmp -s "${file}" "${stage}/path-before.${record_index}" || die startup-file-changed-before-path-append "${file}"
         cat "${stage}/path-added.${record_index}" >>"${file}" || die could-not-update-path-in-inspect "${file}"
         path_ready=1
+        startup_appended=1
         say added-an-owned-startup-entry-in "${file}"
     done <"${stage}/path-actions"
 }

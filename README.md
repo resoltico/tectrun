@@ -48,7 +48,7 @@ The script installs the version of the release you downloaded. If you request a 
 
 The installer prefers the command-line directory, then the product’s `*_INSTALL_DIR` setting. The default is `$XDG_BIN_HOME` or `$HOME/.local/bin` on macOS and Linux, and `%LOCALAPPDATA%\Programs\<windows_folder>` on Windows. The publisher chooses `windows_folder`.
 
-Use `--no-modify-path` or `-NoModifyPath` to leave persistent PATH configuration alone. If your current shell cannot find the installed command, open a new shell or run the executable by its full path. The installer prints that path.
+Use `--no-modify-path` or `-NoModifyPath` to leave persistent PATH configuration alone. The installer prints the full path to the executable. If the POSIX installer adds an entry to a startup file, open a new terminal to use that entry.
 
 #### Uninstall
 
@@ -118,7 +118,9 @@ With Windows PowerShell 5.1, choose an install directory shorter than 248 charac
 
 Use Git and the CPython release in [`.python-version`](.python-version). Run from the Tectrun checkout root. Use `python3` if that is the name of the pinned interpreter on your system. The output directory must be new, and its parent must support atomic directory rename without replacing an existing destination.
 
-This example builds and verifies a synthetic bundle with Windows x86-64 and ARM64 targets. For a synthetic Linux ARM64 target, use the [Unix example](examples/minimal-unix.toml) in both commands.
+On WSL, choose a new directory on the Linux filesystem, for example `--output "$HOME/tectrun-dist"` on ext4. Some Windows-mounted locations reject the required atomic rename.
+
+The [rooted Windows example](examples/versioned-rooted.toml) uses separate archive and installer manifests. To build the [flat Unix example](examples/minimal-unix.toml) with a shared manifest, substitute its profile path in both commands and choose a new output directory.
 
 ~~~sh
 python -m tectrun --version
@@ -128,7 +130,7 @@ python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 -
 
 For a product release, commit a [profile](CONFIG.md) in the product repository and pass its path with `--profile`. Use the product’s tag and the full Git object ID used to build its archives. Tectrun separately records the generator’s version and source revision and requires clean generator inputs.
 
-A bundle contains `install.sh`, `install.ps1`, `quick-install.sh`, `quick-install.ps1` and `bundle.json`. Publish installers and instructions only for the targets the product declares. [Product release checklist](RELEASE.md)
+A bundle contains `install.sh`, `install.ps1`, `quick-install.sh`, `quick-install.ps1` and `bundle.json`. The publisher prepares the executable archives, writes the release manifests, and rehearses the matching saved installer and Quick Install block before distributing instructions. For a bundle covering both Unix and Windows, combine the target tables and set the profile-wide manifest names once. [Profile reference](CONFIG.md) · [Product release checklist](RELEASE.md)
 
 ## Source map
 

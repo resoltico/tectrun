@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The renderer assembles and hashes UTF-8 LF source inputs on every OS.
 VERSION text eol=lf
+.python-version text eol=lf
+tectrun/catalogs/** text eol=lf
+tests/language-vectors.json text eol=lf
+tests/toolchains.json text eol=lf
 *.py text eol=lf
 *.sh text eol=lf
 *.ps1 text eol=lf

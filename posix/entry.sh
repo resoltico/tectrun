@@ -14,15 +14,21 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     trap 'exit 1' PIPE
-    if [ "${action}" = uninstall ]; then
-        uninstall; return
+    if [ "${action}" = install ]; then
+        say installer-title "${product_name}"
+        detect_platform
+        say installer-system "${system}"
+        inventory
+        if [ "${unmanaged}" = 1 ]; then say explicit-replacement-selected-for-the-original "${binary}"; fi
+        download_and_verify
     fi
-    say installer-title "${product_name}"
-    detect_platform
-    say installer-system "${system}"
-    inventory
-    if [ "${unmanaged}" = 1 ]; then say explicit-replacement-selected-for-the-original "${binary}"; fi
-    download_and_verify
-    install
+    # Treat a closed output pipe as a write failure so shells that skip the
+    # EXIT trap on SIGPIPE still clean up locks and staging.
+    trap '' PIPE
+    if [ "${action}" = uninstall ]; then
+        uninstall
+    else
+        install
+    fi
 }
 main "$@"

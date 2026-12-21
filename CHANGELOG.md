@@ -23,6 +23,7 @@
 - POSIX installers refuse newline and carriage-return paths resolved through aliases before changing the destination.
 - Recovery instructions fit on one line. The POSIX installer asks for a saved copy when its script path spans lines, and Windows Quick Install refuses multiline destinations.
 - POSIX recovery commands preserve literal backslashes in sh and Fish. A moved receipt must pass integrity checks before the installer prints its recorded directory.
+- POSIX installers release their locks when the output pipe closes, including under the Bash 3.2 shell supplied with macOS.
 - Windows version mismatch errors show bounded samples of stdout and stderr.
 - Windows installer messages clarify Arabic user PATH outcomes and the Spanish local-drive path requirement.
 - Windows and WSL Git agree on renderer input line endings.

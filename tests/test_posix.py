@@ -1334,6 +1334,9 @@ printf 'sample 1.2.3\n'
                 self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.4\n")
                 self.assertEqual((self.receipt / "version").read_bytes(), b"1.2.4\n")
                 self.assertFalse((self.bin / ".sample-install.lock").exists())
+                self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+                self.assertFalse(list(self.bin.glob(".sample-stage.*")))
+                self.assertFalse(list(self.root.glob("sample-install.*")))
             finally:
                 if child.poll() is None:
                     (self.home / "close-output").touch()

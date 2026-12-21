@@ -261,7 +261,7 @@
     "too-many-receipt-owned-legal-files": ["174734b473d5f360d1d20ae8189e178b62332e7ce0793c4d5357f52605364cb1", "Im Installationsnachweis sind zu viele Dateien mit Rechtshinweisen aufgeführt."],
     "too-many-recorded-startup-paths-use": ["7ee9e2d7e82f6dfcbbc8d96cc12d5e4d074e7b4da1a761158b5b69c09b70b225", "Zu viele Pfade zu Startdateien wurden erfasst. Verwenden Sie --no-modify-path."],
     "transaction-recovery-evidence-remains-at-inspect": ["3c43e44eb5bcac580c13c998a0c5664efb4767ce8749af325ea91b526606b166", "Unter {stage} liegen noch Wiederherstellungsdaten der Transaktion. Prüfen Sie, soweit vorhanden, previous-binary/previous-state, rewrite.*/file, identity, preimage, postimage, observed und restore-image. Prüfen Sie diese privaten Dateien vor einem neuen Versuch."],
-    "unexpected-files-remain-in-uninstall-cleanup": ["a6c65c1c72e6007c58b44dfde78421b0f13800976836399c5ea00d0a8804255e", "Unerwartete Dateien bleiben in der Uninstall-Dokumentation: {directory}"],
+    "unexpected-files-remain-in-uninstall-cleanup": ["a6c65c1c72e6007c58b44dfde78421b0f13800976836399c5ea00d0a8804255e", "Im Bereinigungsverzeichnis der Deinstallation befinden sich noch unerwartete Dateien: {directory}"],
     "unexpected-installer-state-appeared": ["e29d567fa1c44f5604500be4495fa25142342433bc186eb21fe80d78d1f36736", "Unerwartete Installer-Status erschien: {statedir}"],
     "unexpected-latest-release-destination": ["f40b491f9c22a3433e8edc97a659ea0ff37e0214f3f9b1709cefe71ea2e1b285", "Unerwartete letzte Release-Destination."],
     "unexpected-latest-release-destination-or-invalid": ["4368577e32657fbf4f30f5d8b4f436c91b6ad6c5b5f9a73ed125c53a0f223fd3", "Unerwartete letzte Release-Destination oder invalid tag."],

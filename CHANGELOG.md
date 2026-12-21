@@ -14,7 +14,7 @@
 ### Fixed
 
 - Receipt inventory refusals identify an unexpected member when it can be displayed safely and direct users to preserve the record for inspection.
-- Corrected the startup PATH limit message in German, Korean and Spanish.
+- Corrected startup PATH limit translations in German, Korean and Spanish, and the German message for unexpected files during Windows uninstall cleanup.
 
 ## [0.2.0] - 2026-12-21
 

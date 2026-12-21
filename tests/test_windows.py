@@ -1327,10 +1327,13 @@ class WindowsTests(unittest.TestCase):
             "ja": ("検証済み", "リリースのチェックサム", "インストーラーの処理に失敗しました"),
         }[tag]
         tag_label = {"ar": "وسم الإصدار", "ja": "リリースタグ"}[tag]
-        self.assertIn(wrapper, result.stdout)
-        self.assertIn(tag_label, result.stdout)
-        self.assertIn(verified, result.stdout)
-        self.assertIn(child, result.stderr)
+        # ConsoleHost can wrap localized prose at spaces. Keep command checks on the raw lines below.
+        stdout_prose = " ".join(result.stdout.split())
+        stderr_prose = " ".join(result.stderr.split())
+        self.assertIn(wrapper, stdout_prose)
+        self.assertIn(tag_label, stdout_prose)
+        self.assertIn(verified, stdout_prose)
+        self.assertIn(child, stderr_prose)
         self.assertFalse(self.program.exists())
         (saved_directory,) = self.quick_dirs()
         saved = saved_directory / "install.ps1"

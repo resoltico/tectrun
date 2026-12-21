@@ -6,7 +6,7 @@ Run from the Tectrun checkout root with Git and the CPython release in [.python-
 
 The workflow configures macOS on Intel and ARM64, Linux on x86-64 and ARM64, and Windows on x86-64 and ARM64. The Windows matrix includes Windows PowerShell 5.1 and the pinned PowerShell 7 LTS and STS editions. A configured job describes the scope to test. Record evidence against the exact source revision and generated bundle that the check exercises.
 
-The disposable Windows ARM64 guest ran all 28 service-session integration cases, four artifact cases and six separate standard-user cases per engine on one reviewed snapshot. Both Core runtimes reported ARM64. The inbox Desktop edition used an x64-reporting .NET Framework runtime. A signed-in standard account switched from English to Japanese with English formatting and verified the display-language fix on the three engines. The Windows console clipboard check copied and replayed the printed offline uninstall command exactly. Native Windows x64, native Intel macOS, signed-in macOS language switching, macOS visual and clipboard checks, and fluent review of the eight translations remain open. Record the full-suite and follow-up revisions separately when the tested inputs differ.
+Use the **Required qualification** run for the candidate commit to check hosted coverage. Record operating-system architecture and engine separately for Windows, since the installer selects payloads by operating-system architecture. Keep service-session tests, standard-user tests, and signed-in language and clipboard checks distinct. Record each tested revision if suite and follow-up runs use different inputs. Report manual console, locale and clipboard checks and fluent review alongside the automated results.
 
 ## GitHub checks
 

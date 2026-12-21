@@ -132,8 +132,6 @@ uninstall() {
     uninstall_transition=0 rewrite_owned=0
     if [ "${modify_path}" = 0 ] || [ "${shared}" = 1 ]; then
         report_retained_startup_paths "${stage}/previous-state"
-    elif [ "${path_left_for_review}" = 1 ]; then
-        say retained-path-after-uninstall
     fi
     # Empty installer-created fish fragments are removed only after PATH commits.
     record_index=0
@@ -155,5 +153,6 @@ uninstall() {
     done
     remove_created_dir=${created_dir}
     cleanup 0
+    if [ "${path_left_for_review}" = 1 ]; then say retained-path-after-uninstall; fi
     say has-been-uninstalled "${product_name}"
 }

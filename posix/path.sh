@@ -237,7 +237,7 @@ report_retained_startup_paths() {
         fi
         record_index=$((record_index + 1))
     done
-    say retained-path-after-uninstall
+    path_left_for_review=1
 }
 
 remove_owned_paths() {

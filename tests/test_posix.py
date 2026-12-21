@@ -584,6 +584,25 @@ exit 7
         self.assertEqual(self.startup.read_bytes(), installed)
         self.assertTrue(sibling.exists())
 
+    def test_retained_startup_notice_waits_for_receipt_cleanup(self) -> None:
+        self.invoke()
+        profile = self.startup.read_bytes()
+        self.fixture_tool(
+            "rm",
+            """
+            for item do last=$item; done
+            case "$last" in */.sample-stage.*) exit 91 ;; esac
+            exec /bin/rm "$@"
+            """,
+        )
+        result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path", success=False)
+        self.assertIn("Could not remove transaction cleanup files", result.stderr)
+        self.assertNotIn("discarded the installation record", result.stdout)
+        self.assertNotIn("has been uninstalled", result.stdout)
+        [stage] = self.bin.glob(".sample-stage.*")
+        self.assertTrue((stage / "previous-state" / "state.sha256").is_file())
+        self.assertEqual(self.startup.read_bytes(), profile)
+
     def test_receipt_inventory_refuses_unexpected_members_and_unsupported_schema(self) -> None:
         self.invoke()
         original = self.snapshot()

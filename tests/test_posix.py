@@ -21,6 +21,7 @@ lazy from collections.abc import Iterator
 from tectrun.publish import publish
 from tectrun.render import bundle, verify
 from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.product_observation import ProductSnapshot, observe_product_paths, seed_product_roots
 from tests.test_localization import VECTORS, reordered_help_bundle
 
 SHELL = Path("/bin/sh")
@@ -430,6 +431,258 @@ exit 7
         self.assertFalse((self.home / "unexpected-download").exists())
         self.assertEqual(self.startup.read_bytes(), self.original)
 
+    def test_lifecycle_preserves_product_state_and_retains_shared_path(self) -> None:
+        app, data = seed_product_roots(self.home)
+        settings = app / "settings.toml"
+        settings.write_bytes(b'theme = "night"\n')
+        settings.chmod(0o400)
+        for version in TAGS:
+            self.archive(
+                version,
+                program=(
+                    b'#!/bin/sh\nif [ "$#" = 1 ] && [ "$1" = --version ]; then\n'
+                    + f"    printf 'sample {version}\\n'\n".encode()
+                    + b'    exit 0\nfi\ntouch "$HOME/unexpected-product-launch"\nexit 2\n'
+                ),
+            )
+
+        link = app / "settings-link"
+        link.symlink_to(settings.name)
+        original = observe_product_paths(app, data)
+        self.invoke()
+        self.assertEqual(
+            observe_product_paths(app, data), original, "Fresh install changed seeded product state"
+        )
+        sibling = self.bin / "operator notes"
+        sibling.write_bytes(b"keep beside the program")
+        original |= observe_product_paths(sibling)
+
+        def assert_product_state() -> None:
+            self.assertEqual(observe_product_paths(app, data, sibling), original)
+            self.assertFalse((self.home / "unexpected-product-launch").exists())
+
+        before = self.snapshot()
+        release = self.root / TAGS[1]
+        asset, manifest = release / f"cli-{TAGS[1]}.tar.gz", release / "sha256sums"
+        payload, digest_list = asset.read_bytes(), manifest.read_bytes()
+        self.archive(TAGS[1], program=version_program("sample 1.2.3\n"))
+        result = self.invoke(TAGS[1], success=False)
+        self.assertIn("sample 1.2.3", result.stderr)
+        asset.write_bytes(payload)
+        manifest.write_bytes(digest_list)
+        self.assertEqual(self.snapshot(), before)
+        assert_product_state()
+        for version in (TAGS[1], TAGS[0]):
+            self.invoke(version)
+            self.assertEqual(
+                subprocess.check_output([self.program, "--version"]), f"sample {version}\n".encode()
+            )
+            self.assertEqual((self.receipt / "version").read_text(), version + "\n")
+            assert_product_state()
+
+        profile = self.startup.read_bytes()
+        self.fixture_tool("curl", 'touch "$HOME/unexpected-download"; exit 91\n')
+        result = self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+        self.assertIn("other files share this directory", result.stdout)
+        self.assertIn(str(self.startup), result.stdout)
+        self.assertIn("# Tectrun: test-sample (sample)", result.stdout)
+        self.assertIn("Uninstall discarded the installation record", result.stdout)
+        self.assertFalse(self.program.exists())
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse((self.home / "unexpected-download").exists())
+        assert_product_state()
+
+        retry = self.invoke(TAGS[0], "--uninstall", SAMPLE_DOWNLOAD_BASE="/offline")
+        self.assertNotIn("discarded the installation record", retry.stdout)
+        self.assertEqual(self.startup.read_bytes(), profile)
+        self.invoke()
+        assert_product_state()
+        self.assertEqual(subprocess.check_output([self.program, "--version"]), b"sample 1.2.3\n")
+        self.assertEqual((self.receipt / "version").read_text(), "1.2.3\n")
+        self.assertEqual(self.startup.read_bytes(), profile)
+
+    def test_packaged_version_probe_preservation_observer(self) -> None:
+        version = TAGS[0]
+        app, data = seed_product_roots(self.home)
+        settings = app / "settings.toml"
+        (data / "dangling").symlink_to("missing-target")
+        probe_write = app / "probe-wrote"
+        candidate = self.root / "extract" / "packaged-sample"
+        candidate.parent.mkdir()
+        working = self.root / "unrelated-working-directory"
+        working.mkdir()
+        output = b"sample 1.2.3\n"
+
+        def probe() -> None:
+            with tarfile.open(self.root / version / f"cli-{version}.tar.gz") as archive:
+                payload = archive.extractfile(f"publish-{version}/packaged-sample")
+                self.assertIsNotNone(payload)
+                with payload:
+                    candidate.write_bytes(payload.read())
+            candidate.chmod(0o700)
+            result = subprocess.run(
+                [candidate, "--version"],
+                env=self.env,
+                cwd=working,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertEqual(result.stdout, output)
+            self.assertEqual(result.stderr, b"")
+
+        def assert_preserved(before: ProductSnapshot) -> None:
+            self.assertEqual(observe_product_paths(app, data, working), before, "Probe changed fixture state")
+
+        for contents, mode in (
+            (None, 0),
+            (b'theme = "night"', 0o400),
+            (b"[] nonsense", 0o600),
+            (b"schema = 90210", 0o600),
+        ):
+            with self.subTest(contents=contents):
+                if contents is not None:
+                    settings.unlink(missing_ok=True)
+                    settings.write_bytes(contents)
+                    settings.chmod(mode)
+                before = observe_product_paths(app, data, working)
+                probe()
+                assert_preserved(before)
+
+        self.archive(
+            version,
+            program=b'#!/bin/sh\ntouch "$HOME/sample-config/probe-wrote"\n'
+            + version_program(output.decode()).split(b"\n", 1)[1],
+        )
+        before = observe_product_paths(app, data, working)
+        probe()
+        with self.assertRaisesRegex(AssertionError, "Probe changed fixture state"):
+            assert_preserved(before)
+        self.assertEqual(probe_write.read_bytes(), b"")
+
+    def test_retained_startup_path_distinguishes_opt_out_and_past_record(self) -> None:
+        self.invoke()
+        installed = self.startup.read_bytes()
+        self.startup.write_bytes(self.original)
+        result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path")
+        self.assertIn("PATH was left unchanged by request (--no-modify-path", result.stdout)
+        self.assertIn("installation record listed a PATH edit", result.stdout)
+        self.assertIn("Check the current file", result.stdout)
+        self.assertNotIn("other files share", result.stdout)
+        self.assertEqual(self.startup.read_bytes(), self.original)
+
+        self.startup.write_bytes(installed)
+        self.invoke()
+        sibling = self.bin / "keep"
+        sibling.touch()
+        result = self.invoke(TAGS[0], "--uninstall")
+        self.assertIn("other files share this directory", result.stdout)
+        self.assertIn("listed no PATH edit", result.stdout)
+        self.assertNotIn("listed a PATH edit", result.stdout)
+        self.assertEqual(self.startup.read_bytes(), installed)
+        self.assertTrue(sibling.exists())
+
+    def test_retained_startup_guidance_leaves_identical_lines_in_place(self) -> None:
+        for opt_out in (False, True):
+            with self.subTest(opt_out=opt_out):
+                self.startup.write_bytes(self.original)
+                self.invoke()
+                recorded_line = (self.receipt / "paths" / "0.line").read_bytes()
+                duplicate = self.startup.read_bytes() + recorded_line
+                self.startup.write_bytes(duplicate)
+                sibling = self.bin / "unrelated"
+                if not opt_out:
+                    sibling.write_bytes(b"unowned sibling")
+
+                options = ("--no-modify-path",) if opt_out else ()
+                result = self.invoke(TAGS[0], "--uninstall", *options)
+                reason = (
+                    "PATH was left unchanged by request" if opt_out else "other files share this directory"
+                )
+                self.assertIn(reason, result.stdout)
+                self.assertIn("an exact, unique match you can attribute to this installation", result.stdout)
+                self.assertIn("Leave duplicate, edited or ambiguous entries in place.", result.stdout)
+                self.assertEqual(self.startup.read_bytes(), duplicate)
+                self.assertFalse(self.receipt.exists())
+                if not opt_out:
+                    self.assertEqual(sibling.read_bytes(), b"unowned sibling")
+                    sibling.unlink()
+
+    def test_retained_startup_notice_waits_for_receipt_cleanup(self) -> None:
+        self.invoke()
+        profile = self.startup.read_bytes()
+        self.fixture_tool(
+            "rm",
+            """
+            for item do last=$item; done
+            case "$last" in */.sample-stage.*) exit 91 ;; esac
+            exec /bin/rm "$@"
+            """,
+        )
+        result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path", success=False)
+        self.assertIn("Could not remove transaction cleanup files", result.stderr)
+        self.assertNotIn("discarded the installation record", result.stdout)
+        self.assertNotIn("has been uninstalled", result.stdout)
+        [stage] = self.bin.glob(".sample-stage.*")
+        self.assertTrue((stage / "previous-state" / "state.sha256").is_file())
+        self.assertEqual(self.startup.read_bytes(), profile)
+
+    def test_receipt_inventory_refuses_unexpected_members_and_unsupported_schema(self) -> None:
+        self.invoke()
+        original = self.snapshot()
+        for kind, name in (
+            ("file", "literal ' $(extra)"),
+            ("directory", "empty"),
+            ("link", "dangling"),
+            ("file", "split\nentry"),
+            ("file", "terminal\x1b[31m"),
+        ):
+            with self.subTest(kind=kind, name=name):
+                extra = self.receipt / "legal" / name
+                if kind == "directory":
+                    extra.mkdir()
+                elif kind == "link":
+                    extra.symlink_to("missing-target")
+                else:
+                    extra.write_bytes(b"undisclosed contents")
+                mode = extra.lstat().st_mode
+                for version, args in ((TAGS[1], ()), (TAGS[0], ("--uninstall",))):
+                    result = self.invoke(version, *args, success=False)
+                    self.assertIn("Cannot verify installation record", result.stderr)
+                    if name.isprintable():
+                        self.assertIn(f"Unexpected installation record entry: legal/{name}", result.stderr)
+                    else:
+                        self.assertNotIn("Unexpected installation record entry", result.stderr)
+                        self.assertNotIn(name, result.stderr)
+                    self.assertNotIn("undisclosed contents", result.stderr)
+                    self.assertNotIn("Use the matching installer", result.stderr)
+                    self.assertEqual(extra.lstat().st_mode, mode)
+                    if kind == "file":
+                        self.assertEqual(extra.read_bytes(), b"undisclosed contents")
+                    if kind == "link":
+                        self.assertEqual(extra.readlink(), Path("missing-target"))
+                if kind == "directory":
+                    extra.rmdir()
+                else:
+                    extra.unlink()
+                self.assertEqual(self.snapshot(), original)
+
+        format_file = self.receipt / "format"
+        seal = self.receipt / "state.sha256"
+        seal_text = seal.read_bytes()
+        format_bytes = format_file.read_bytes()
+        unsupported = b"tectrun-posix-999\n"
+        format_file.write_bytes(unsupported)
+        old_digest = sha256(format_bytes).hexdigest().encode()
+        self.assertIn(old_digest + b"  format\n", seal_text)
+        seal.write_bytes(seal_text.replace(old_digest, sha256(unsupported).hexdigest().encode()))
+        sealed = self.snapshot()
+        result = self.invoke(TAGS[0], "--uninstall", success=False)
+        self.assertIn("Cannot verify installation record", result.stderr)
+        self.assertNotIn("Unexpected installation record entry", result.stderr)
+        self.assertEqual(self.snapshot(), sealed)
+
     def test_adverse_payloads_preserve_install(self) -> None:
         self.invoke()
         installed = self.snapshot()
@@ -476,6 +729,17 @@ exit 7
         self.invoke(TAGS[0], "--uninstall", success=False)
         self.assertEqual((self.receipt / "unrelated").read_bytes(), b"keep")
         (self.receipt / "unrelated").unlink()
+        legal_file = self.receipt / "legal" / "LICENSE"
+        legal_bytes = legal_file.read_bytes()
+        legal_file.unlink()
+        result = self.invoke(TAGS[0], "--uninstall", success=False)
+        self.assertIn(str(self.receipt), result.stderr)
+        self.assertNotIn("Unexpected installation record entry", result.stderr)
+        self.assertEqual(
+            self.snapshot(), {name: data for name, data in snapshot.items() if name != str(legal_file)}
+        )
+        legal_file.write_bytes(legal_bytes)
+
         moved = self.root / "moved"
         self.bin.rename(moved)
         self.invoke(TAGS[0], "--uninstall", SAMPLE_INSTALL_DIR=str(moved), success=False)
@@ -1708,9 +1972,12 @@ printf 'sample 1.2.3\n'
                 env = {"PATH": f"{self.bin}:{self.env['PATH']}"} if path_state == "existing-path" else {}
                 result = self.invoke(TAGS[0], *args, **env)
                 self.assertEqual("Open a new terminal" in result.stdout, path_state == "append")
-                self.assertIn("To get started, run:", result.stdout)
-                help_line = next(line for line in result.stdout.splitlines() if line.endswith(" --help"))
-                self.assertEqual(shlex.split(help_line), [str(self.program), "--help"])
+                self.assertIn(str(self.program), result.stdout)
+                self.assertIn("See product instructions in release v1.2.3", result.stdout)
+                self.assertEqual(
+                    result.stdout.count("https://github.com/example/sample/releases/tag/v1.2.3"), 1
+                )
+                self.assertNotIn(" --help", result.stdout)
                 if path_state == "append":
                     continue
                 uninstall = next(

@@ -178,6 +178,35 @@ seal_state() {
     manifest_for "$1" >"${tmp}/state-manifest"
     cp "${tmp}/state-manifest" "$1/state.sha256"
 }
+receipt_inventory_error() {
+    # Use actual directory entries for the diagnostic. A line from find's
+    # inventory could instead be part of a name containing a newline.
+    for receipt_subdir in . legal paths; do
+        receipt_parent=${state}/${receipt_subdir}
+        [ ! -h "${receipt_parent}" ] && [ -d "${receipt_parent}" ] || continue
+        for receipt_member in "${receipt_parent}"/* "${receipt_parent}"/.[!.]* "${receipt_parent}"/..?*; do
+            [ -h "${receipt_member}" ] || [ -e "${receipt_member}" ] || continue
+            receipt_name=${receipt_member#"${receipt_parent}"/}
+            case "${receipt_subdir}:${receipt_name}" in
+                .:legal | .:paths)
+                    if [ ! -h "${receipt_member}" ] && [ -d "${receipt_member}" ]; then continue; fi
+                    ;;
+                *)
+                    if [ "${receipt_subdir}" != . ]; then receipt_name=${receipt_subdir}/${receipt_name}; fi
+                    if [ ! -h "${receipt_member}" ] && [ -f "${receipt_member}" ] &&
+                        is_single_line_path "${receipt_name}" &&
+                        grep -Fxq -- "${receipt_name}" "${tmp}/expected-files"; then continue; fi
+                    ;;
+            esac
+            if is_single_line_path "${receipt_name}" &&
+                printf '%s\n' "${receipt_name}" | LC_ALL=C grep -Eq '^[ -~]{1,160}$'; then
+                warn unexpected-receipt-member "${receipt_name}"
+            fi
+            owned_error
+        done
+    done
+    owned_error
+}
 validate_state() {
     if [ -d "${state}" ] && [ ! -h "${state}" ]; then :; else
         {
@@ -206,17 +235,14 @@ validate_state() {
     printf '%s\n' state.sha256 >>"${tmp}/expected-files"
     LC_ALL=C sort "${tmp}/expected-files" >"${tmp}/expected-sorted"
     (cd "${state}" && find . -type f | sed 's|^./||' | LC_ALL=C sort) >"${tmp}/actual-files"
-    cmp -s "${tmp}/expected-sorted" "${tmp}/actual-files" || {
-        warn installer-receipt-file-inventory-does-not "${state}"
-        warn nothing-was-changed-use-the-matching; exit 1
-    }
+    cmp -s "${tmp}/expected-sorted" "${tmp}/actual-files" || receipt_inventory_error
     while IFS= read -r legal; do require_regular "${state}/legal/${legal}"; done <"${state}/legal-files"
     # No links, devices or additional (even empty) user directories may be erased.
     (cd "${state}" && find . ! -type f ! -type d) >"${tmp}/nonregular"
-    [ ! -s "${tmp}/nonregular" ] || owned_error
+    [ ! -s "${tmp}/nonregular" ] || receipt_inventory_error
     (cd "${state}" && find . -type d | LC_ALL=C sort) >"${tmp}/actual-dirs"
     printf '%s\n' . ./legal ./paths >"${tmp}/expected-dirs"
-    cmp -s "${tmp}/expected-dirs" "${tmp}/actual-dirs" || owned_error
+    cmp -s "${tmp}/expected-dirs" "${tmp}/actual-dirs" || receipt_inventory_error
     manifest_for "${state}" >"${tmp}/computed-manifest"
     cmp -s "${state}/state.sha256" "${tmp}/computed-manifest" || owned_error
     IFS= read -r location <"${state}/location" || owned_error

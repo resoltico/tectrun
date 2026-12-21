@@ -81,12 +81,12 @@ function Get-OwnedPathRemoval([string]$Entry, [bool]$WasAbsent) {
     foreach ($part in $record.Value.Split([char]';')) { $parts.Add($part) }
     $index = $parts.IndexOf($Entry)
     if ($index -lt 0) { Show-Message keep-user-path-the-owned-entry $Entry; return }
-    Show-Message remove-the-owned-user-path-entry $Entry
-    $before = $record.Clone()
     if ($parts.LastIndexOf($Entry) -ne $index) {
         Show-Message duplicate-user-path-entries-were-left $Entry
         return
     }
+    Show-Message remove-the-owned-user-path-entry $Entry
+    $before = $record.Clone()
     $parts.RemoveAt($index)
     $record.Value = [string]::Join(';', $parts.ToArray())
     # An absent PATH is created as ExpandString. A later String container

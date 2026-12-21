@@ -224,6 +224,22 @@ append_owned_paths() {
     done <"${stage}/path-actions"
 }
 
+report_retained_startup_paths() {
+    if [ "${record_count}" = 0 ]; then
+        say no-recorded-path-edit
+        return
+    fi
+    record_index=0
+    while [ "${record_index}" -lt "${record_count}" ]; do
+        file=$(cat "$1/paths/${record_index}.file")
+        if is_single_line_path "${file}"; then
+            say recorded-startup-path "$(command_quote "${file}")" "${marker}"
+        fi
+        record_index=$((record_index + 1))
+    done
+    path_left_for_review=1
+}
+
 remove_owned_paths() {
     : >"${tmp}/path-removals"
     record_index=0
@@ -237,6 +253,7 @@ remove_owned_paths() {
             current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
             expected_identity=$(cat "${state}/paths/${record_index}.identity")
             if [ "${current_identity}" != "${expected_identity}" ]; then
+                path_left_for_review=1
                 say startup-file-identity-changed-left-alone "${file}"
                 record_index=$((record_index + 1))
                 continue
@@ -273,6 +290,7 @@ remove_owned_paths() {
         case "${matches}" in
             *'
 '*)
+                path_left_for_review=1
                 say multiple-identical-startup-entries-were-left "${file}"; continue
                 ;;
             *) ;;

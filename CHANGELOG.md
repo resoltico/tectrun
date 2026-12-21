@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Publishers must test side-effect-free `--version` on each target and link product instructions from the release. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable)
+
+### Changes
+
+- Uninstall explains why PATH stayed unchanged and how to review a past entry after discarding the installation record. Manual cleanup requires a unique, attributable match.
+- Install success shows the full executable path and links to the product release for setup instructions.
+
+### Fixed
+
+- Receipt inventory refusals identify an unexpected member when it can be displayed safely and direct users to preserve the record for inspection.
+- Corrected startup PATH limit translations in German, Korean and Spanish, and the German message for unexpected files during Windows uninstall cleanup.
+
 ## [0.2.0] - 2026-12-21
 
 ### Action required

@@ -114,7 +114,7 @@
     "keep-the-existing-shell-startup-configuration": {"arguments": [], "text": "Keep the existing shell startup configuration."},
     "keep-the-original-executable-at": {"arguments": ["recovery", "command_name"], "text": "Keep the original executable at {recovery}/{command_name}."},
     "left-unchanged-because-other-files-share": {"arguments": [], "text": "PATH was left unchanged because other files share this directory."},
-    "recorded-startup-path": {"arguments": ["file", "marker"], "text": "The installation record listed a PATH edit in {file} with marker {marker}. Check the current file and remove the exact line only if it is still there and no other command needs it."},
+    "recorded-startup-path": {"arguments": ["file", "marker"], "text": "The installation record listed a PATH edit in {file} with marker {marker}. Check the current file. Remove the line only if it is an exact, unique match you can attribute to this installation and no other command needs it. Leave duplicate, edited or ambiguous entries in place."},
     "left-unchanged-by-no-modify-path": {"arguments": [], "text": "PATH was left unchanged by request (--no-modify-path or its environment equivalent)."},
     "managed-executable-was-modified": {"arguments": ["binary"], "text": "Managed executable was modified: {binary}"},
     "mkdir-cannot-guarantee-exclusive-locks": {"arguments": ["provider"], "text": "Cannot lock safely with {provider}. Put a fixed mkdir (uutils 0.11.0 or later, or GNU mkdir) first on PATH."},

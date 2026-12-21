@@ -25,6 +25,7 @@ from pathlib import Path
 from tectrun.publish import publish
 from tectrun.render import bundle, verify
 from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.product_observation import ProductSnapshot, observe_product_paths, seed_product_roots
 from tests.test_localization import VECTORS, format_fixture, reordered_help_bundle
 
 if sys.platform == "win32":
@@ -525,9 +526,8 @@ class WindowsTests(unittest.TestCase):
         candidate = self.home / "candidate.exe"
         with zipfile.ZipFile(asset) as archive:
             candidate.write_bytes(archive.read("publish-1.2.3/packed.exe"))
-        app = self.home / "sample-config"
+        app, data = seed_product_roots(self.home)
         working = self.home / "unrelated-working-directory"
-        app.mkdir()
         working.mkdir()
         settings = app / "settings.toml"
 
@@ -544,18 +544,30 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(result.stdout, b"sample 1.2.3\r\n")
             self.assertEqual(result.stderr, b"")
 
+        def assert_preserved(before: ProductSnapshot) -> None:
+            self.assertEqual(observe_product_paths(app, data, working), before, "Probe changed fixture state")
+
         for contents in (None, b'theme = "night"', b"[] nonsense", b"schema = 90210"):
             with self.subTest(contents=contents):
                 if contents is not None:
                     settings.write_bytes(contents)
-                probe()
-                self.assertEqual(list(working.iterdir()), [])
-                self.assertEqual(list(app.iterdir()), [settings] if contents is not None else [])
-                self.assertEqual(settings.read_bytes() if settings.exists() else None, contents)
+                if contents == b'theme = "night"':
+                    # The setting is read-only. The parent stays writable for the separate control.
+                    settings.chmod(0o400)
+                before = observe_product_paths(app, data, working)
+                try:
+                    probe()
+                    assert_preserved(before)
+                finally:
+                    if contents == b'theme = "night"':
+                        with suppress(FileNotFoundError):
+                            settings.chmod(0o600)
 
         probe_write = app / "probe-wrote"
+        before = observe_product_paths(app, data, working)
         probe(TECTRUN_TEST_PROBE_WRITE=str(probe_write))
-        self.assertEqual(set(app.iterdir()), {settings, probe_write})
+        with self.assertRaisesRegex(AssertionError, "Probe changed fixture state"):
+            assert_preserved(before)
         self.assertEqual(probe_write.read_bytes(), b"")
 
     def test_native_live_image_update_and_offline_cleanup(self) -> None:
@@ -694,18 +706,17 @@ class WindowsTests(unittest.TestCase):
 
     def test_lifecycle_preserves_product_state_and_retains_user_path(self) -> None:
         key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", access=winreg.KEY_ALL_ACCESS)
-        settings = self.home / "sample-settings.toml"
+        app, data = seed_product_roots(self.home)
+        settings = app / "settings.toml"
         settings.write_bytes(b'theme = "night"\n')
         settings.chmod(0o400)
         self.addCleanup(settings.chmod, 0o600)
         sibling = self.dest / "operator notes"
         invocation = self.home / "unexpected-product-launch"
         env = {"SAMPLE_NO_MODIFY_PATH": "0", "TECTRUN_TEST_OTHER_INVOCATION": str(invocation)}
-        original = settings.read_bytes(), settings.lstat().st_file_attributes
 
         def assert_product_state() -> None:
-            self.assertEqual((settings.read_bytes(), settings.lstat().st_file_attributes), original)
-            self.assertEqual(sibling.read_bytes(), b"keep beside the program")
+            self.assertEqual(observe_product_paths(app, data, sibling), original)
             self.assertFalse(invocation.exists())
 
         with key:
@@ -723,6 +734,7 @@ class WindowsTests(unittest.TestCase):
                 self._set_path(key, (raw, winreg.REG_EXPAND_SZ))
                 self.install(**env)
                 sibling.write_bytes(b"keep beside the program")
+                original = observe_product_paths(app, data, sibling)
                 assert_installed(VERSIONS[0])
                 before = self.snapshot()
                 self.archive(VERSIONS[1], identity=VERSIONS[0])

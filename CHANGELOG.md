@@ -8,7 +8,7 @@
 
 ### Changes
 
-- Uninstall explains why PATH stayed unchanged and how to review a past entry after the installation record is discarded.
+- Uninstall explains why PATH stayed unchanged and how to review a past entry after discarding the installation record. Manual cleanup requires a unique, attributable match.
 - Install success shows the full executable path and links to the product release for setup instructions.
 
 ### Fixed

@@ -21,6 +21,7 @@ lazy from collections.abc import Iterator
 from tectrun.publish import publish
 from tectrun.render import bundle, verify
 from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.product_observation import ProductSnapshot, observe_product_paths, seed_product_roots
 from tests.test_localization import VECTORS, reordered_help_bundle
 
 SHELL = Path("/bin/sh")
@@ -431,8 +432,7 @@ exit 7
         self.assertEqual(self.startup.read_bytes(), self.original)
 
     def test_lifecycle_preserves_product_state_and_retains_shared_path(self) -> None:
-        app = self.home / "sample-config"
-        app.mkdir(mode=0o700)
+        app, data = seed_product_roots(self.home)
         settings = app / "settings.toml"
         settings.write_bytes(b'theme = "night"\n')
         settings.chmod(0o400)
@@ -451,14 +451,10 @@ exit 7
         sibling.write_bytes(b"keep beside the program")
         link = app / "settings-link"
         link.symlink_to(settings.name)
-        original = (settings.read_bytes(), settings.lstat().st_mode, app.lstat().st_mode, link.readlink())
+        original = observe_product_paths(app, data, sibling)
 
         def assert_product_state() -> None:
-            self.assertEqual(
-                (settings.read_bytes(), settings.lstat().st_mode, app.lstat().st_mode, link.readlink()),
-                original,
-            )
-            self.assertEqual(sibling.read_bytes(), b"keep beside the program")
+            self.assertEqual(observe_product_paths(app, data, sibling), original)
             self.assertFalse((self.home / "unexpected-product-launch").exists())
 
         before = self.snapshot()
@@ -503,9 +499,9 @@ exit 7
 
     def test_packaged_version_probe_preservation_observer(self) -> None:
         version = TAGS[0]
-        app = self.home / "sample-config"
-        app.mkdir()
+        app, data = seed_product_roots(self.home)
         settings = app / "settings.toml"
+        (data / "dangling").symlink_to("missing-target")
         probe_write = app / "probe-wrote"
         candidate = self.root / "candidate"
         working = self.root / "unrelated-working-directory"
@@ -531,12 +527,8 @@ exit 7
             self.assertEqual(result.stdout, output)
             self.assertEqual(result.stderr, b"")
 
-        def observed() -> dict[Path, tuple[int, bytes]]:
-            return {
-                path: (path.lstat().st_mode, path.read_bytes())
-                for directory in (app, working)
-                for path in directory.iterdir()
-            }
+        def assert_preserved(before: ProductSnapshot) -> None:
+            self.assertEqual(observe_product_paths(app, data, working), before, "Probe changed fixture state")
 
         for contents, mode in (
             (None, 0),
@@ -549,18 +541,20 @@ exit 7
                     settings.unlink(missing_ok=True)
                     settings.write_bytes(contents)
                     settings.chmod(mode)
-                before = observed()
+                before = observe_product_paths(app, data, working)
                 probe()
-                self.assertEqual(observed(), before)
+                assert_preserved(before)
 
         self.archive(
             version,
             program=b'#!/bin/sh\ntouch "$HOME/sample-config/probe-wrote"\n'
             + version_program(output.decode()).split(b"\n", 1)[1],
         )
-        before = observed()
+        before = observe_product_paths(app, data, working)
         probe()
-        self.assertEqual(observed(), before | {probe_write: (probe_write.lstat().st_mode, b"")})
+        with self.assertRaisesRegex(AssertionError, "Probe changed fixture state"):
+            assert_preserved(before)
+        self.assertEqual(probe_write.read_bytes(), b"")
 
     def test_retained_startup_path_distinguishes_opt_out_and_past_record(self) -> None:
         self.invoke()
@@ -583,6 +577,32 @@ exit 7
         self.assertNotIn("listed a PATH edit", result.stdout)
         self.assertEqual(self.startup.read_bytes(), installed)
         self.assertTrue(sibling.exists())
+
+    def test_retained_startup_guidance_leaves_identical_lines_in_place(self) -> None:
+        for opt_out in (False, True):
+            with self.subTest(opt_out=opt_out):
+                self.startup.write_bytes(self.original)
+                self.invoke()
+                recorded_line = (self.receipt / "paths" / "0.line").read_bytes()
+                duplicate = self.startup.read_bytes() + recorded_line
+                self.startup.write_bytes(duplicate)
+                sibling = self.bin / "unrelated"
+                if not opt_out:
+                    sibling.write_bytes(b"unowned sibling")
+
+                options = ("--no-modify-path",) if opt_out else ()
+                result = self.invoke(TAGS[0], "--uninstall", *options)
+                reason = (
+                    "PATH was left unchanged by request" if opt_out else "other files share this directory"
+                )
+                self.assertIn(reason, result.stdout)
+                self.assertIn("an exact, unique match you can attribute to this installation", result.stdout)
+                self.assertIn("Leave duplicate, edited or ambiguous entries in place.", result.stdout)
+                self.assertEqual(self.startup.read_bytes(), duplicate)
+                self.assertFalse(self.receipt.exists())
+                if not opt_out:
+                    self.assertEqual(sibling.read_bytes(), b"unowned sibling")
+                    sibling.unlink()
 
     def test_retained_startup_notice_waits_for_receipt_cleanup(self) -> None:
         self.invoke()

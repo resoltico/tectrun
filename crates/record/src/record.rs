@@ -220,7 +220,9 @@ pub fn detect_format(bytes: &[u8]) -> Result<RecordFormat, RecordError> {
     }
 }
 
-pub(crate) fn digest(bytes: &[u8]) -> String {
+/// Returns the canonical SHA-256 of an exact stored byte sequence.
+#[must_use]
+pub fn digest(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut value = String::with_capacity(DIGEST_BYTES - 1);
     for &byte in Sha256::digest(bytes).as_slice() {

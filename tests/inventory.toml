@@ -60,6 +60,7 @@ unix = [
     "tests.e2e.test_engine.Unix.test_k_sigterm_during_probe_preserves_previous_installation",
     "tests.e2e.test_engine.Unix.test_k_terminal_hangup_during_probe_preserves_previous_installation",
     "tests.e2e.test_engine.Unix.test_k_closed_stdout_does_not_restore_the_previous_release",
+    "tests.e2e.test_engine.Unix.test_k_closed_stdout_preserves_committed_bootstrap_cleanup_status",
     "tests.e2e.test_engine.Unix.test_l_latest_update_hands_off_to_verified_engine",
     "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_installed_update",
     "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_quick_install",

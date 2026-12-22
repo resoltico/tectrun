@@ -26,10 +26,19 @@ pub(crate) enum Failure {
     Refusal(Refusal, String),
     Unexpected(String),
     Cleanup(String),
+    ResultAfterCommit(String),
     Interrupted(Signal),
 }
 
 impl Failure {
+    pub(crate) fn result_after_commit(error: io::Error, status: Outcome) -> Self {
+        if status == Outcome::CommittedCleanupIncomplete {
+            Self::Cleanup(error.to_string())
+        } else {
+            Self::ResultAfterCommit(error.to_string())
+        }
+    }
+
     pub(crate) fn unexpected(error: impl Debug) -> Self {
         Self::Unexpected(format!("{error:?}"))
     }
@@ -162,7 +171,7 @@ impl Presentation {
                 let _ = self.diagnostic(message);
                 Status::Operation(Outcome::Refused(kind))
             }
-            Failure::Unexpected(error) => {
+            Failure::Unexpected(error) | Failure::ResultAfterCommit(error) => {
                 let _ = self.diagnostic(Message::OperationFailed {
                     detail: &inert(&error),
                 });

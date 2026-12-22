@@ -98,7 +98,7 @@ $bootstrapStatus = & {
         if ($work) {
             $committed = $false
             try {
-                $committed = $verified -and $code -eq 0 -and
+                $committed = $verified -and $code -in @(0, 1) -and
                     (Test-Path -LiteralPath (Join-Path $work 'committed') -PathType Leaf)
                 $marker = Join-Path $work 'retain'
                 $hasMarker = Test-Path -LiteralPath $marker -PathType Leaf
@@ -125,7 +125,7 @@ $bootstrapStatus = & {
                     Remove-Item -LiteralPath $work -Force -Confirm:$false
                 }
             } catch {
-                if ($code -eq 0) { $code = if ($committed) { 3 } else { 1 } }
+                if ($committed) { $code = 3 } elseif ($code -eq 0) { $code = 1 }
                 Write-BootstrapError $cleanup_failed
                 if (Test-Path -LiteralPath $work -PathType Container) {
                     Write-BootstrapError ($retained_stage.Replace('@', $work))

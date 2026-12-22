@@ -88,6 +88,10 @@ fn finish_bootstrap(
             Err(Failure::Cleanup(error.to_string()))
         }
         (Ok(Outcome::Completed), Err(error)) => Err(error.into()),
+        (Err(failure @ Failure::ResultAfterCommit(_)), Err(error)) => {
+            let _ = presentation.finish(failure);
+            Err(Failure::Cleanup(error.to_string()))
+        }
         (result, Err(error)) => {
             let _ = presentation.finish(error.into());
             result
@@ -124,9 +128,16 @@ fn run(
             retain_bootstrap,
         );
         #[cfg(windows)]
-        if matches!(result, Ok(Outcome::Completed)) {
+        if matches!(
+            result,
+            Ok(Outcome::Completed) | Err(Failure::ResultAfterCommit(_))
+        ) && let Err(error) =
             session::mark_bootstrap(&executable, path, session::BootstrapMarker::Committed)
-                .map_err(|error| Failure::Cleanup(error.to_string()))?;
+        {
+            if let Err(failure) = result {
+                let _ = presentation.finish(failure);
+            }
+            return Err(Failure::Cleanup(error.to_string()));
         }
         return result;
     }
@@ -568,9 +579,9 @@ fn run_handoff(
                 show_retry(&retry, request.platform.os, presentation)?;
             }
             if let Some(error) = cleanup {
-                presentation.diagnostic(Message::OperationFailed {
+                let _ = presentation.diagnostic(Message::OperationFailed {
                     detail: &error.to_string(),
-                })?;
+                });
                 return Ok(Outcome::CommittedCleanupIncomplete);
             }
             Ok(child_outcome(exit))

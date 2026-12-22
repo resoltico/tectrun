@@ -479,14 +479,18 @@ pub(crate) fn install(
         presentation,
     )?;
     let status = report_cleanup(commit.cleanup, false, &location, presentation);
-    presentation.result(Message::InstalledAt {
-        binary: &display(location.executable()),
-    })?;
+    presentation
+        .result(Message::InstalledAt {
+            binary: &display(location.executable()),
+        })
+        .map_err(|error| Failure::result_after_commit(error, status))?;
     if let Some(backup) = commit.backup {
-        presentation.result(Message::KeepTheOriginalExecutableAt {
-            command_name: location.command(),
-            recovery: &display(&backup),
-        })?;
+        presentation
+            .result(Message::KeepTheOriginalExecutableAt {
+                command_name: location.command(),
+                recovery: &display(&backup),
+            })
+            .map_err(|error| Failure::result_after_commit(error, status))?;
     }
     Ok(status)
 }
@@ -554,9 +558,11 @@ pub(crate) fn uninstall(
         presentation,
     )?;
     let status = report_cleanup(commit.cleanup, true, location, presentation);
-    presentation.result(Message::HasBeenUninstalled {
-        name: &record.product.name,
-    })?;
+    presentation
+        .result(Message::HasBeenUninstalled {
+            name: &record.product.name,
+        })
+        .map_err(|error| Failure::result_after_commit(error, status))?;
     Ok(status)
 }
 

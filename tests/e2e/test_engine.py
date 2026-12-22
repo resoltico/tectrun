@@ -842,6 +842,49 @@ class Unix(_Checks):
                         child.communicate(timeout=timeout(5))
             self.active(blocked, install)
 
+    def test_k_closed_stdout_preserves_committed_bootstrap_cleanup_status(self) -> None:
+        with workspace() as root:
+            home, install, scratch = root / "home", root / "bin", root / "scratch"
+            scratch.mkdir()
+            release = prepare(root / "release", probe_mode="blocked")
+            marker, gate = root / "ready", root / "gate"
+            env = release.environment(
+                home,
+                TMPDIR=str(scratch),
+                TECTRUN_TEST_PROBE_MARKER=str(marker),
+                TECTRUN_TEST_PROBE_RELEASE=str(gate),
+            )
+            (release.bundle / release.asset).write_bytes(release.archive.read_bytes())
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
+            launcher, staged = _saved_launcher(release, env)
+            with subprocess.Popen(
+                [*launcher, "--install-dir", str(install), "--no-modify-path"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    wait_marker(marker, child)
+                    if child.stdout is None:
+                        self.fail("Engine stdout pipe was not created.")
+                    child.stdout.close()
+                    (directory,) = staged.iterdir()
+                    foreign = directory / "unrelated"
+                    foreign.write_bytes(b"belongs to someone else")
+                    gate.touch()
+                    _, stderr = child.communicate(timeout=timeout(25))
+                    self.assertEqual(child.returncode, 3, stderr)
+                    self.assertIn(b"Broken pipe", stderr)
+                    self.assertIn(b"unexpected entry", stderr)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.communicate(timeout=timeout(5))
+            self.active(release, install)
+            self.assertEqual(foreign.read_bytes(), b"belongs to someone else")
+            self.assertEqual({entry.name for entry in directory.iterdir()}, {"engine", "plan", foreign.name})
+
     def test_l_latest_update_hands_off_to_verified_engine(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"

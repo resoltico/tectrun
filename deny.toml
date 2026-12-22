@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+# The project license applies to workspace members. Third-party licenses are listed below.
+private = { ignore = true }
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+deny = [
+    { crate = "openssl", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "openssl-src", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "openssl-sys", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "openssl-probe", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "openssl-macros", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "native-tls", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "reqwest", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "ring", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "rustls", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "rustls-native-certs", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "rustls-pki-types", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "rustls-platform-verifier", reason = "HTTPS is handled by the system curl executable." },
+    { crate = "rustls-webpki", reason = "HTTPS is handled by the system curl executable." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

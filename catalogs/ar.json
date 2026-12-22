@@ -201,6 +201,11 @@
       "source": "Installer failed: {detail}",
       "text": "تعذّرت عملية المثبّت: {detail}"
     },
+    "installer-help": {
+      "fingerprint": "438cfd58807b69becd6bb9b55e62a7159cd503842632acaf85f73046461beb17",
+      "source": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions.",
+      "text": "ثبّت {product_name} أو حدّثه أو أزِل تثبيته للمستخدم الحالي.\nالاستخدام: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nلتغيير الإصدار، شغّل المحرك المثبّت باستخدام update [--version vX.Y.Z]."
+    },
     "installer-owned-file-is-missing-nonregular": {
       "fingerprint": "af57e44f3b2760ebeb1a26cca9636aa0e78f49c52d73f5a65c00f424b193758b",
       "source": "Installer-owned file is missing, nonregular or unreadable: {item}",

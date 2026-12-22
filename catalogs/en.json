@@ -1,4 +1,24 @@
 {
+  "publisher-built": {
+    "arguments": {"output": "inline"},
+    "english_fallback": true,
+    "text": "Built the release bundle at {output}."
+  },
+  "publisher-verified": {
+    "arguments": {"output": "inline"},
+    "english_fallback": true,
+    "text": "Verified the release bundle at {output}."
+  },
+  "publisher-development-engines-required": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "This development publisher requires --engines with a directory of local engine builds."
+  },
+  "publisher-profile-schema": {
+    "arguments": {"schema_version": "block"},
+    "english_fallback": true,
+    "text": "Use a profile with schema_version = {schema_version}."
+  },
   "argument-conflict": {
     "arguments": {},
     "english_fallback": true,
@@ -303,7 +323,6 @@
     "arguments": {
       "product_name": "inline"
     },
-    "english_fallback": true,
     "text": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions."
   },
   "installer-owned-file-is-missing-nonregular": {

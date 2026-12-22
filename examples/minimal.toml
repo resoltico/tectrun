@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+# A minimal profile for a Linux x86_64 musl release.
+
+schema_version = 2
+
+[product]
+id = "test-tile"
+name = "Test Tile"
+command = "test-tile"
+environment_prefix = "TEST_TILE"
+
+[release]
+repository = "example/test-tile"
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "musl"
+asset = "test-tile-linux-x86_64-musl.tar.gz"
+executable = "test-tile"

@@ -15,6 +15,7 @@ pub mod locale;
 pub mod locks;
 pub mod path_transaction;
 pub mod probe;
+pub mod publication;
 pub mod scratch;
 pub mod session;
 #[cfg(unix)]

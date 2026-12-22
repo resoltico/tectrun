@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+$bootstrapStatus = & {
+    $ErrorActionPreference = 'Stop'
+@@PLAN@@
+@@MESSAGES@@
+
+    function Write-BootstrapError([string]$Text) {
+        Write-Error -Message $Text -ErrorAction Continue
+    }
+
+    function ConvertTo-NativeArgumentLine([object[]]$Values) {
+        $parts = foreach ($value in $Values) {
+            # The CRT treats backslashes specially immediately before a quote.
+            $quoted = ([string]$value) -replace '(\\*)"', '$1$1\"'
+            $quoted = $quoted -replace '(\\+)\z', '$1$1'
+            '"' + $quoted + '"'
+        }
+        $parts -join ' '
+    }
+
+    function Invoke-NativeProgram([string]$Program, [object[]]$Values) {
+        $line = ConvertTo-NativeArgumentLine $Values
+        Start-Process -FilePath $Program -ArgumentList $line -Wait -PassThru -NoNewWindow
+    }
+
+    if ($env:OS -cne 'Windows_NT') { Write-BootstrapError $unsupported; return 1 }
+    $work = $null
+    $verified = $false
+    $code = 1
+    $failure = $unsupported
+    try {
+        $native = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' `
+            -Name 'PROCESSOR_ARCHITECTURE'
+        switch -Exact ($native) {
+@@ASSETS@@
+            default { Write-BootstrapError $unsupported; return 1 }
+        }
+        $failure = $temp_failed
+        # LOCALAPPDATA is the user-scoped temp parent. The random leaf is
+        # created without Force so even a pre-existing directory is refused.
+        if (!$env:LOCALAPPDATA) { Write-BootstrapError $temp_failed; return 1 }
+        $parent = Join-Path $env:LOCALAPPDATA 'Temp'
+        $leaf = 'tectrun-' + (New-Guid).ToString('N')
+        $candidate = Join-Path $parent $leaf
+        $null = New-Item -Path $candidate -ItemType Directory
+        $work = $candidate
+        $engine = Join-Path $work 'engine.exe'
+        $planFile = Join-Path $work 'plan'
+
+        $base = $env:@@DOWNLOAD_VARIABLE@@
+        if (!$base) { $base = '@@RELEASE_URL@@' }
+        $failure = $download_failed
+        if ($base -cmatch '^https://') {
+            if ($base -notmatch '^https://[^/@]+(?:/|$)' -or $base -match '[\s\p{Cc}?#\\]') {
+                Write-BootstrapError $download_failed
+                return 1
+            }
+            $curl = Join-Path $env:SystemRoot 'Sysnative\curl.exe'
+            if (!(Test-Path -LiteralPath $curl -PathType Leaf)) {
+                $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+            }
+            if (!(Test-Path -LiteralPath $curl -PathType Leaf)) {
+                Write-BootstrapError $missing_curl
+                return 1
+            }
+            $url = $base.TrimEnd('/') + '/' + $asset
+            $transfer = Invoke-NativeProgram $curl @('-q', '--globoff', '--proto', '=https', '--proto-redir', '=https',
+                '--tlsv1.2', '--fail', '--silent', '--connect-timeout', '20', '--max-time', '180',
+                '--location', '--max-redirs', '10', '--output', $engine, '--', $url)
+            if ($transfer.ExitCode -ne 0) { Write-BootstrapError $download_failed; return 1 }
+        } elseif ($base -match '^[A-Za-z]:[\\/]' -or $base.StartsWith('\\')) {
+            Copy-Item -LiteralPath (Join-Path $base $asset) -Destination $engine
+        } else {
+            Write-BootstrapError $download_failed
+            return 1
+        }
+        $failure = $digest_failed
+        $actual = (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash
+        if (!$actual -or $actual.ToLowerInvariant() -cne $expected) { Write-BootstrapError $digest_failed; return 1 }
+        $failure = $temp_failed
+        Set-Content -LiteralPath $planFile -Value ($tectrunPlan + "`n") -Encoding Ascii -NoNewline
+        $verified = $true
+        $failure = $cannot_execute
+        $forward = @('--plan-file', $planFile)
+        if (@@QUICK@@) { $forward += '--quick' }
+        $forward += $args
+        $process = Invoke-NativeProgram $engine $forward
+        $code = $process.ExitCode
+        return $code
+    } catch {
+        Write-BootstrapError $failure
+        return 1
+    } finally {
+        if ($work -and (!$verified -or $code -in @(0, 3))) {
+            foreach ($name in @('engine.exe', 'plan')) {
+                Remove-Item -LiteralPath (Join-Path $work $name) -Force -ErrorAction SilentlyContinue
+            }
+            if (!(Get-ChildItem -LiteralPath $work -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+                Remove-Item -LiteralPath $work -Force -Confirm:$false -ErrorAction SilentlyContinue
+            }
+        }
+    }
+} @args
+
+# Running the saved script reports its native status. An evaluated script
+# publishes the same status without exiting the surrounding PowerShell host.
+$global:LASTEXITCODE = $bootstrapStatus
+if ($MyInvocation.MyCommand.CommandType -eq 'ExternalScript') { exit $bootstrapStatus }

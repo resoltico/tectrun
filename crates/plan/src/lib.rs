@@ -16,7 +16,7 @@ const ENVELOPE_PREFIX: &str = "TECTRUN_PLAN ";
 pub const MAX_PLAN_JSON_BYTES: usize = 32 * 1024;
 pub const MAX_PLAN_ENVELOPE_BYTES: usize =
     ENVELOPE_PREFIX.len() + MAX_PLAN_JSON_BYTES.div_ceil(3) * 4 + 1;
-const MAX_BOOTSTRAP_BODY_BYTES: usize = 8 * 1024;
+pub const MAX_BOOTSTRAP_BODY_BYTES: usize = 8 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = MAX_BOOTSTRAP_BODY_BYTES
     + MAX_PLAN_ENVELOPE_BYTES
     + BootstrapKind::PowerShell.assignment().len()

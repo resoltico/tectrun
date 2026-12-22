@@ -63,10 +63,12 @@ fn run(args: &Arguments, presentation: &mut Presentation) -> Result<Outcome, Fai
             presentation.result(Message::InstallerHelp {
                 product_name: &plan.product.name,
             })?;
+            #[cfg(unix)]
+            session::clean_bootstrap(&executable, path)?;
             return Ok(Outcome::Completed);
         }
         let cancellation = Cancellation::install()?;
-        return with_plan(
+        let result = with_plan(
             args,
             &plan,
             platform,
@@ -74,6 +76,15 @@ fn run(args: &Arguments, presentation: &mut Presentation) -> Result<Outcome, Fai
             &cancellation,
             presentation,
         );
+        #[cfg(unix)]
+        if matches!(
+            result,
+            Ok(Outcome::Completed | Outcome::CommittedCleanupIncomplete)
+        ) {
+            session::clean_bootstrap(&executable, path)
+                .map_err(|error| Failure::Cleanup(error.to_string()))?;
+        }
+        return result;
     }
     if args.action == Action::Install {
         return Err(Failure::Usage(Grammar::PlanRequired));

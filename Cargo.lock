@@ -720,6 +720,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 
 [[package]]
+name = "tectrun"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tectrun-core",
+ "tectrun-os",
+ "tectrun-plan",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "tectrun-core"
 version = "0.0.0"
 dependencies = [

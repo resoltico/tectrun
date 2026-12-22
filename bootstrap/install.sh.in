@@ -1,0 +1,128 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+set -eu
+original_umask=$(umask)
+umask 077
+had_lc_all=${LC_ALL+x}
+original_lc_all=${LC_ALL-}
+LC_ALL=C
+export LC_ALL
+@@PLAN@@
+@@MESSAGES@@
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+kernel=$(uname -s) || fail "$unsupported"
+machine=$(uname -m) || fail "$unsupported"
+if [ "$kernel" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || :)" = 1 ]; then
+    machine=arm64
+fi
+case "$kernel/$machine" in
+@@ASSETS@@
+    *) fail "$unsupported" ;;
+esac
+
+base=${@@DOWNLOAD_VARIABLE@@:-@@RELEASE_URL@@}
+case "$base" in
+    /*) source=local ;;
+    https://*)
+        authority=${base#https://}
+        authority=${authority%%/*}
+        case "$authority" in '' | *@*) fail "$download_failed" ;; esac
+        case "$base" in *[[:space:][:cntrl:]]* | *\?* | *'#'* | *\\*) fail "$download_failed" ;; esac
+        command -v curl >/dev/null 2>&1 || fail "$missing_curl"
+        source=https
+        ;;
+    *) fail "$download_failed" ;;
+esac
+
+while [ "${base%/}" != "$base" ]; do base=${base%/}; done
+
+work=
+cleanup() {
+    if [ -n "$work" ]; then
+        rm -f -- "$work/check" "$work/engine" "$work/plan" || :
+        rmdir -- "$work" 2>/dev/null || :
+    fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cr=$(printf '\r')
+private_stage() {
+    case "$1" in
+        *"
+"* | *"$cr"*) return 1 ;;
+        /*) ;;
+        *) return 1 ;;
+    esac
+    work=$(mktemp -d "${1%/}/tectrun-XXXXXXXXXX")
+}
+executable_stage() {
+    printf '%s\n' '#!/bin/sh' 'exit 0' >"$work/check" &&
+        chmod 700 "$work/check" && [ -x "$work/check" ] && "$work/check" 2>/dev/null
+}
+
+scratch=${TMPDIR:-/tmp}
+case "$scratch" in
+    /*) ;;
+    *) scratch=$(pwd -P)/$scratch ;;
+esac
+if private_stage "$scratch"; then
+    if ! executable_stage; then
+        cleanup
+        work=
+    fi
+fi
+if [ -z "$work" ]; then
+    case "${HOME:-}" in
+        *"
+"* | *"$cr"*) fail "$cannot_execute" ;;
+        /*) ;;
+        *) fail "$temp_failed" ;;
+    esac
+    cache=$HOME/.cache/tectrun
+    [ ! -L "$HOME/.cache" ] && [ ! -L "$cache" ] || fail "$cannot_execute"
+    mkdir -p -- "$cache" || fail "$temp_failed"
+    private_stage "$cache" || fail "$temp_failed"
+    executable_stage || fail "$cannot_execute"
+fi
+rm -f -- "$work/check"
+
+engine=$work/engine
+case "$source" in
+    local) cp -- "${base%/}/$asset" "$engine" || fail "$download_failed" ;;
+    https)
+        curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent \
+            --connect-timeout 20 --max-time 180 --location --max-redirs 10 --output "$engine" \
+            -- "${base%/}/$asset" || fail "$download_failed"
+        ;;
+esac
+if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(sha256sum <"$engine") || fail "$digest_failed"
+elif command -v shasum >/dev/null 2>&1; then
+    hash=$(shasum -a 256 <"$engine") || fail "$digest_failed"
+elif command -v openssl >/dev/null 2>&1; then
+    hash=$(openssl dgst -sha256 <"$engine") || fail "$digest_failed"
+else
+    fail "$missing_digest"
+fi
+case "$hash" in *'= '*) hash=${hash##*= } ;; *) hash=${hash%% *} ;; esac
+[ "$hash" = "$expected" ] || fail "$digest_failed"
+chmod 700 "$engine" && [ -x "$engine" ] || fail "$cannot_execute"
+plan_file=$work/plan
+printf '%s\n' "$tectrun_plan" >"$plan_file" || fail "$temp_failed"
+if @@QUICK@@; then set -- --quick "$@"; fi
+if [ "$had_lc_all" = x ]; then LC_ALL=$original_lc_all; else unset LC_ALL; fi
+umask "$original_umask"
+TECTRUN_BOOTSTRAP_DIR=$work
+export TECTRUN_BOOTSTRAP_DIR
+trap - EXIT
+exec "$engine" --plan-file "$plan_file" "$@"

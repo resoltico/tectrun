@@ -78,6 +78,59 @@ pub fn inject_fault(sequence: usize, after: bool) {
 #[cfg(not(feature = "fault-injection"))]
 pub fn inject_fault(_sequence: usize, _after: bool) {}
 
+/// Remove the two files owned by an exec-based launcher after the engine
+/// confirms completion. Ignore launcher metadata inherited by a child engine.
+///
+/// # Errors
+///
+/// Propagates failure to inspect or remove a confirmed private launch directory.
+#[cfg(unix)]
+pub fn clean_bootstrap(executable: &Path, plan: &Path) -> io::Result<()> {
+    use crate::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    let Some(directory) = variable("TECTRUN_BOOTSTRAP_DIR").map(PathBuf::from) else {
+        return Ok(());
+    };
+    if plan != directory.join("plan") {
+        return Ok(());
+    }
+    let recognized = directory
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|name| name.strip_prefix("tectrun-"))
+        .is_some_and(|suffix| {
+            suffix.len() == 10 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        });
+    let metadata = fs::symlink_metadata(&directory)?;
+    // SAFETY: geteuid has no inputs or memory effects.
+    if !recognized
+        || !metadata.is_dir()
+        || fs::is_alias(&metadata)
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Ok(());
+    }
+    let binary = directory.join("engine");
+    if std::fs::canonicalize(&binary)? != std::fs::canonicalize(executable)?
+        || fs::is_alias(&fs::symlink_metadata(&binary)?)
+        || fs::is_alias(&fs::symlink_metadata(plan)?)
+    {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&directory)? {
+        if !matches!(entry?.file_name().to_str(), Some("engine" | "plan")) {
+            return Err(io::Error::other(
+                "The private bootstrap directory contains an unexpected entry.",
+            ));
+        }
+    }
+    fs::remove_file(plan)?;
+    fs::remove_file(&binary)?;
+    fs::remove_dir(&directory)
+}
+
 /// Represents a native path without a lossy Unicode conversion.
 #[must_use]
 pub fn path_to_record(path: &Path) -> NativePath {

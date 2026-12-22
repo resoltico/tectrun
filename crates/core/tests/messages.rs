@@ -8,6 +8,7 @@ struct Cases {
     install: String,
     inline_rtl_in_english: String,
     bootstrap_unsupported: String,
+    japanese_help: String,
     probe_timeout: Vec<TimeoutCase>,
 }
 
@@ -72,6 +73,45 @@ fn english_messages_isolate_right_to_left_user_text() {
 fn translation_notices_follow_review_status() {
     assert_eq!(Language::En.translation_notice(), None);
     assert!(Language::Ja.translation_notice().is_some());
+}
+
+#[test]
+fn localized_help_preserves_the_cli_grammar() {
+    let message = Message::InstallerHelp {
+        product_name: "Demo",
+    };
+    assert_eq!(message.render(Language::Ja), cases().japanese_help);
+
+    let english = message.render(Language::En);
+    let install_grammar = "install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]";
+    for language in [
+        Language::Ar,
+        Language::De,
+        Language::Es,
+        Language::Ja,
+        Language::Ko,
+        Language::Lv,
+        Language::ZhHans,
+        Language::ZhHant,
+    ] {
+        let help = message.render(language);
+        assert_ne!(help, english, "{}", language.tag());
+        assert!(
+            help.lines().any(|line| line.ends_with(install_grammar)),
+            "{}",
+            language.tag()
+        );
+        assert!(
+            help.contains("update [--version vX.Y.Z]"),
+            "{}",
+            language.tag()
+        );
+        assert!(
+            language.translation_notice().is_some(),
+            "{}",
+            language.tag()
+        );
+    }
 }
 
 #[test]

@@ -201,6 +201,11 @@
       "source": "Installer failed: {detail}",
       "text": "설치 프로그램 오류: {detail}"
     },
+    "installer-help": {
+      "fingerprint": "438cfd58807b69becd6bb9b55e62a7159cd503842632acaf85f73046461beb17",
+      "source": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions.",
+      "text": "현재 사용자용으로 {product_name}을 설치, 업데이트 또는 제거합니다.\n사용법: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\n버전을 바꾸려면 설치된 엔진을 update [--version vX.Y.Z]로 실행하세요."
+    },
     "installer-owned-file-is-missing-nonregular": {
       "fingerprint": "af57e44f3b2760ebeb1a26cca9636aa0e78f49c52d73f5a65c00f424b193758b",
       "source": "Installer-owned file is missing, nonregular or unreadable: {item}",

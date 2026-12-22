@@ -214,6 +214,50 @@ fn legacy_refusal_and_unmanaged_retry_leave_the_original_bytes_before_opt_in()
     Ok(())
 }
 
+#[test]
+fn confirmed_launch_cleans_only_an_owned_bootstrap_directory()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let plan = fixture.build_plan(
+        "1.2.3"
+            .parse()
+            .unwrap_or_else(|error| panic!("Fixture version: {error:?}")),
+    )?;
+    for (suffix, foreign) in [("1234567890", false), ("abcdefghij", true)] {
+        use std::os::unix::fs::PermissionsExt as _;
+        let stage = fixture.root.path().join(format!("tectrun-{suffix}"));
+        fs::create_dir(&stage)?;
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o700))?;
+        let executable = stage.join("engine");
+        fs::copy(ENGINE, &executable)?;
+        let launch_plan = stage.join("plan");
+        fs::copy(&plan, &launch_plan)?;
+        if foreign {
+            fs::write(stage.join("unrelated"), b"keep")?
+        }
+        let result = fixture
+            .command(&executable)
+            .args(["--no-modify-path", "--plan-file"])
+            .arg(&launch_plan)
+            .env("TECTRUN_BOOTSTRAP_DIR", &stage)
+            .output()?;
+        if foreign {
+            assert_eq!(result.status.code(), Some(3));
+            assert_eq!(fs::read(stage.join("unrelated"))?, b"keep");
+        } else {
+            success(result);
+            assert!(!stage.exists());
+        }
+        assert!(
+            fixture
+                .install
+                .join(".fixture-install/record.json")
+                .is_file()
+        );
+    }
+    Ok(())
+}
+
 #[cfg(feature = "fault-injection")]
 #[test]
 fn restarts_after_the_process_aborts_between_the_first_effect_and_done()

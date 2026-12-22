@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+# This release requires glibc. A musl host has no compatible archive.
+
+schema_version = 2
+
+[product]
+id = "test-gnu"
+name = "GNU Fixture"
+command = "test-gnu"
+environment_prefix = "TEST_GNU"
+
+[release]
+repository = "example/test-gnu"
+
+[[targets]]
+os = "linux"
+arch = "aarch64"
+libc = "gnu"
+asset = "test-gnu-linux-aarch64.tar.gz"
+executable = "test-gnu"
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "gnu"
+asset = "test-gnu-linux-x86_64.tar.gz"
+executable = "test-gnu"

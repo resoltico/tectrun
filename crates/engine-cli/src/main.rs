@@ -119,7 +119,7 @@ fn run(
             return Ok(Outcome::Completed);
         }
         let cancellation = Cancellation::install()?;
-        return with_plan(
+        let result = with_plan(
             args,
             &plan,
             platform,
@@ -129,6 +129,12 @@ fn run(
             #[cfg(unix)]
             retain_bootstrap,
         );
+        #[cfg(windows)]
+        if matches!(result, Ok(Outcome::Completed)) {
+            session::mark_bootstrap(&executable, path, session::BootstrapMarker::Committed)
+                .map_err(|error| Failure::Cleanup(error.to_string()))?;
+        }
+        return result;
     }
     if args.action == Action::Install {
         return Err(Failure::Usage(Grammar::PlanRequired));
@@ -296,7 +302,9 @@ fn with_plan(
                 None => (command, false),
             };
             #[cfg(windows)]
-            if let Some(directory) = session::mark_bootstrap_retry(executable, plan_file)? {
+            if let Some(directory) =
+                session::mark_bootstrap(executable, plan_file, session::BootstrapMarker::Retain)?
+            {
                 presentation.diagnostic(Message::TemporaryFilesRetained {
                     path: &display(&directory),
                 })?;

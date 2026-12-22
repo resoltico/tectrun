@@ -31,6 +31,16 @@ from tests.tectrun_fixture import (
 )
 lazy from tests.tectrun_fixture import ArchiveMode, Release
 
+_PS_HELP_WITH_FOREIGN_ENTRY = r"""function Start-Process {
+    param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, [switch]$NoNewWindow)
+    $item = Join-Path (Split-Path -Parent $FilePath) 'unrelated'
+    Set-Content -LiteralPath $item 'belongs to someone else' -Encoding Ascii -NoNewline
+    Microsoft.PowerShell.Management\Start-Process @PSBoundParameters
+}
+& $env:TECTRUN_TEST_SAVED_LAUNCHER --help
+exit $LASTEXITCODE
+"""
+
 
 class _Checks(unittest.TestCase):
     def active(self, release: Release, install: Path) -> None:
@@ -976,6 +986,61 @@ class Linux(_Checks):
 
 
 class Windows(_Checks):
+    def test_a_saved_launcher_cleanup_failure_after_help_is_not_a_commit(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release")
+            env = release.environment(root / "home")
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
+            launcher, staged = _saved_launcher(release, env)
+            env["TECTRUN_TEST_SAVED_LAUNCHER"] = launcher[-1]
+            wrapper = root / "add-unrelated-file.ps1"
+            wrapper.write_text(_PS_HELP_WITH_FOREIGN_ENTRY, encoding="ascii")
+            result = run_argv([*launcher[:-1], wrapper], env=env)
+            require(result, 1)
+            self.assertIn(b"--install-dir", result.stdout)
+            self.assertIn(b"Could not remove the private launcher directory.", result.stderr)
+            (directory,) = staged.iterdir()
+            foreign = directory / "unrelated"
+            self.assertEqual(list(directory.iterdir()), [foreign])
+            self.assertEqual(foreign.read_bytes(), b"belongs to someone else")
+            self.assertFalse((staged.parent / "Programs").exists())
+
+    def test_a_saved_launcher_reports_committed_incomplete_cleanup(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release", probe_mode="blocked")
+            home, install = root / "home", root / "bin"
+            marker, gate = root / "probe-ready", root / "probe-release"
+            env = release.environment(
+                home,
+                TECTRUN_TEST_PROBE_MARKER=str(marker),
+                TECTRUN_TEST_PROBE_RELEASE=str(gate),
+            )
+            (release.bundle / release.asset).write_bytes(release.archive.read_bytes())
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
+            launcher, staged = _saved_launcher(release, env)
+            with subprocess.Popen(
+                [*launcher, "--install-dir", str(install), "--no-modify-path"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    wait_marker(marker, child)
+                    (directory,) = staged.iterdir()
+                    foreign = directory / "unrelated"
+                    foreign.write_bytes(b"belongs to someone else")
+                finally:
+                    gate.touch()
+                    stdout, stderr = child.communicate(timeout=timeout(25))
+            require(subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr), 3)
+            self.assertIn(b"Could not remove the private launcher directory.", stderr)
+            # Windows PowerShell wraps Write-Error output at the console width.
+            self.assertIn(str(directory).encode(), b"".join(stderr.splitlines()))
+            self.assertEqual(list(directory.iterdir()), [foreign])
+            self.assertEqual(foreign.read_bytes(), b"belongs to someone else")
+            self.active(release, install)
+
     def test_e_saved_engine_uninstalls_when_parent_forbids_sibling_creation(self) -> None:
         with workspace() as root:
             home, parent = root / "home", root / "restricted parent"

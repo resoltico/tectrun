@@ -209,14 +209,25 @@ pub fn clean_bootstrap(directory: &Path) -> io::Result<()> {
     fs::remove_dir(directory)
 }
 
-/// Record an explicitly offered retry for the Windows launcher that owns this
+/// A state the original Windows launcher needs when disposing of its stage.
+#[cfg(windows)]
+pub enum BootstrapMarker {
+    Retain,
+    Committed,
+}
+
+/// Record launcher disposition for the Windows launcher that owns this
 /// process's staged engine and plan.
 ///
 /// # Errors
 ///
-/// Reports failure to inspect the verified stage or publish the retry marker.
+/// Reports failure to inspect the verified stage or publish its marker.
 #[cfg(windows)]
-pub fn mark_bootstrap_retry(executable: &Path, plan: &Path) -> io::Result<Option<PathBuf>> {
+pub fn mark_bootstrap(
+    executable: &Path,
+    plan: &Path,
+    marker: BootstrapMarker,
+) -> io::Result<Option<PathBuf>> {
     use crate::fs;
     use std::ffi::OsStr;
 
@@ -251,7 +262,10 @@ pub fn mark_bootstrap_retry(executable: &Path, plan: &Path) -> io::Result<Option
     {
         return Ok(None);
     }
-    let marker = directory.join("retain");
+    let marker = directory.join(match marker {
+        BootstrapMarker::Retain => "retain",
+        BootstrapMarker::Committed => "committed",
+    });
     match fs::write_exclusive(&marker, b"", 0o600) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {

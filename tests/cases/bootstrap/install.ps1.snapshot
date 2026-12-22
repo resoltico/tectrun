@@ -102,16 +102,24 @@ $tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWN
         return 1
     } finally {
         if ($work) {
+            $committed = $false
             try {
+                $committed = $verified -and $code -eq 0 -and
+                    (Test-Path -LiteralPath (Join-Path $work 'committed') -PathType Leaf)
                 $marker = Join-Path $work 'retain'
                 $hasMarker = Test-Path -LiteralPath $marker -PathType Leaf
                 $retry = $code -eq 1 -and $hasMarker
                 $unconfirmed = $code -notin @(0, 1, 2, 3)
                 if ($verified -and ($retry -or $unconfirmed)) {
-                    if ($hasMarker) { Remove-Item -LiteralPath $marker -Force -Confirm:$false }
+                    foreach ($name in @('retain', 'committed')) {
+                        $owned = Join-Path $work $name
+                        if (Test-Path -LiteralPath $owned -PathType Leaf) {
+                            Remove-Item -LiteralPath $owned -Force -Confirm:$false
+                        }
+                    }
                     if ($unconfirmed) { Write-BootstrapError ($retained_stage.Replace('@', $work)) }
                 } else {
-                    foreach ($name in @('engine.exe', 'plan', 'retain')) {
+                    foreach ($name in @('engine.exe', 'plan', 'retain', 'committed')) {
                         $owned = Join-Path $work $name
                         if (Test-Path -LiteralPath $owned -PathType Leaf) {
                             Remove-Item -LiteralPath $owned -Force -Confirm:$false
@@ -123,6 +131,7 @@ $tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWN
                     Remove-Item -LiteralPath $work -Force -Confirm:$false
                 }
             } catch {
+                if ($code -eq 0) { $code = if ($committed) { 3 } else { 1 } }
                 Write-BootstrapError $cleanup_failed
                 if (Test-Path -LiteralPath $work -PathType Container) {
                     Write-BootstrapError ($retained_stage.Replace('@', $work))

@@ -737,12 +737,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tectrun-engine"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "tar",
+ "tectrun-core",
+ "tectrun-os",
+ "tectrun-plan",
+ "tectrun-record",
+ "tempfile",
+]
+
+[[package]]
 name = "tectrun-os"
 version = "0.0.0"
 dependencies = [
  "flate2",
  "getrandom",
  "libc",
+ "serde",
+ "serde_json",
  "sha2",
  "tar",
  "tectrun-core",

@@ -217,7 +217,8 @@ fn check_template(text: &str, message: &Declaration, rtl: bool) -> Result<String
                 {
                     return Err(format!("Unknown or malformed parameter {{{name}}}.").into());
                 }
-                let isolate = rtl && matches!(message.arguments.0[&name], Kind::Inline);
+                let isolate = matches!(message.arguments.0[&name], Kind::Inline)
+                    && (rtl || message.count.as_deref() != Some(&name));
                 if isolate {
                     rendered.push('\u{2068}');
                 }

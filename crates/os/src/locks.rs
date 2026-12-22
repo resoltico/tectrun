@@ -3,7 +3,11 @@
 
 //! Kernel-owned locks for product operations and per-user PATH writes.
 
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
 use tectrun_core::grammar::validate_command;
 
@@ -59,8 +63,13 @@ pub struct PathLock {
 /// Refuses invalid commands, a busy lock, and other open/acquisition errors.
 pub fn acquire_product_lock(install_dir: &Path, command: &str) -> Result<ProductLock, LockError> {
     validate_command(command).map_err(|_| LockError::InvalidCommand)?;
-    let file = platform::lock_file(&install_dir.join(format!(".{command}-install.lock")))?;
+    let file = platform::lock_file(&product_lock_path(install_dir, command))?;
     Ok(ProductLock { file })
+}
+
+#[must_use]
+pub fn product_lock_path(install_dir: &Path, command: &str) -> PathBuf {
+    install_dir.join(format!(".{command}-install.lock"))
 }
 
 /// Acquire the user's shared PATH lock without waiting. Unix derives the

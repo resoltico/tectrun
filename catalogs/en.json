@@ -1,4 +1,39 @@
 {
+  "argument-conflict": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Choose one installation action."
+  },
+  "argument-duplicate": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "Specify {option} only once."
+  },
+  "argument-inapplicable": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} cannot be used with this action."
+  },
+  "argument-invalid": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "The value for {option} is invalid."
+  },
+  "argument-needs-value": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} requires a value."
+  },
+  "argument-unexpected-value": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} does not accept a value."
+  },
+  "release-plan-required": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Start with the product's release installer or run the engine from an installed product."
+  },
   "a-colon-cannot-be-represented-in": {
     "arguments": {},
     "text": "A colon cannot be represented in PATH; startup files left unchanged."

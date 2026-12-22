@@ -2,7 +2,7 @@
 # Copyright 2026 Ervins Strauhmanis
 
 [workspace]
-members = ["crates/core", "crates/os", "crates/plan", "crates/record"]
+members = ["crates/core", "crates/engine-cli", "crates/os", "crates/plan", "crates/record"]
 resolver = "3"
 
 [workspace.package]

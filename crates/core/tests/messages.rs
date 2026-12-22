@@ -6,6 +6,7 @@ use tectrun_core::messages::{Language, Message};
 #[derive(serde::Deserialize)]
 struct Cases {
     install: String,
+    inline_rtl_in_english: String,
     bootstrap_unsupported: String,
     probe_timeout: Vec<TimeoutCase>,
 }
@@ -52,6 +53,19 @@ fn right_to_left_messages_isolate_inline_values_only() {
     }
     .render(Language::Ar);
     assert!(rendered.ends_with("example\nsecond line"));
+}
+
+#[test]
+fn english_messages_isolate_right_to_left_user_text() {
+    assert_eq!(
+        Message::PlanInstall {
+            product_name: "Demo",
+            version: "2.0.0",
+            path: "/tmp/مرحبا",
+        }
+        .render(Language::En),
+        cases().inline_rtl_in_english,
+    );
 }
 
 #[test]

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Ervins Strauhmanis
 
-install = 'Install Demo 2.0.0 at /tmp/bin.'
+install = "Install \u2068Demo\u2069 \u20682.0.0\u2069 at \u2068/tmp/bin\u2069."
+inline_rtl_in_english = "Install \u2068Demo\u2069 \u20682.0.0\u2069 at \u2068/tmp/مرحبا\u2069."
 bootstrap_unsupported = 'Tectrun does not support this platform.'
 
 [[probe_timeout]]

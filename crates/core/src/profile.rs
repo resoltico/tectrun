@@ -276,6 +276,12 @@ pub struct Repository {
 }
 
 impl Repository {
+    /// GitHub routes repository owners and names without regard to ASCII case.
+    #[must_use]
+    pub fn same_origin(&self, other: &Self) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
     /// # Errors
     /// Returns an error for an invalid GitHub owner or repository component.
     pub fn validate(&self) -> Result<(), ProfileError> {

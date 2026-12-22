@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use tectrun_core::{
     grammar::{
         MAX_LEGAL_FILES, MAX_PATH_EDITS, Sha256 as DigestValue, Version, is_windows_reserved,
-        normalize_display, validate_basename, validate_command, validate_product_id,
+        normalize_display, validate_basename, validate_command, validate_environment_prefix,
+        validate_product_id,
     },
     language::Language,
     path_edit::can_edit_windows_path,
@@ -57,6 +58,7 @@ pub enum NativePath {
 pub struct RecordProduct {
     pub id: String,
     pub command: String,
+    pub environment_prefix: String,
     pub name: String,
     pub repository: String,
     pub languages: Vec<String>,
@@ -331,6 +333,7 @@ impl RecordProduct {
     fn validate(&self) -> Result<(), RecordError> {
         let invalid = |_| RecordError::InvalidProduct;
         validate_product_id(&self.id).map_err(invalid)?;
+        validate_environment_prefix(&self.environment_prefix).map_err(invalid)?;
         validate_command(&self.command).map_err(invalid)?;
         if normalize_display(&self.name).map_err(invalid)? != self.name
             || self.repository.parse::<Repository>().is_err()

@@ -86,6 +86,26 @@ pub fn symlink_metadata(path: &Path) -> io::Result<Metadata> {
 }
 
 /// # Errors
+///
+/// Propagates failure to open the directory.
+pub fn read_dir(path: &Path) -> io::Result<fs::ReadDir> {
+    fs::read_dir(platform::native_path(path)?)
+}
+
+/// Copies a regular file into a fresh and durably published staging entry.
+///
+/// # Errors
+///
+/// Propagates open, copy, and flush failures. The caller owns any partial new file.
+pub fn copy_exclusive(source: &Path, destination: &Path, mode: u32) -> io::Result<()> {
+    let mut source = open_regular(source)?;
+    let mut output = create_exclusive(destination, mode)?;
+    io::copy(&mut source, &mut output)?;
+    sync_file(&output)?;
+    sync_parent(destination)
+}
+
+/// # Errors
 /// Returns the native metadata error if the path cannot be observed.
 pub fn identity(path: &Path) -> io::Result<FileIdentity> {
     platform::identity(path)

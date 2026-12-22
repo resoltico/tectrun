@@ -33,6 +33,51 @@ pub fn temporary_directory() -> PathBuf {
     env::temp_dir()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChildExit {
+    Code(i32),
+    Signal(i32),
+    Unknown,
+}
+
+/// Runs a previously verified engine directly with an argument vector.
+///
+/// # Errors
+///
+/// Propagates launch or wait errors.
+pub fn run_engine(executable: &Path, arguments: &[OsString]) -> io::Result<ChildExit> {
+    let result = std::process::Command::new(executable)
+        .args(arguments)
+        .status()?;
+    if let Some(code) = result.code() {
+        return Ok(ChildExit::Code(code));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = result.signal() {
+            return Ok(ChildExit::Signal(signal));
+        }
+    }
+    Ok(ChildExit::Unknown)
+}
+
+#[cfg(feature = "fault-injection")]
+pub fn inject_fault(sequence: usize, after: bool) {
+    let Some(value) = variable("TECTRUN_FAULT") else {
+        return;
+    };
+    let Some((step, phase)) = value.to_str().and_then(|text| text.split_once(':')) else {
+        return;
+    };
+    if step.parse::<usize>() == Ok(sequence) && phase == if after { "after" } else { "before" } {
+        std::process::abort();
+    }
+}
+
+#[cfg(not(feature = "fault-injection"))]
+pub fn inject_fault(_sequence: usize, _after: bool) {}
+
 /// Represents a native path without a lossy Unicode conversion.
 #[must_use]
 pub fn path_to_record(path: &Path) -> NativePath {

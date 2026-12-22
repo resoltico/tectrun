@@ -59,7 +59,7 @@ case "$base" in
         ;;
     *) fail "$download_failed" ;;
 esac
-while [ "${base%/}" != "$base" ]; do base=${base%/}; done
+while [ "$base" != / ] && [ "${base%/}" != "$base" ]; do base=${base%/}; done
 work='' transfer='' cancelled='' status=0
 cleanup() {
     if [ -n "$transfer" ]; then

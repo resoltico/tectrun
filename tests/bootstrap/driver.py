@@ -20,6 +20,7 @@ from tests import tectrun_fixture as fixture
 Lane = Literal["sh", "powershell", "sh-noexec"]
 Scenario = Literal[
     "exact",
+    "root-mirror",
     "corrupt",
     "truncated",
     "html",
@@ -354,6 +355,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(list(scratch.iterdir()), [], result.stderr)
         invoked = scenario in {
             "exact",
+            "root-mirror",
             "retain",
             "broken",
             "rosetta",

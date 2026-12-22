@@ -25,6 +25,12 @@ utilities = ["printf", "uname", "curl", "mktemp", "chmod", "rm", "rmdir", "sha25
 exit = 143
 
 [[cases]]
+id = "absolute_root_mirror_uses_local_copy"
+lanes = ["sh"]
+scenario = "root-mirror"
+exit = 0
+
+[[cases]]
 id = "quick_cancelled_during_transfer"
 lanes = ["sh"]
 scenario = "transfer-cancelled"

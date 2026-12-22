@@ -97,6 +97,7 @@ all = [
     "tests.bootstrap.test_sh.BootstrapTests.test_foreign_scratch_entry_survives_cancellation",
     "tests.bootstrap.test_sh.BootstrapTests.test_refuses_original_utility_set",
     "tests.bootstrap.test_sh.BootstrapTests.test_mirror_requires_cp",
+    "tests.bootstrap.test_sh.BootstrapTests.test_absolute_root_mirror_uses_local_copy",
     "tests.bootstrap.test_sh.BootstrapTests.test_darwin_x86_requires_sysctl",
     "tests.bootstrap.test_sh.BootstrapTests.test_intel_without_arm64_flag",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_corrupt",

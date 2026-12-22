@@ -16,6 +16,7 @@
 
 - Installers for macOS, Linux, and Windows use one Rust engine. Short sh and PowerShell launchers verify the engine before passing on arguments.
 - The stored engine supports `update` and offline `uninstall`. Uninstall keeps the installation directory and its persistent product lock.
+- On Windows, an update or uninstall can retain an in-use executable in a reported adjacent directory. Remove the directory after the process using the executable exits.
 - Interrupted installation changes recover on the next run when the journal and affected files can be verified.
 - The release plan embeds the archive and engine SHA-256 digests. Existing checksum manifests and `bundle.json` are no longer used.
 - Linux selects an archive matching the detected libc, with an explicit static fallback.

@@ -21,8 +21,8 @@ use std::{
 use tectrun_core::grammar::is_windows_reserved;
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_INVALID_FUNCTION, ERROR_NOT_SAME_DEVICE,
-        ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, LocalFree,
+        ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_INVALID_FUNCTION,
+        ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, LocalFree,
     },
     Security::{
         Authorization::{
@@ -364,7 +364,17 @@ pub(super) fn sync_directory(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), RenameError> {
-    let from = terminated(&native_path(from).map_err(RenameError::Io)?).map_err(RenameError::Io)?;
+    rename_with_retry(from, to, replace, thread::sleep)
+}
+
+fn rename_with_retry(
+    from: &Path,
+    to: &Path,
+    replace: bool,
+    mut wait: impl FnMut(Duration),
+) -> Result<(), RenameError> {
+    let source = native_path(from).map_err(RenameError::Io)?;
+    let from = terminated(&source).map_err(RenameError::Io)?;
     let to = terminated(&native_path(to).map_err(RenameError::Io)?).map_err(RenameError::Io)?;
     let flags = MOVEFILE_WRITE_THROUGH
         | if replace {
@@ -389,13 +399,103 @@ pub(super) fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), Rename
             Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED | ERROR_NOT_SAME_DEVICE) => {
                 return Err(RenameError::UnsupportedFilesystem(error));
             }
-            Some(ERROR_SHARING_VIOLATION) => {
+            // Windows can report an open descendant of the source directory
+            // as access denied. Retry only ordinary directories for that code.
+            Some(code)
+                if code == ERROR_SHARING_VIOLATION
+                    || (code == ERROR_ACCESS_DENIED
+                        && fs::symlink_metadata(&source)
+                            .is_ok_and(|metadata| metadata.is_dir() && !is_alias(&metadata))) =>
+            {
                 let Some(delay) = delays.next() else {
                     return Err(RenameError::Io(error));
                 };
-                thread::sleep(Duration::from_millis(delay));
+                wait(Duration::from_millis(delay));
             }
             _ => return Err(RenameError::Io(error)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    #[test]
+    fn no_replace_rename_retries_a_file_without_delete_sharing() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let source = scratch.path().join("source");
+        assert_rename_retries(&source, &source, ERROR_SHARING_VIOLATION)
+    }
+
+    #[test]
+    fn no_replace_rename_retries_a_directory_with_a_locked_descendant() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let source = scratch.path().join("source");
+        fs::create_dir(&source)?;
+        assert_rename_retries(&source, &source.join("child"), ERROR_ACCESS_DENIED)
+    }
+
+    fn assert_rename_retries(
+        source: &Path,
+        locked_file: &Path,
+        expected_error: u32,
+    ) -> io::Result<()> {
+        let parent = source
+            .parent()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let destination = parent.join("vacant");
+        let occupied = parent.join("occupied");
+        let suffix = locked_file.strip_prefix(source).map_err(io::Error::other)?;
+        let destination_file = if suffix.as_os_str().is_empty() {
+            destination.clone()
+        } else {
+            destination.join(suffix)
+        };
+        fs::write(locked_file, b"source bytes")?;
+        let mut handle = Some(
+            OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(locked_file)?,
+        );
+
+        let mut waits = 0;
+        let blocked = rename_with_retry(source, &destination, false, |_| waits += 1);
+        assert!(matches!(
+            blocked,
+            Err(RenameError::Io(error))
+                if error.raw_os_error().and_then(|code| u32::try_from(code).ok())
+                    == Some(expected_error)
+        ));
+        assert_eq!(waits, 4);
+        assert_eq!(fs::read(locked_file)?, b"source bytes");
+        assert!(!destination.exists());
+
+        let mut waits = 0;
+        let retried = rename_with_retry(source, &destination, false, |_| {
+            waits += 1;
+            drop(handle.take());
+        });
+        assert!(retried.is_ok(), "{retried:?}");
+        assert_eq!(waits, 1);
+        assert!(!source.exists());
+        assert_eq!(fs::read(&destination_file)?, b"source bytes");
+
+        let occupied_file = if suffix.as_os_str().is_empty() {
+            occupied.clone()
+        } else {
+            fs::create_dir(&occupied)?;
+            occupied.join(suffix)
+        };
+        fs::write(&occupied_file, b"destination bytes")?;
+        assert!(matches!(
+            rename(&destination, &occupied, false),
+            Err(RenameError::DestinationExists)
+        ));
+        assert_eq!(fs::read(&destination_file)?, b"source bytes");
+        assert_eq!(fs::read(&occupied_file)?, b"destination bytes");
+        Ok(())
     }
 }

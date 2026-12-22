@@ -41,7 +41,10 @@ pub(crate) struct Locked {
 }
 
 impl Locked {
-    pub(crate) fn acquire(location: &Location) -> Result<Self, Failure> {
+    pub(crate) fn acquire(
+        location: &Location,
+        presentation: &Presentation,
+    ) -> Result<Self, Failure> {
         let product = locks::acquire_product_lock(location.install_dir(), location.command())
             .map_err(|error| match error {
                 LockError::Busy => Failure::from(Refusal::InstallationBusy),
@@ -62,6 +65,7 @@ impl Locked {
             Err(error) => return Err(journal_error(error)),
         };
         if let transaction::RecoveryStatus::Committed(commit) = recovery {
+            report_retained(&commit, presentation);
             commit
                 .cleanup
                 .map_err(|error| Failure::Cleanup(format!("{error:?}")))?;
@@ -372,7 +376,7 @@ pub(crate) fn install(
     }
     let existed = present(location.install_dir())?;
     let mut locked = if existed {
-        Some(Locked::acquire(&location)?)
+        Some(Locked::acquire(&location, presentation)?)
     } else {
         None
     };
@@ -409,7 +413,7 @@ pub(crate) fn install(
     }
     if !existed {
         fs::create_dirs(location.install_dir(), 0o700)?;
-        locked = Some(Locked::acquire(&location)?);
+        locked = Some(Locked::acquire(&location, presentation)?);
     }
     let mut locked = locked.ok_or_else(|| Failure::unexpected("Missing product lock."))?;
     let current = read_installed(&location)?;
@@ -580,7 +584,16 @@ fn execute(
     for notice in notices.iter().chain(&commit.notices) {
         let _ = presentation.notice(notice);
     }
+    report_retained(&commit, presentation);
     Ok(commit)
+}
+
+fn report_retained(commit: &transaction::Commit, presentation: &Presentation) {
+    for path in &commit.retained {
+        let _ = presentation.diagnostic(Message::TemporaryFilesRetained {
+            path: &display(path),
+        });
+    }
 }
 
 fn report_cleanup(

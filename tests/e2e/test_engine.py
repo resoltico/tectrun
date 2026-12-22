@@ -8,11 +8,14 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tests.product_observation import observe_product_paths, seed_product_roots
@@ -46,6 +49,7 @@ class _Checks(unittest.TestCase):
     def uninstalled(self, release: Release, install: Path) -> None:
         self.assertFalse((install / release.exe).exists())
         self.assertFalse(release.record(install).exists())
+        self.assertFalse((install / f".{release.command}-transaction").exists())
         self.assertTrue((install / f".{release.command}-install.lock").is_file())
 
     def refusal(self, result: subprocess.CompletedProcess[bytes], text: bytes, code: int = 1) -> None:
@@ -235,24 +239,28 @@ class Portable(_Checks):
         with workspace() as root:
             release = prepare(root / "release")
             home = root / "home"
-            install = root
+            base = root / "long"
+            install = base
             for index in range(4):
                 install /= f"{index}-cafe\u0301-ي-🚀-{'a' * 68}"
             self.assertGreater(len(str(install)), 320)
-            require(release.run(install, home, "--no-modify-path"))
-            if sys.platform == "win32":
-                observed = Path("\\\\?\\" + str(install))
-            else:
-                observed = install
-            self.active(release, observed)
-            native = release.installed_engine(observed)
-            arguments = ["uninstall", "--install-dir", install]
-            environment = release.environment(home)
-            if sys.platform == "win32":
-                require(run_windows_image(native, arguments, env=environment))
-            else:
-                require(run_argv([native, *arguments], env=environment))
-            self.uninstalled(release, observed)
+            try:
+                require(release.run(install, home, "--no-modify-path"))
+                observed = Path("\\\\?\\" + str(install)) if sys.platform == "win32" else install
+                self.active(release, observed)
+                native = release.installed_engine(observed)
+                arguments = ["uninstall", "--install-dir", install]
+                environment = release.environment(home)
+                if sys.platform == "win32":
+                    require(run_windows_image(native, arguments, env=environment))
+                else:
+                    require(run_argv([native, *arguments], env=environment))
+                self.uninstalled(release, observed)
+            finally:
+                if sys.platform == "win32":
+                    extended_base = Path("\\\\?\\" + str(base))
+                    if extended_base.exists():
+                        shutil.rmtree(extended_base)
 
     def test_j_update_and_uninstall_serialize_with_a_kernel_lock(self) -> None:
         with workspace() as root:
@@ -684,6 +692,7 @@ class Unix(_Checks):
             ) as parent:
                 try:
                     wait_marker(marker, parent)
+                    probe_pid = int(marker.read_text(encoding="ascii"))
                     parent.send_signal(signal.SIGTERM)
                     stdout, stderr = parent.communicate(timeout=timeout(5))
                     self.assertEqual(parent.returncode, 143, (stdout, stderr))
@@ -694,6 +703,8 @@ class Unix(_Checks):
                         parent.communicate(timeout=timeout(10))
 
             self.assertFalse(gate.exists())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(probe_pid, 0)
             self.assertEqual(observe_product_paths(install), before)
             self.active(old, install)
             commands = [
@@ -812,6 +823,68 @@ class Linux(_Checks):
 
 
 class Windows(_Checks):
+    def test_l_installed_update_preserves_release_when_system_curl_proxy_refuses(self) -> None:
+        with workspace() as root, socket.socket() as proxy:
+            home, install = root / "home", root / "bin"
+            release = prepare(root / "release")
+            require(release.run(install, home, "--no-modify-path"))
+            before = observe_product_paths(install)
+            proxy.bind(("127.0.0.1", 0))
+            proxy.listen()
+            proxy.settimeout(timeout(10))
+
+            def refuse_connect() -> bytes:
+                connection, _ = proxy.accept()
+                with connection, connection.makefile("rb") as request:
+                    connection.settimeout(timeout(5))
+                    line = request.readline(4096)
+                    for header in request:
+                        if header == b"\r\n":
+                            break
+                    connection.sendall(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    return line
+
+            env = release.environment(
+                home,
+                HTTPS_PROXY=f"http://127.0.0.1:{proxy.getsockname()[1]}",
+                NO_PROXY="",
+            )
+            with ThreadPoolExecutor(max_workers=1) as replies:
+                request = replies.submit(refuse_connect)
+                result = run_argv(
+                    release.invocation(install, "update", "--no-modify-path", installed=True),
+                    env=env,
+                    seconds=15,
+                )
+                self.assertEqual(request.result(), b"CONNECT github.com:443 HTTP/1.1\r\n")
+            self.refusal(result, b"TransferFailed")
+            self.assertEqual(observe_product_paths(install), before)
+
+    def test_e_saved_engine_uninstall_completes_while_original_image_is_mapped(self) -> None:
+        with workspace() as root:
+            home, install, temporary = root / "home", root / "bin", root / "temporary"
+            temporary.mkdir()
+            release = prepare(root / "release")
+            env = release.environment(home, TMP=str(temporary), TEMP=str(temporary))
+            require(release.run(install, home, "--no-modify-path", env=env))
+            release.archive.unlink()
+            env.pop(f"{release.prefix}_DOWNLOAD_BASE")
+            siblings = set(root.iterdir())
+            result = release.run(install, home, "uninstall", installed=True, env=env)
+            require(result)
+            self.uninstalled(release, install)
+            retained = set(root.iterdir()) - siblings
+            self.assertEqual(len(retained), 1, (retained, result.stderr))
+            directory = retained.pop()
+            self.assertIn(str(directory).encode("utf-8"), result.stderr)
+            images = list(directory.iterdir())
+            self.assertEqual([path.name for path in images], ["tectrun-engine.exe"])
+            self.assertEqual(images[0].read_bytes(), release.engine.read_bytes())
+            images[0].unlink()
+            directory.rmdir()
+
     def test_c_live_image_survives_installed_update(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"

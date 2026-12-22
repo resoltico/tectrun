@@ -29,6 +29,7 @@ libc = "=0.2.192"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",

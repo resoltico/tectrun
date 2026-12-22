@@ -258,7 +258,7 @@ fn uninstall_plan(
     if let Some(format) = installed::legacy_record(location).map_err(Failure::unexpected)? {
         return Err(Failure::refusal(Refusal::LegacyRecord, format));
     }
-    let locked = Locked::acquire(location)?;
+    let locked = Locked::acquire(location, presentation)?;
     let record = read_installed(location)?.ok_or_else(|| not_installed(location))?;
     check_owner(location, &record, Some(plan))?;
     activation::uninstall(
@@ -286,7 +286,7 @@ fn from_installed(
     presentation: &mut Presentation,
 ) -> Result<Outcome, Failure> {
     let location = installed_location(args, executable, platform.os)?;
-    let locked = Locked::acquire(&location)?;
+    let locked = Locked::acquire(&location, presentation)?;
     let record = read_installed(&location)?.ok_or_else(|| not_installed(&location))?;
     check_owner(&location, &record, None)?;
     if download::hash_file(executable)?.as_str() != record.engine.sha256 {

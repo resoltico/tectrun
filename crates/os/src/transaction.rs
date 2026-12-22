@@ -4,6 +4,8 @@
 //! Native execution of core lifecycle plans while the product lock is held.
 
 mod state;
+#[cfg(windows)]
+mod windows;
 
 use self::state::{ASSETS, Identity, MANIFEST_BYTES, Manifest, PREPARATION_BYTES, Preparation};
 use crate::{
@@ -211,6 +213,8 @@ pub struct Hooks<'a> {
 pub struct Commit {
     pub backup: Option<PathBuf>,
     pub notices: Vec<Notice>,
+    /// Retired Windows images that can be removed after their processes exit.
+    pub retained: Vec<PathBuf>,
     /// The commit is durable. A failure here leaves work for the next recovery.
     pub cleanup: Result<(), Error>,
 }
@@ -627,17 +631,21 @@ fn commit(location: &Location, manifest: &Manifest, notices: Vec<Notice>, mark: 
     } else {
         None
     };
-    let cleanup = (|| {
+    let mut result = Commit {
+        backup,
+        notices,
+        retained: Vec::new(),
+        cleanup: Ok(()),
+    };
+    result.cleanup = (|| {
         if mark {
             marker(location, Phase::Applying, Phase::Committed)?;
         }
+        #[cfg(windows)]
+        windows::retain_mapped_images(location, manifest, &mut result.retained)?;
         clean_finished(location, manifest, Phase::Committed)
     })();
-    Commit {
-        backup,
-        notices,
-        cleanup,
-    }
+    result
 }
 
 fn get_marker(location: &Location) -> Result<Option<(Phase, Manifest, Vec<u8>)>, Error> {

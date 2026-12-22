@@ -670,7 +670,7 @@
     "arguments": {
       "path": "inline"
     },
-    "text": "Could not remove temporary installer files in {path}."
+    "text": "The installer retained {path}."
   },
   "the-install-directory-must-be-absolute": {
     "arguments": {},

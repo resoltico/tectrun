@@ -2,6 +2,7 @@
 # Copyright 2026 Ervins Strauhmanis
 """Scenario families A–N, exercised through the published engine and its installed copy."""
 
+import csv
 import errno
 import hashlib
 import io
@@ -884,6 +885,41 @@ class Linux(_Checks):
 
 
 class Windows(_Checks):
+    def test_e_saved_engine_uninstalls_when_parent_forbids_sibling_creation(self) -> None:
+        with workspace() as root:
+            home, parent = root / "home", root / "restricted parent"
+            install = parent / "bin"
+            install.mkdir(parents=True)
+            release = prepare(root / "release")
+            system = Path(os.environ["SYSTEMROOT"]) / "System32"
+            identity = run_argv([system / "whoami.exe", "/user", "/fo", "csv", "/nh"])
+            require(identity)
+            sid = next(csv.reader(identity.stdout.decode("ascii", errors="replace").splitlines()))[-1]
+            self.assertRegex(sid, r"^S-1-[0-9-]+$")
+            acl = system / "icacls.exe"
+            require(run_argv([acl, parent, "/deny", f"*{sid}:(AD)"]))
+            try:
+                with self.assertRaises(PermissionError):
+                    (parent / "negative-control").mkdir()
+                require(release.run(install, home, "--no-modify-path"))
+                release.archive.unlink()
+                result = release.run(install, home, "uninstall", installed=True)
+                require(result)
+                self.uninstalled(release, install)
+                self.assertEqual(list(parent.iterdir()), [install])
+                retained = list(install.glob(f".{release.command}-retired-engine-*"))
+                self.assertEqual(len(retained), 1, (retained, result.stderr))
+                directory = retained[0]
+                self.assertIn(b"The installer retained", result.stderr)
+                self.assertIn(str(directory).encode("utf-8"), result.stderr)
+                self.assertEqual(
+                    {path.name for path in directory.iterdir()},
+                    {"tectrun-engine.exe", "retired-image.json"},
+                )
+                self.assertEqual((directory / "tectrun-engine.exe").read_bytes(), release.engine.read_bytes())
+            finally:
+                require(run_argv([acl, parent, "/remove:d", f"*{sid}"]))
+
     def test_l_installed_update_preserves_release_when_system_curl_proxy_refuses(self) -> None:
         with workspace() as root, socket.socket() as proxy:
             home, install = root / "home", root / "bin"

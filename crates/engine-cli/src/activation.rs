@@ -391,12 +391,7 @@ pub(crate) fn install(
         .install_dir()
         .parent()
         .ok_or(Refusal::InvalidInstallDirectory)?;
-    let scratch = match Scratch::near(parent) {
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            Scratch::near(&session::temporary_directory())?
-        }
-        result => result?,
-    };
+    let scratch = Scratch::near_or_temporary(parent)?;
     let payload = acquire_payload(
         plan,
         request.options,

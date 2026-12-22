@@ -86,7 +86,7 @@ Use the engine path from [Update](#update). The installed copy can uninstall off
 & $engine uninstall
 ```
 
-The engine removes the files and PATH edits it can verify as its own. Application data stays in place. The installation directory keeps its persistent product lock. Windows prints the location of a temporary engine copy that can be removed after uninstall exits. If Windows is still using a retired executable, the engine moves it to a private directory beside the installation and prints that location. Remove the reported directory after the process using the executable exits.
+The engine removes the files and PATH edits it can verify as its own. Application data stays in place. The installation directory keeps its persistent product lock. Windows prints the location of a temporary engine copy that can be removed after uninstall exits. If Windows is still using a retired executable, the engine moves it to a reported private directory. Remove that directory after the process using the executable exits.
 
 An explicit `--uninstall` is also accepted. Uninstall ignores an inherited `*_VERSION`. Clear `*_UNINSTALL=1` before running the explicit command. Omit `--version` and `--replace-unmanaged`.
 

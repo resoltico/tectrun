@@ -137,7 +137,7 @@ An interrupted install, update or uninstall recovers on the next operation under
 
 Exit `3` means the operation committed and cleanup needs attention. Check what changed, resolve the reported filesystem or access failure, and retry the intended operation with the verified launcher or the installed engine. Leave the record, journal and any retained stage in place while resolving it. [Engine exit status](crates/engine-cli/src/exit.rs)
 
-On Windows, an executable that is still in use may be moved to a reported private directory beside the installation after commit. This requires write access to the parent directory. Remove the reported directory after the process using the retired image exits.
+On Windows, an executable that is still in use may be moved to a reported private directory after commit. The installer uses a sibling directory when the parent permits creating it, or a private directory inside the installation when the parent denies that permission. Remove the reported directory after the process using the retired image exits.
 
 <a id="windows-uninstall-stage-recovery"></a>
 

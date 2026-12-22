@@ -6,6 +6,8 @@
 mod state;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::is_owned_retired_directory;
 
 use self::state::{ASSETS, Identity, MANIFEST_BYTES, Manifest, PREPARATION_BYTES, Preparation};
 use crate::{

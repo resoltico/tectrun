@@ -25,17 +25,22 @@ use windows_sys::Win32::{
         ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, LocalFree,
     },
     Security::{
+        ACCESS_ALLOWED_ACE, ACE_HEADER,
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            SDDL_REVISION_1,
+            ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
         },
-        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+        GetSecurityDescriptorControl, GetTokenInformation, IsWellKnownSid, OBJECT_INHERIT_ACE,
+        OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+        TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH,
+        BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_ALL_ACCESS,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_FLAG_WRITE_THROUGH, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
         GetDriveTypeW, GetFileInformationByHandle, GetFullPathNameW, MOVEFILE_REPLACE_EXISTING,
-        MOVEFILE_WRITE_THROUGH, MoveFileExW, QueryDosDeviceW,
+        MOVEFILE_WRITE_THROUGH, MoveFileExW, QueryDosDeviceW, READ_CONTROL,
     },
     System::{
         Threading::{GetCurrentProcess, OpenProcessToken},
@@ -310,6 +315,89 @@ pub(crate) fn current_user_sid() -> io::Result<String> {
         std::slice::from_raw_parts(string, length)
     };
     String::from_utf16(units).map_err(io::Error::other)
+}
+
+pub(crate) fn open_private_directory(path: &Path) -> io::Result<Option<File>> {
+    let file = OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(native_path(path)?)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_dir() || is_alias(&metadata) {
+        return Ok(None);
+    }
+
+    let mut descriptor = null_mut();
+    let mut owner = null_mut();
+    let mut dacl = null_mut();
+    // SAFETY: the live directory handle has READ_CONTROL and all supplied output pointers are writable.
+    let result = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &raw mut owner,
+            null_mut(),
+            &raw mut dacl,
+            null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(
+            i32::try_from(result).map_err(io::Error::other)?,
+        ));
+    }
+    let _descriptor = LocalMemory(descriptor);
+    if owner.is_null() || dacl.is_null() {
+        return Ok(None);
+    }
+
+    let sid: Vec<_> = current_user_sid()?.encode_utf16().chain([0]).collect();
+    let mut current = null_mut();
+    // SAFETY: the SID string is NUL-terminated and current is writable.
+    if unsafe { ConvertStringSidToSidW(sid.as_ptr(), &raw mut current) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _current = LocalMemory(current);
+    // SAFETY: the two SIDs and ACL remain live in their OS-owned allocations.
+    let trusted_owner = unsafe {
+        EqualSid(owner, current) != 0 || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+    };
+    let mut control = 0;
+    let mut revision = 0;
+    // SAFETY: the validated security descriptor is live and both output pointers are writable.
+    if unsafe { GetSecurityDescriptorControl(descriptor, &raw mut control, &raw mut revision) } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the ACL returned by GetSecurityInfo points at a valid ACL header.
+    if !trusted_owner || control & SE_DACL_PROTECTED == 0 || unsafe { (*dacl).AceCount } != 1 {
+        return Ok(None);
+    }
+
+    let mut ace = null_mut();
+    // SAFETY: dacl is live, contains at least one ACE, and ace is writable.
+    if unsafe { GetAce(dacl, 0, &raw mut ace) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: GetAce returned a valid ACE with at least an ACE_HEADER.
+    let header = unsafe { &*ace.cast::<ACE_HEADER>() };
+    // Zero identifies ACCESS_ALLOWED_ACE_TYPE in a Windows ACL.
+    if header.AceType != 0
+        || u32::from(header.AceFlags) != OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+        || (header.AceSize as usize) < size_of::<ACCESS_ALLOWED_ACE>()
+    {
+        return Ok(None);
+    }
+    // SAFETY: type and size identify an access-allowed ACE, with its valid SID starting at SidStart.
+    let permitted = unsafe {
+        let ace = &*ace.cast::<ACCESS_ALLOWED_ACE>();
+        ace.Mask == FILE_ALL_ACCESS
+            && EqualSid((&raw const ace.SidStart).cast_mut().cast(), current) != 0
+    };
+    Ok(permitted.then_some(file))
 }
 
 pub(super) fn create_dir(path: &Path, mode: u32) -> io::Result<()> {

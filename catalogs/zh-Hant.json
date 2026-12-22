@@ -472,9 +472,9 @@
       "text": "目標不是普通檔案:{binary}"
     },
     "temporary-files-retained": {
-      "fingerprint": "1e8e1eb90d9d390e69bdd3ad24c2ddb5296a3569dfedd35b6a659caa29683943",
-      "source": "Could not remove temporary installer files in {path}.",
-      "text": "無法刪除 {path} 中的安裝程式暫存檔案。"
+      "fingerprint": "c76cdb899ca6b7e7d0b81437ea3003fe821db83dd8e710a78344ab725242f2c9",
+      "source": "The installer retained {path}.",
+      "text": "安裝程式已保留 {path}。"
     },
     "the-install-directory-must-be-absolute": {
       "fingerprint": "6a458f1414b5ae8404d124f95a88d2219a48aede60e69fee1645026fb0a254ec",

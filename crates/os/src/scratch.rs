@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::fs;
+use crate::{fs, session};
 
 pub struct Scratch {
     path: PathBuf,
@@ -36,6 +36,21 @@ impl Scratch {
             }
         }
         Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    /// Create acquisition scratch near the installation when possible.
+    ///
+    /// # Errors
+    ///
+    /// If permission is denied, use the session's temporary directory. Propagate
+    /// other acquisition failures or a failure to create temporary scratch there.
+    pub fn near_or_temporary(path: &Path) -> io::Result<Self> {
+        match Self::near(path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                Self::near(&session::temporary_directory())
+            }
+            result => result,
+        }
     }
 
     #[must_use]

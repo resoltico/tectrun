@@ -473,9 +473,9 @@
       "text": "Ziel ist kein gewöhnliches Datei: {binary}"
     },
     "temporary-files-retained": {
-      "fingerprint": "1e8e1eb90d9d390e69bdd3ad24c2ddb5296a3569dfedd35b6a659caa29683943",
-      "source": "Could not remove temporary installer files in {path}.",
-      "text": "Die temporären Dateien des Installationsskripts konnten in {path} nicht entfernt werden."
+      "fingerprint": "c76cdb899ca6b7e7d0b81437ea3003fe821db83dd8e710a78344ab725242f2c9",
+      "source": "The installer retained {path}.",
+      "text": "Das Installationsprogramm hat {path} beibehalten."
     },
     "the-install-directory-must-be-absolute": {
       "fingerprint": "6a458f1414b5ae8404d124f95a88d2219a48aede60e69fee1645026fb0a254ec",

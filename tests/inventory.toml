@@ -68,6 +68,7 @@ linux = [
 windows = [
     "tests.e2e.test_engine.Windows.test_c_live_image_survives_installed_update",
     "tests.e2e.test_engine.Windows.test_e_saved_engine_uninstall_completes_while_original_image_is_mapped",
+    "tests.e2e.test_engine.Windows.test_e_saved_engine_uninstalls_when_parent_forbids_sibling_creation",
     "tests.e2e.test_engine.Windows.test_i_junction_destination_is_refused_before_mutation",
     "tests.e2e.test_engine.Windows.test_l_installed_update_preserves_release_when_system_curl_proxy_refuses",
 ]

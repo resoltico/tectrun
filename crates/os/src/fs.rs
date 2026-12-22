@@ -18,7 +18,7 @@ mod platform;
 
 pub(crate) use platform::open_lock_file;
 #[cfg(windows)]
-pub(crate) use platform::{current_user_sid, native_path};
+pub(crate) use platform::{current_user_sid, native_path, open_private_directory};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileIdentity {

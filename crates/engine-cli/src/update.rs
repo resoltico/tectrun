@@ -123,7 +123,7 @@ pub(crate) fn handoff(
     let (plan, envelope) = extract_bootstrap_plan(&script, kind)?;
     let engine = checked_engine(&plan, request.source, version, request.platform)?;
 
-    let scratch = Scratch::near(request.scratch_parent)?;
+    let scratch = Scratch::near_or_temporary(request.scratch_parent)?;
     let plan_file = scratch.path().join("release.plan");
     let asset = request.platform.engine_asset(plan.tectrun_version);
     let executable = scratch.path().join(&asset);

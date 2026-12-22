@@ -182,11 +182,19 @@ pub fn unmanaged(location: &Location) -> io::Result<Installation> {
 pub fn shared(location: &Location) -> io::Result<bool> {
     let lock = location.lock_path();
     for entry in fs::read_dir(location.install_dir())? {
-        let name = entry?.file_name();
+        let entry = entry?;
+        let name = entry.file_name();
         if [location.record_dir(), location.executable(), lock.as_path()]
             .into_iter()
             .any(|path| path.file_name() == Some(&name))
         {
+            continue;
+        }
+        #[cfg(windows)]
+        if crate::transaction::is_owned_retired_directory(
+            location,
+            &location.install_dir().join(name),
+        ) {
             continue;
         }
         return Ok(true);

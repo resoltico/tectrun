@@ -72,10 +72,19 @@ def _negative_controls(
     _run("cp", "--sparse=always", image, clone)
     with _mounted(device, clone, mount, crash=False):
         original_inode = world.install.stat().st_ino
+        original_paths = observe_product_paths(world.base)
+    # Older tune2fs requires a fresh check before changing a checksummed
+    # filesystem UUID. Only the disposable negative-control clone is checked.
+    _run("e2fsck", "-f", "-p", clone)
     _run("tune2fs", "-U", "random", clone)
     with _mounted(device, clone, mount, crash=False):
         require_equal(
             "distinct volume kept the installation inode", world.install.stat().st_ino, original_inode
+        )
+        require_equal(
+            "distinct volume kept the observed installation",
+            observe_product_paths(world.base),
+            original_paths,
         )
         _refuse_recovery(world, case, world.install)
     clone.unlink()

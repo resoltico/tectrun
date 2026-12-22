@@ -204,12 +204,13 @@ fn acquire_payload<'a>(
         &archive_path,
         &target.archive_sha256,
         0o600,
+        Some(cancellation),
     )
     .map_err(|error| {
         if matches!(error, download::DownloadError::DigestMismatch) {
             Failure::refusal(Refusal::DigestMismatch, target.target.asset.clone())
         } else {
-            Failure::unexpected(error)
+            presentation.download_failure(error)
         }
     })?;
     let extraction = scratch.path().join("members");

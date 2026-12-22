@@ -109,7 +109,7 @@ pub(crate) fn handoff(
     repository.validate().map_err(|_| Error::IdentityMismatch)?;
     let version = match request.version {
         Some(version) => version,
-        None => latest_version(repository)?,
+        None => latest_version(repository, Some(cancellation))?,
     };
     let (filename, kind) = match request.platform.os {
         Os::Macos | Os::Linux => (INSTALL_SH, BootstrapKind::Sh),
@@ -119,7 +119,7 @@ pub(crate) fn handoff(
         "https://github.com/{}/{}/releases/download/v{version}/{filename}",
         repository.owner, repository.name,
     );
-    let script = read_https(&url, MAX_BOOTSTRAP_BYTES)?;
+    let script = read_https(&url, MAX_BOOTSTRAP_BYTES, Some(cancellation))?;
     let (plan, envelope) = extract_bootstrap_plan(&script, kind)?;
     let engine = checked_engine(&plan, request.source, version, request.platform)?;
 
@@ -128,7 +128,14 @@ pub(crate) fn handoff(
     let asset = request.platform.engine_asset(plan.tectrun_version);
     let executable = scratch.path().join(&asset);
     let source = DownloadBase::for_release(repository, version);
-    fetch_verified(&source, &asset, &executable, &engine.sha256, 0o755)?;
+    fetch_verified(
+        &source,
+        &asset,
+        &executable,
+        &engine.sha256,
+        0o755,
+        Some(cancellation),
+    )?;
     write_exclusive(&plan_file, &envelope, 0o600)?;
 
     let arguments = child_arguments(&request, &plan_file, version);

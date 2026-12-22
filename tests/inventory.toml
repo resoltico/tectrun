@@ -58,6 +58,7 @@ unix = [
     "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_installed_update",
     "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_quick_install",
     "tests.e2e.test_engine.Unix.test_l_parent_sigterm_during_committed_update_with_full_stdout",
+    "tests.e2e.test_engine.Unix.test_l_parent_sigterm_stops_latest_bootstrap_engine_and_archive_transfers",
     "tests.e2e.test_engine.Unix.test_l_unconfirmed_quick_install_retains_verified_retry",
 ]
 linux = [

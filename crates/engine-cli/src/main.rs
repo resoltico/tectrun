@@ -443,7 +443,7 @@ fn run_handoff(
     presentation: &Presentation,
 ) -> Result<Outcome, Failure> {
     let execution = update::handoff(request, cancellation).map_err(|error| match error {
-        update::Error::Download(error) => Failure::unexpected(error),
+        update::Error::Download(error) => presentation.download_failure(error),
         update::Error::Plan(error) => {
             Failure::refusal(Refusal::RecordIntegrity, format!("{error:?}"))
         }

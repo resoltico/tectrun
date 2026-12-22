@@ -13,6 +13,7 @@ use tectrun_core::{
 };
 use tectrun_os::{
     console::{self, Stream},
+    download::DownloadError,
     path_transaction::{Notice, RetainedReason},
     session,
 };
@@ -84,6 +85,19 @@ impl Presentation {
 
     pub(crate) fn diagnostic(&self, message: Message<'_>) -> io::Result<()> {
         write(Stream::Diagnostic, &message.render(self.language))
+    }
+
+    pub(crate) fn download_failure(&self, error: DownloadError) -> Failure {
+        if let Some(signal) = error.interruption() {
+            if matches!(error, DownloadError::Cleanup { .. }) {
+                let _ = self.diagnostic(Message::OperationFailed {
+                    detail: &inert(&format!("{error:?}")),
+                });
+            }
+            Failure::Interrupted(signal)
+        } else {
+            Failure::unexpected(error)
+        }
     }
 
     pub(crate) fn command(&self, command: &str) -> io::Result<()> {

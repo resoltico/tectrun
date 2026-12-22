@@ -302,6 +302,7 @@ impl Bundle {
                 &directory.join(&name),
                 &engine.sha256,
                 mode,
+                None,
             )
             .map_err(|error| Error::EngineTransfer { name, error })?;
         }

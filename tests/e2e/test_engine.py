@@ -400,6 +400,15 @@ def _transport(root: Path) -> Path:
 [ "$#" -gt 0 ] || exit 91
 for url do :; done
 printf '%s\\n' "$url" >> "$TECTRUN_TEST_REQUEST_LOG"
+if [ "${url##*/}" = "${TECTRUN_TEST_STALLED_ASSET:-}" ]; then
+    if [ "${TECTRUN_TEST_CLOSE_CURL_STDOUT:-}" = 1 ]; then
+        exec 1>&-
+    else
+        printf 'partial'
+    fi
+    printf '%s\\n' "$$" > "$TECTRUN_TEST_TRANSFER_MARKER"
+    exec sleep 120
+fi
 base=https://github.com/example/$TECTRUN_TEST_PRODUCT/releases
 case "$url" in
     "$base/latest")
@@ -611,6 +620,58 @@ class Unix(_Checks):
 
     def test_l_parent_sigterm_cancels_installed_update(self) -> None:
         self._assert_handoff_cancels(installed=True)
+
+    def test_l_parent_sigterm_stops_latest_bootstrap_engine_and_archive_transfers(self) -> None:
+        for transfer in ("latest", "install.sh", "engine", "archive", "after stdout closes"):
+            with self.subTest(transfer=transfer), workspace() as root:
+                home, install = root / "home", root / "bin"
+                old = prepare(root / "old")
+                newer = prepare(root / "new", "1.2.4")
+                require(old.run(install, home, "--no-modify-path"))
+                before = observe_product_paths(install)
+                marker = root / "transfer-ready"
+                env = _remote_environment(root, newer, home) | {
+                    "TECTRUN_TEST_TRANSFER_MARKER": str(marker),
+                    "TECTRUN_TEST_STALLED_ASSET": {
+                        "engine": newer.engine.name,
+                        "archive": newer.asset,
+                        "after stdout closes": "latest",
+                    }.get(transfer, transfer),
+                }
+                if transfer == "archive":
+                    env.pop(f"{newer.prefix}_DOWNLOAD_BASE")
+                    args = newer.invocation(install, "--no-modify-path")
+                elif transfer == "install.sh":
+                    args = newer.invocation(install, "--quick", "--no-modify-path")
+                else:
+                    args = old.invocation(install, "update", "--no-modify-path", installed=True)
+                if transfer == "after stdout closes":
+                    env["TECTRUN_TEST_CLOSE_CURL_STDOUT"] = "1"
+                with subprocess.Popen(
+                    args,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                ) as parent:
+                    try:
+                        wait_marker(marker, parent)
+                        curl_pid = int(marker.read_text(encoding="ascii"))
+                        parent.send_signal(signal.SIGTERM)
+                        stdout, stderr = parent.communicate(timeout=timeout(5))
+                        self.assertEqual(parent.returncode, 143, (stdout, stderr))
+                    finally:
+                        if parent.poll() is None:
+                            os.killpg(parent.pid, signal.SIGKILL)
+                            parent.communicate(timeout=timeout(5))
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(curl_pid, 0)
+                self.assertEqual(stdout, b"")
+                self.assertNotIn(b"--plan-file", stderr)
+                self.assertEqual(observe_product_paths(install), before)
+                self.assertEqual(list(root.glob("tectrun-*")), [])
+                self.assertEqual(list((root / "temp").iterdir()), [])
 
     def test_l_parent_sigterm_during_committed_update_with_full_stdout(self) -> None:
         with workspace() as root:

@@ -8,16 +8,26 @@ use std::{
     fmt::Write as _,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256 as Hasher};
 use tectrun_core::{
     grammar::{LATEST_REPLY_LIMIT, Sha256, Version, validate_basename},
+    outcome::Signal,
     profile::Repository,
 };
 
-use crate::fs::{create_exclusive, open_regular, remove_file, sync_file, sync_parent};
+use crate::{
+    cancellation::Cancellation,
+    fs::{create_exclusive, open_regular, remove_file, sync_file, sync_parent},
+};
+
+mod pipe;
+
+const CANCELLATION_INTERVAL: Duration = Duration::from_millis(20);
 
 // GitHub sends unrelated headers (including its content security policy) that can
 // exceed the Latest reply budget. Bound the raw transfer separately from the
@@ -33,6 +43,7 @@ pub enum DownloadError {
     TooLarge,
     InvalidLatest,
     DigestMismatch,
+    Cancelled(Signal),
     Cleanup {
         original: Box<Self>,
         cleanup: io::Error,
@@ -43,6 +54,29 @@ impl From<io::Error> for DownloadError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
     }
+}
+
+impl DownloadError {
+    #[must_use]
+    pub fn interruption(&self) -> Option<Signal> {
+        match self {
+            Self::Cancelled(signal) => Some(*signal),
+            Self::Cleanup { original, .. } => original.interruption(),
+            Self::InvalidBase
+            | Self::InvalidAsset
+            | Self::Io(_)
+            | Self::TransferFailed(_)
+            | Self::TooLarge
+            | Self::InvalidLatest
+            | Self::DigestMismatch => None,
+        }
+    }
+}
+
+fn check_cancel(cancellation: Option<&Cancellation>) -> Result<(), DownloadError> {
+    cancellation
+        .and_then(Cancellation::signal)
+        .map_or(Ok(()), |signal| Err(DownloadError::Cancelled(signal)))
 }
 
 /// A validated HTTPS release directory or an absolute filesystem mirror.
@@ -107,18 +141,24 @@ pub fn fetch_verified(
     destination: &Path,
     expected: &Sha256,
     mode: u32,
+    cancellation: Option<&Cancellation>,
 ) -> Result<(), DownloadError> {
     validate_basename(asset).map_err(|_| DownloadError::InvalidAsset)?;
+    check_cancel(cancellation)?;
     let mut output = create_exclusive(destination, mode)?;
     let outcome = match &base.0 {
-        Source::Https(base) => curl_read(&format!("{base}/{asset}"), Request::Asset, |input| {
-            Ok(copy_and_hash(input, &mut output)?)
-        }),
+        Source::Https(base) => curl_read(
+            &format!("{base}/{asset}"),
+            Request::Asset,
+            cancellation,
+            |input| Ok(copy_and_hash(input, &mut output)?),
+        ),
         Source::Local(base) => open_regular(&base.join(asset))
             .and_then(|mut source| copy_and_hash(&mut source, &mut output))
             .map_err(DownloadError::Io),
     }
     .and_then(|observed| {
+        check_cancel(cancellation)?;
         if &observed != expected {
             return Err(DownloadError::DigestMismatch);
         }
@@ -143,15 +183,24 @@ pub fn fetch_verified(
 ///
 /// # Errors
 /// Returns an error for an invalid URL, oversize response, or transfer failure.
-pub fn read_https(url: &str, limit: usize) -> Result<Vec<u8>, DownloadError> {
-    curl_read(url, Request::Asset, |stream| read_bounded(stream, limit))
+pub fn read_https(
+    url: &str,
+    limit: usize,
+    cancellation: Option<&Cancellation>,
+) -> Result<Vec<u8>, DownloadError> {
+    curl_read(url, Request::Asset, cancellation, |stream| {
+        read_bounded(stream, limit)
+    })
 }
 
 /// Resolves the latest stable version from the publisher's GitHub redirect.
 ///
 /// # Errors
 /// Returns an error if the request, reply size, or exact redirect destination is invalid.
-pub fn latest_version(repository: &Repository) -> Result<Version, DownloadError> {
+pub fn latest_version(
+    repository: &Repository,
+    cancellation: Option<&Cancellation>,
+) -> Result<Version, DownloadError> {
     repository
         .validate()
         .map_err(|_| DownloadError::InvalidBase)?;
@@ -159,9 +208,12 @@ pub fn latest_version(repository: &Repository) -> Result<Version, DownloadError>
         "https://github.com/{}/{}/releases",
         repository.owner, repository.name
     );
-    let headers = curl_read(&format!("{releases}/latest"), Request::Latest, |stream| {
-        read_bounded(stream, MAX_LATEST_HEADERS_BYTES)
-    })?;
+    let headers = curl_read(
+        &format!("{releases}/latest"),
+        Request::Latest,
+        cancellation,
+        |stream| read_bounded(stream, MAX_LATEST_HEADERS_BYTES),
+    )?;
     parse_latest(&headers, &releases)
 }
 
@@ -271,9 +323,11 @@ fn curl_command(executable: &OsStr, url: &str, request: Request) -> Command {
 fn curl_read<T>(
     url: &str,
     request: Request,
+    cancellation: Option<&Cancellation>,
     consume: impl FnOnce(&mut dyn Read) -> Result<T, DownloadError>,
 ) -> Result<T, DownloadError> {
     validate_https(url)?;
+    check_cancel(cancellation)?;
     #[cfg(windows)]
     let executable = curl_executable()?;
     #[cfg(windows)]
@@ -281,26 +335,59 @@ fn curl_read<T>(
     #[cfg(not(windows))]
     let executable = OsStr::new("curl");
     let mut child = curl_command(executable, url, request).spawn()?;
-    let result = child.stdout.take().map_or_else(
-        || Err(io::Error::other("curl stdout is unavailable").into()),
-        |mut stdout| consume(&mut stdout),
-    );
-    match result {
-        Ok(value) => {
-            let status = child.wait()?;
-            if !status.success() {
-                return Err(DownloadError::TransferFailed(status.code()));
-            }
+    let result = match (child.stdout.take(), cancellation) {
+        (Some(stdout), Some(cancellation)) => consume(&mut pipe::Output {
+            stdout,
+            cancellation,
+        }),
+        (Some(mut stdout), None) => consume(&mut stdout),
+        (None, _) => Err(io::Error::other("curl stdout is unavailable").into()),
+    };
+    let result = check_cancel(cancellation).and(result).and_then(|value| {
+        let status = wait_for_transfer(&mut child, cancellation)?;
+        check_cancel(cancellation)?;
+        if status.success() {
             Ok(value)
+        } else {
+            Err(DownloadError::TransferFailed(status.code()))
         }
-        Err(error) => {
-            // A bounded read or disk error may stop consuming the pipe early.
-            // Reap the child even when it already exited when the pipe closed.
-            let _ = child.kill();
-            child.wait()?;
-            Err(error)
-        }
+    });
+    match result {
+        Ok(value) => Ok(value),
+        Err(original) => match stop_transfer(&mut child) {
+            Ok(()) => Err(original),
+            Err(cleanup) => Err(DownloadError::Cleanup {
+                original: Box::new(original),
+                cleanup,
+            }),
+        },
     }
+}
+
+fn wait_for_transfer(
+    child: &mut Child,
+    cancellation: Option<&Cancellation>,
+) -> Result<ExitStatus, DownloadError> {
+    if cancellation.is_none() {
+        return Ok(child.wait()?);
+    }
+    loop {
+        check_cancel(cancellation)?;
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(CANCELLATION_INTERVAL);
+    }
+}
+
+fn stop_transfer(child: &mut Child) -> io::Result<()> {
+    if let Err(error) = child.kill()
+        && child.try_wait()?.is_none()
+    {
+        return Err(error);
+    }
+    child.wait()?;
+    Ok(())
 }
 
 fn read_bounded(stream: &mut dyn Read, limit: usize) -> Result<Vec<u8>, DownloadError> {

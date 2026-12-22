@@ -9,6 +9,7 @@ FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e38176
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu
 FROM amazonlinux:2023@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586 AS amazon
 FROM python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS python
+FROM python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS python-debian
 
 FROM alpine AS alpine-gcompat
 RUN apk add --no-cache gcompat=1.1.0-r5 \
@@ -58,3 +59,12 @@ RUN cmake -S libs/libpcache -B libs/libpcache/build \
     && cmake -S lazyfs -B lazyfs/build -DCMAKE_BUILD_TYPE=Release -DLAZYFS_BUILD_TESTS=OFF \
     && cmake --build lazyfs/build --parallel 2
 ENV LD_LIBRARY_PATH=/opt/lazyfs/libs/libpcache/build
+
+FROM lazyfs AS lazyfs-matrix
+COPY --from=python-debian /usr/local/ /usr/local/
+# Directory sync is proposed in upstream PR 23. Remove this patch once the
+# pinned upstream accepts the matrix's directory sync and no-replace controls.
+COPY .github/qualification/lazyfs-qualification.patch /tmp/lazyfs-qualification.patch
+RUN git apply --check /tmp/lazyfs-qualification.patch \
+    && git apply /tmp/lazyfs-qualification.patch \
+    && cmake --build lazyfs/build --parallel 2

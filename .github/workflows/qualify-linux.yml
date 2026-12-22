@@ -224,6 +224,16 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/tests/lazyfs.sh,target=/qualification/lazyfs.sh,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
             --entrypoint /bin/sh tectrun-qualification-lazyfs /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
+      - name: Recover every journal cut after LazyFS cache loss
+        run: |
+          docker build --target lazyfs-matrix -t tectrun-qualification-lazyfs-matrix -f .github/qualification/Dockerfile .
+          docker run --rm --network none --ulimit core=0 \
+            --cap-add SYS_ADMIN --device /dev/fuse --security-opt apparmor=unconfined \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
+            --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/artifacts \
+            --env TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault --workdir /source \
+            --entrypoint /bin/sh tectrun-qualification-lazyfs-matrix tests/lazyfs.sh --matrix
       - name: Recover every journal cut from an ext4 storage image
         run: |
           sudo apt-get update

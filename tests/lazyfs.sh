@@ -4,14 +4,16 @@
 
 set -eu
 test_name=transaction::lazyfs_tests::lazyfs_drops_unsynced_journal_data_and_preserves_a_durable_frame
-test_listing=$("$1" --list --exact "$test_name")
-case "$test_listing" in
-"$test_name: test"*) ;;
-*)
-	printf '%s\n' 'The supplied executable is missing the LazyFS qualification test.' >&2
-	exit 1
-	;;
-esac
+if [ "$1" != --matrix ]; then
+	test_listing=$("$1" --list --exact "$test_name")
+	case "$test_listing" in
+	"$test_name: test"*) ;;
+	*)
+		printf '%s\n' 'The supplied executable is missing the LazyFS qualification test.' >&2
+		exit 1
+		;;
+	esac
+fi
 
 work=$(mktemp -d)
 mount="$work/mount"
@@ -44,7 +46,7 @@ logfile=""
 EOF
 
 /opt/lazyfs/lazyfs/build/lazyfs "$mount" --config-path "$work/config.toml" \
-    -o modules=subdir -o "subdir=$backing" -f >"$work/log" 2>&1 &
+	-o modules=subdir -o "subdir=$backing" -f >"$work/log" 2>&1 &
 process=$!
 if ! timeout 15 sh -c '
     while kill -0 "$1" 2>/dev/null; do
@@ -61,4 +63,8 @@ fi
 
 export TECTRUN_LAZYFS_MOUNT="$mount" TECTRUN_LAZYFS_BACKING="$backing"
 export TECTRUN_LAZYFS_FAULTS="$work/faults" TECTRUN_LAZYFS_COMPLETED="$work/completed"
-"$1" --exact "$test_name" --nocapture
+if [ "$1" = --matrix ]; then
+	python -m tests.model.lazyfs
+else
+	"$1" --exact "$test_name" --nocapture
+fi

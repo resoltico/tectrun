@@ -127,9 +127,9 @@ The [reference model](tests/model/reference.py) computes expected installation o
 
 The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=SEQ:after` for exact row boundaries. Native recovery tests abort the actual process, then observe whether it rolls back or finishes cleanup. The process-kill tests also interrupt a blocked version probe before activation. These cases prove the specified process behavior while the filesystem continues running. The release-binary gate rejects the fault string, using the feature build as a negative control. The separate PATH rollback mutant must produce the specific comparison failure, while the normal fault engine must pass the same scenario. [Fault-feature gate](tests/gates/fault-feature.sh) · [Mutation control](tests/model/mutation.py)
 
-### LazyFS journal-data check
+### LazyFS journal-data check and recovery matrix
 
-The pinned [LazyFS image](.github/qualification/Dockerfile) tests the journal data boundary with a real FUSE mount. The harness verifies the test executable, waits for the mount and fault FIFOs, and fails if the mount never becomes available. It drops unsynced data and checks that a frame written through the engine’s durable row routine survives. The pinned LazyFS rename implementation refuses `RENAME_NOREPLACE` at a vacant destination. The lane checks that limitation and runs the full storage-loss matrix separately on ext4. [LazyFS harness](tests/lazyfs.sh) · [LazyFS rename implementation](https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680)
+The unmodified pinned LazyFS image checks that a frame written by the engine's durable row routine survives a cache clear and that an unsynced frame disappears. That revision rejects `RENAME_NOREPLACE` at a vacant destination and lacks a directory sync handler. The derived test image forwards atomic no-replace and directory sync to its backing filesystem. On that image the model runs every before and after journal cut, clears cached data and compares recovery with the independent oracle. The matrix rejects an occupied destination and checks that synced bytes survive a rename and cache clear. The ext4 matrix below separately tests the loss of unsynced directory updates. [LazyFS harness](tests/lazyfs.sh) · [Test-image patch](.github/qualification/lazyfs-qualification.patch) · [Upstream directory sync proposal](https://github.com/dsrhaslab/lazyfs/pull/23)
 
 On a disposable Linux Docker host with the native Linux test output from above, expose the FUSE character device. Load the `fuse` module if needed on that host and confirm the device before starting. The container runs with networking disabled.
 
@@ -141,6 +141,13 @@ docker run --rm --network none --cap-add SYS_ADMIN --device /dev/fuse \\
     -v "$PWD/tests/lazyfs.sh:/qualification/lazyfs.sh:ro" \\
     -v "$out:/artifacts:ro" --entrypoint /bin/sh tectrun-qualification-lazyfs \\
     /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
+
+docker build --target lazyfs-matrix -t tectrun-qualification-lazyfs-matrix -f .github/qualification/Dockerfile .
+docker run --rm --network none --ulimit core=0 --cap-add SYS_ADMIN --device /dev/fuse \\
+    --security-opt apparmor=unconfined -v "$PWD:/source:ro" -v "$out:/artifacts:ro" \\
+    -e PYTHONDONTWRITEBYTECODE=1 -e TECTRUN_TEST_BIN_DIR=/artifacts \\
+    -e TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault -w /source \\
+    --entrypoint /bin/sh tectrun-qualification-lazyfs-matrix tests/lazyfs.sh --matrix
 ```
 
 ### Ext4 storage-loss matrix
@@ -150,6 +157,8 @@ The Linux storage-loss job runs every before and after journal cut from the inde
 For a local run, use a disposable Linux VM with an unused NBD device, ext4 and the pinned Python. The hosted job installs `nbdkit`, `nbd-client` and `e2fsprogs` from the runner's distribution and runs the harness in a private mount namespace. Use that job's command with the native regular and fault engines from the Linux build above. [Linux storage-loss job](.github/workflows/qualify-linux.yml)
 
 This tests ext4 recovery with a stable device identity and a storage cache that honors flushes. Windows file flushes and write-through moves need separate runtime qualification, and ordinary-user Win32 APIs do not offer the same parent-directory fsync contract. [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) · [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-movefileexw)
+
+To check device renumbering, use the same disposable VM and two unused NBD devices. Replace `-m tests.model.durability /dev/nbd0` in the workflow command with `-m tests.model.device_identity /dev/nbd0 /dev/nbd1`. The diagnostic checks the same image and inode after an update interrupted both before and after commit. Recovery currently refuses the changed device number. The check confirms the refusal preserves the installation, verifies recovery on the original device, and returns failure while renumbered recovery remains open. [Device-renumbering check](tests/model/device_identity.py)
 
 ## Reproduction and release controls
 

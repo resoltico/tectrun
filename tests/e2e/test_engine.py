@@ -73,6 +73,28 @@ class Portable(_Checks):
             require(release.run(install, home, "uninstall", installed=True, env=env))
             self.uninstalled(release, install)
 
+    def test_a_saved_launcher_cleans_stages_after_terminal_failures(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release")
+            scratch = root / "temp"
+            scratch.mkdir()
+            env = release.environment(root / "home", TMPDIR=str(scratch))
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
+            launcher, staged = _saved_launcher(release, env)
+            foreign_plan = root / "alternate plan"
+            foreign_plan.write_bytes(release.plan_file.read_bytes())
+            for args, code in (
+                (["--unknown-option"], 2),
+                (["--plan-file", str(foreign_plan)], 2),
+                (["--install-dir", "relative", "--no-modify-path"], 1),
+            ):
+                with self.subTest(args=args):
+                    result = run_argv([*launcher, *args], env=env)
+                    require(result, code)
+                    self.assertNotIn(b"--replace-unmanaged", result.stderr)
+                    self.assertEqual(list(staged.iterdir()), [])
+                    self.assertEqual(foreign_plan.read_bytes(), release.plan_file.read_bytes())
+
     def test_b_bad_probe_preserves_previous_release(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"
@@ -225,6 +247,48 @@ class Portable(_Checks):
             require(release.run(install, home, "--uninstall", installed=True))
             self.uninstalled(release, install)
             self.assertEqual(backups[0].read_bytes(), original)
+
+    def test_h_saved_launcher_replacement_command_uses_the_retained_stage(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release")
+            scratch, install = root / "temp", root / "bin ' with spaces"
+            scratch.mkdir()
+            install.mkdir()
+            original = install / release.exe
+            original.write_bytes(b"independent executable")
+            original.chmod(0o755)
+            env = release.environment(root / "home", TMPDIR=str(scratch))
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
+            (release.bundle / release.asset).write_bytes(release.archive.read_bytes())
+            launcher, staged = _saved_launcher(release, env)
+            refused = run_argv([*launcher, "--install-dir", str(install), "--no-modify-path"], env=env)
+            self.refusal(refused, b"Existing executable has no installation record")
+            self.assertEqual(original.read_bytes(), b"independent executable")
+            directories = list(staged.iterdir())
+            self.assertEqual(len(directories), 1)
+            stage = directories[0]
+            engine = stage / ("engine.exe" if sys.platform == "win32" else "engine")
+            plan = stage / "plan"
+            self.assertEqual(engine.read_bytes(), release.engine.read_bytes())
+            self.assertEqual(plan.read_bytes(), release.plan_file.read_bytes())
+            self.assertEqual({entry.name for entry in stage.iterdir()}, {engine.name, plan.name})
+            commands = [
+                line
+                for line in refused.stderr.decode("utf-8").splitlines()
+                if "--plan-file" in line and "--replace-unmanaged" in line
+            ]
+            self.assertEqual(len(commands), 1, refused.stderr)
+            command = commands[0]
+            if sys.platform == "win32":
+                require(run_argv([*launcher[:4], "-Command", f"{command}; exit $LASTEXITCODE"], env=env))
+                self.assertIn(str(stage).encode(), refused.stderr)
+            else:
+                self.assertEqual(shlex.split(command)[0], f"TECTRUN_BOOTSTRAP_DIR={stage}")
+                require(run_argv(["/bin/sh", "-c", command], env=env))
+                self.assertEqual(list(staged.iterdir()), [])
+            self.active(release, install)
+            backups = list(root.glob(f".{release.command}-unmanaged-*"))
+            self.assertEqual([path.read_bytes() for path in backups], [b"independent executable"])
 
     def test_i_line_break_and_relative_destinations_are_refused(self) -> None:
         with workspace() as root:
@@ -390,6 +454,22 @@ class Portable(_Checks):
                 )
             )
             self.active(release, install)
+
+
+def _saved_launcher(release: Release, env: dict[str, str]) -> tuple[list[str], Path]:
+    if sys.platform != "win32":
+        return ["/bin/sh", str(release.bundle / "install.sh")], Path(env["TMPDIR"])
+    scratch = Path(env["LOCALAPPDATA"]) / "Temp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return [
+        str(powershell),
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(release.bundle / "install.ps1"),
+    ], scratch
 
 
 def _transport(root: Path) -> Path:
@@ -805,11 +885,22 @@ class Unix(_Checks):
             home, install = root / "home", root / "bin ' space"
             release = prepare(root / "release")
             env = _remote_environment(root, release, home)
+            (release.bundle / release.asset).write_bytes(release.archive.read_bytes())
+            env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
             install.mkdir()
             unmanaged = install / release.exe
             unmanaged.write_bytes(b"independent executable")
             unmanaged.chmod(0o755)
-            failed = release.run(install, home, "--quick", "--no-modify-path", env=env)
+            failed = run_argv(
+                [
+                    "/bin/sh",
+                    release.bundle / "quick-install.sh",
+                    "--install-dir",
+                    install,
+                    "--no-modify-path",
+                ],
+                env=env,
+            )
             self.refusal(failed, b"Existing executable has no installation record")
             self.assertEqual(unmanaged.read_bytes(), b"independent executable")
             stages = list((root / "temp").iterdir())

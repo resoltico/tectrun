@@ -128,22 +128,24 @@ pub fn inject_fault(sequence: usize, after: bool) {
 #[cfg(not(feature = "fault-injection"))]
 pub fn inject_fault(_sequence: usize, _after: bool) {}
 
-/// Remove the two files owned by an exec-based launcher after the engine
-/// confirms completion. Ignore launcher metadata inherited by a child engine.
+/// Identify the private directory of an exec-based launcher. A plan argument
+/// limits recognition to that exact plan when preparing a retry.
 ///
 /// # Errors
 ///
-/// Propagates failure to inspect or remove a confirmed private launch directory.
+/// Propagates inspection errors for a recognized launch directory.
 #[cfg(unix)]
-pub fn clean_bootstrap(executable: &Path, plan: &Path) -> io::Result<()> {
+pub fn bootstrap_directory(executable: &Path, plan: Option<&Path>) -> io::Result<Option<PathBuf>> {
     use crate::fs;
     use std::os::unix::fs::MetadataExt;
 
     let Some(directory) = variable("TECTRUN_BOOTSTRAP_DIR").map(PathBuf::from) else {
-        return Ok(());
+        return Ok(None);
     };
-    if plan != directory.join("plan") {
-        return Ok(());
+    if plan.is_some_and(|plan| plan != directory.join("plan"))
+        || executable.file_name() != Some(std::ffi::OsStr::new("engine"))
+    {
+        return Ok(None);
     }
     let recognized = directory
         .file_name()
@@ -152,33 +154,112 @@ pub fn clean_bootstrap(executable: &Path, plan: &Path) -> io::Result<()> {
         .is_some_and(|suffix| {
             suffix.len() == 10 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
         });
-    let metadata = fs::symlink_metadata(&directory)?;
+    if !recognized {
+        return Ok(None);
+    }
+    let metadata = match fs::symlink_metadata(&directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
     // SAFETY: geteuid has no inputs or memory effects.
-    if !recognized
-        || !metadata.is_dir()
+    if !metadata.is_dir()
         || fs::is_alias(&metadata)
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.mode() & 0o077 != 0
     {
-        return Ok(());
+        return Ok(None);
+    }
+    if std::fs::canonicalize(&directory)?
+        != std::fs::canonicalize(executable)?
+            .parent()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?
+    {
+        return Ok(None);
     }
     let binary = directory.join("engine");
+    let plan = directory.join("plan");
     if std::fs::canonicalize(&binary)? != std::fs::canonicalize(executable)?
         || fs::is_alias(&fs::symlink_metadata(&binary)?)
-        || fs::is_alias(&fs::symlink_metadata(plan)?)
+        || fs::is_alias(&fs::symlink_metadata(&plan)?)
     {
-        return Ok(());
+        return Ok(None);
     }
-    for entry in fs::read_dir(&directory)? {
+    Ok(Some(directory))
+}
+
+/// Remove a recognized Unix launch directory, preserving unfamiliar entries.
+///
+/// # Errors
+///
+/// Reports an unexpected entry or a failure to remove the directory.
+#[cfg(unix)]
+pub fn clean_bootstrap(directory: &Path) -> io::Result<()> {
+    use crate::fs;
+
+    for entry in fs::read_dir(directory)? {
         if !matches!(entry?.file_name().to_str(), Some("engine" | "plan")) {
             return Err(io::Error::other(
                 "The private bootstrap directory contains an unexpected entry.",
             ));
         }
     }
-    fs::remove_file(plan)?;
-    fs::remove_file(&binary)?;
-    fs::remove_dir(&directory)
+    fs::remove_file(&directory.join("plan"))?;
+    fs::remove_file(&directory.join("engine"))?;
+    fs::remove_dir(directory)
+}
+
+/// Record an explicitly offered retry for the Windows launcher that owns this
+/// process's staged engine and plan.
+///
+/// # Errors
+///
+/// Reports failure to inspect the verified stage or publish the retry marker.
+#[cfg(windows)]
+pub fn mark_bootstrap_retry(executable: &Path, plan: &Path) -> io::Result<Option<PathBuf>> {
+    use crate::fs;
+    use std::ffi::OsStr;
+
+    let Some(directory) = plan.parent().filter(|directory| {
+        directory
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|name| name.strip_prefix("tectrun-"))
+            .is_some_and(|nonce| {
+                nonce.len() == 32 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    }) else {
+        return Ok(None);
+    };
+    if plan.file_name() != Some(OsStr::new("plan"))
+        || executable.file_name() != Some(OsStr::new("engine.exe"))
+    {
+        return Ok(None);
+    }
+    let Some(local) = variable("LOCALAPPDATA").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let home_temp = local.join("Temp");
+    let Some(parent) = directory.parent() else {
+        return Ok(None);
+    };
+    if std::fs::canonicalize(parent)? != std::fs::canonicalize(home_temp)?
+        || std::fs::canonicalize(&directory.join("engine.exe"))?
+            != std::fs::canonicalize(executable)?
+        || fs::is_alias(&fs::symlink_metadata(directory)?)
+        || fs::is_alias(&fs::symlink_metadata(plan)?)
+    {
+        return Ok(None);
+    }
+    let marker = directory.join("retain");
+    match fs::write_exclusive(&marker, b"", 0o600) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            fs::read_regular(&marker, 0)?;
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(Some(directory.to_path_buf()))
 }
 
 /// Represents a native path without a lossy Unicode conversion.

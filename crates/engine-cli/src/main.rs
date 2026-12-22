@@ -39,15 +39,68 @@ use tectrun_record::record::Record;
 
 fn main() -> ExitCode {
     let mut presentation = Presentation::new();
-    let result = cli::parse(session::arguments())
-        .map_err(Failure::Usage)
-        .and_then(|arguments| run(&arguments, &mut presentation));
+    let arguments = cli::parse(session::arguments()).map_err(Failure::Usage);
+    #[cfg(unix)]
+    let operation = arguments.as_ref().is_ok_and(|arguments| !arguments.help);
+    #[cfg(unix)]
+    let mut retain_bootstrap = false;
+    let result = arguments.and_then(|arguments| {
+        run(
+            &arguments,
+            &mut presentation,
+            #[cfg(unix)]
+            &mut retain_bootstrap,
+        )
+    });
+    #[cfg(unix)]
+    let result = if retain_bootstrap {
+        result
+    } else {
+        finish_bootstrap(result, operation, &presentation)
+    };
     result
         .map_or_else(|failure| presentation.finish(failure), Status::Operation)
         .code()
 }
 
-fn run(args: &Arguments, presentation: &mut Presentation) -> Result<Outcome, Failure> {
+#[cfg(unix)]
+fn finish_bootstrap(
+    result: Result<Outcome, Failure>,
+    operation: bool,
+    presentation: &Presentation,
+) -> Result<Outcome, Failure> {
+    if session::variable("TECTRUN_BOOTSTRAP_DIR").is_none() {
+        return result;
+    }
+    let directory = session::executable()
+        .and_then(|executable| session::bootstrap_directory(&executable, None));
+    let cleanup = match directory {
+        Ok(Some(path)) => session::clean_bootstrap(&path).inspect_err(|_| {
+            let _ = presentation.diagnostic(Message::TemporaryFilesRetained {
+                path: &display(&path),
+            });
+        }),
+        Ok(None) => return result,
+        Err(error) => Err(error),
+    };
+    match (result, cleanup) {
+        (Ok(Outcome::Completed | Outcome::CommittedCleanupIncomplete), Err(error)) if operation => {
+            Err(Failure::Cleanup(error.to_string()))
+        }
+        (Ok(Outcome::Completed), Err(error)) => Err(error.into()),
+        (result, Err(error)) => {
+            let _ = presentation.finish(error.into());
+            result
+        }
+        (result, Ok(())) => result,
+    }
+}
+
+fn run(
+    args: &Arguments,
+    presentation: &mut Presentation,
+    #[cfg(unix)] retain_bootstrap: &mut bool,
+) -> Result<Outcome, Failure> {
     if args.help && args.plan_file.is_none() && args.action == Action::Install {
         presentation.result(Message::InstallerHelp {
             product_name: "Tectrun",
@@ -63,28 +116,19 @@ fn run(args: &Arguments, presentation: &mut Presentation) -> Result<Outcome, Fai
             presentation.result(Message::InstallerHelp {
                 product_name: &plan.product.name,
             })?;
-            #[cfg(unix)]
-            session::clean_bootstrap(&executable, path)?;
             return Ok(Outcome::Completed);
         }
         let cancellation = Cancellation::install()?;
-        let result = with_plan(
+        return with_plan(
             args,
             &plan,
             platform,
             &executable,
             &cancellation,
             presentation,
+            #[cfg(unix)]
+            retain_bootstrap,
         );
-        #[cfg(unix)]
-        if matches!(
-            result,
-            Ok(Outcome::Completed | Outcome::CommittedCleanupIncomplete)
-        ) {
-            session::clean_bootstrap(&executable, path)
-                .map_err(|error| Failure::Cleanup(error.to_string()))?;
-        }
-        return result;
     }
     if args.action == Action::Install {
         return Err(Failure::Usage(Grammar::PlanRequired));
@@ -151,6 +195,7 @@ fn with_plan(
     executable: &Path,
     cancellation: &Cancellation,
     presentation: &Presentation,
+    #[cfg(unix)] retain_bootstrap: &mut bool,
 ) -> Result<Outcome, Failure> {
     let options = installation_options(
         args,
@@ -238,8 +283,30 @@ fn with_plan(
             if let Some(language) = &args.language {
                 original.push(format!("--language={language}").into())
             }
+            let command = shell_command(platform.os, executable, &original);
+            #[cfg(unix)]
+            let (command, keep) = match session::bootstrap_directory(executable, Some(plan_file))? {
+                Some(directory) => (
+                    format!(
+                        "TECTRUN_BOOTSTRAP_DIR={} {command}",
+                        shell_word(platform.os, directory.as_os_str())
+                    ),
+                    true,
+                ),
+                None => (command, false),
+            };
+            #[cfg(windows)]
+            if let Some(directory) = session::mark_bootstrap_retry(executable, plan_file)? {
+                presentation.diagnostic(Message::TemporaryFilesRetained {
+                    path: &display(&directory),
+                })?;
+            }
             presentation.diagnostic(Message::ReplacementCommand)?;
-            presentation.command(&shell_command(platform.os, executable, &original))?;
+            presentation.command(&command)?;
+            #[cfg(unix)]
+            {
+                *retain_bootstrap = keep;
+            }
         }
     }
     result

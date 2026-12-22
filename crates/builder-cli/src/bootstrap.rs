@@ -146,7 +146,27 @@ fn words(kind: BootstrapKind) -> Result<String, Error> {
             "missing_digest",
             &Message::BootstrapMissingDigestTool.render(Language::En),
         )?;
+        write_word(
+            &mut table,
+            kind,
+            "missing_utility",
+            &Message::BootstrapMissingUtility { tool: "@" }.render(Language::En),
+        )?;
     }
+    if kind == BootstrapKind::PowerShell {
+        write_word(
+            &mut table,
+            kind,
+            "retained_stage",
+            &Message::BootstrapRetainedStage { path: "@" }.render(Language::En),
+        )?;
+    }
+    write_word(
+        &mut table,
+        kind,
+        "cleanup_failed",
+        &Message::BootstrapCleanupFailed.render(Language::En),
+    )?;
     Ok(table)
 }
 

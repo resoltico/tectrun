@@ -29,14 +29,19 @@ Scenario = Literal[
     "retain",
     "broken",
     "rosetta",
+    "rosetta-missing-utility",
+    "intel",
+    "missing-utility",
     "constrained",
     "allsigned",
     "fallback",
+    "fallback-existing",
     "fallback-refused",
     "relative-temp",
     "newline-temp",
     "native-bytes",
     "transfer-cancelled",
+    "transfer-foreign-entry",
 ]
 ROOT = Path(__file__).resolve().parents[2]
 CASE_TABLE = ROOT / "tests/cases/bootstrap.toml"
@@ -63,6 +68,7 @@ class Case(TypedDict, closed=True):
     quick: NotRequired[bool]
     diagnostic: NotRequired[str]
     arguments: NotRequired[list[str]]
+    utilities: NotRequired[list[str]]
 
 
 class Table(TypedDict, closed=True):
@@ -70,6 +76,25 @@ class Table(TypedDict, closed=True):
 
     arguments: list[str]
     cases: list[Case]
+
+
+def _restrict_utilities(work: Path, environment: dict[str, str], utilities: Sequence[str]) -> None:
+    path = work / "restricted tools"
+    path.mkdir()
+    native = os.uname()
+    for utility in utilities:
+        if utility == "sysctl-if-needed" and (native.sysname, native.machine) != ("Darwin", "x86_64"):
+            continue
+        name = "sysctl" if utility == "sysctl-if-needed" else utility
+        candidates = ("sha256sum", "shasum", "openssl") if name == "sha256" else (name,)
+        for candidate in candidates:
+            if (tool := shutil.which(candidate, path=environment.get("PATH"))) is not None:
+                (path / candidate).symlink_to(Path(tool).resolve())
+                break
+        else:
+            message = f"No available fixture utility for {utility}."
+            raise AssertionError(message)
+    environment["PATH"] = str(path)
 
 
 def load_table() -> Table:
@@ -167,18 +192,20 @@ def _invoke_powershell(
 
 
 def _sh_platform_fixture(work: Path, environment: dict[str, str], scenario: Scenario) -> None:
-    if scenario not in {"unsupported", "rosetta"}:
+    if scenario not in {"unsupported", "rosetta", "rosetta-missing-utility", "intel"}:
         return
     tools = work / "platform tools"
     tools.mkdir()
     uname = tools / "uname"
-    os_value, architecture = ("Darwin", "x86_64") if scenario == "rosetta" else ("TectrunUnknown", "x86_64")
+    os_value = "TectrunUnknown" if scenario == "unsupported" else "Darwin"
     uname.write_text(
-        f"#!/bin/sh\ncase $1 in -s) echo {os_value} ;; -m) echo {architecture} ;; esac\n", encoding="ascii"
+        f"#!/bin/sh\ncase $1 in -s) echo {os_value} ;; -m) echo x86_64 ;; esac\n", encoding="ascii"
     )
     uname.chmod(0o700)
     sysctl = tools / "sysctl"
-    sysctl.write_text("#!/bin/sh\nprintf '%s\\n' 1\n", encoding="ascii")
+    sysctl.write_text(
+        "#!/bin/sh\nexit 1\n" if scenario == "intel" else "#!/bin/sh\nprintf '%s\\n' 1\n", encoding="ascii"
+    )
     sysctl.chmod(0o700)
     environment["PATH"] = str(tools) + os.pathsep + environment.get("PATH", os.defpath)
 
@@ -214,7 +241,13 @@ class BootstrapTests(unittest.TestCase):
         cls.release = fixture.prepare(root, standins=dict.fromkeys(PLATFORMS, spy))
 
     def _engine(self, scenario: Scenario) -> Path:
-        os_key, arch = ("macos", "aarch64") if scenario == "rosetta" else fixture.host_platform()
+        match scenario:
+            case "rosetta":
+                os_key, arch = "macos", "aarch64"
+            case "intel":
+                os_key, arch = "macos", "x86_64"
+            case _:
+                os_key, arch = fixture.host_platform()
         suffix = ".exe" if os_key == "windows" else ""
         candidates = sorted(self.release.bundle.glob(f"tectrun-engine-*-{os_key}-{arch}{suffix}"))
         self.assertEqual(len(candidates), 1, f"Expected one release engine for {os_key}/{arch}")
@@ -276,6 +309,8 @@ class BootstrapTests(unittest.TestCase):
             scratch = Path(noexec)
             if scenario == "fallback-refused":
                 home = scratch
+            elif scenario == "fallback-existing":
+                (home / ".cache/tectrun").mkdir(parents=True)
         elif scenario == "relative-temp":
             scratch = Path(SCRATCH_NAME)
         elif scenario == "newline-temp":
@@ -309,17 +344,23 @@ class BootstrapTests(unittest.TestCase):
             result = _invoke_powershell(self.command, script, arguments, environment, scenario)
         else:
             _sh_platform_fixture(work, environment, scenario)
+            if (utilities := case.get("utilities")) is not None:
+                _restrict_utilities(work, environment, utilities)
             result = self._invoke_sh(case, script, arguments, environment)
         self.assertEqual(result.returncode, case["exit"], (result.stdout, result.stderr))
         if (diagnostic := case.get("diagnostic")) is not None:
             self.assertIn(diagnostic.encode(), result.stderr)
+        if scenario in {"missing-utility", "rosetta-missing-utility"}:
+            self.assertEqual(list(scratch.iterdir()), [], result.stderr)
         invoked = scenario in {
             "exact",
             "retain",
             "broken",
             "rosetta",
+            "intel",
             "constrained",
             "fallback",
+            "fallback-existing",
             "relative-temp",
             "newline-temp",
             "native-bytes",
@@ -356,7 +397,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertTrue(
                 location_path.with_name("engine.exe" if self.lane == "powershell" else "engine").is_file()
             )
-        if case["scenario"] in {"fallback", "newline-temp"}:
+        if case["scenario"] in {"fallback", "fallback-existing", "newline-temp"}:
             self.assertEqual(location_path.parent.parent, home / ".cache/tectrun")
         if case["scenario"] == "relative-temp":
             self.assertEqual(location_path.parent.parent, home.parent / SCRATCH_NAME)

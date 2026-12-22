@@ -107,6 +107,11 @@
     "english_fallback": true,
     "text": "Could not run the Tectrun engine. Choose an executable temporary directory."
   },
+  "bootstrap-cleanup-failed": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not remove the private launcher directory."
+  },
   "bootstrap-digest-mismatch": {
     "arguments": {},
     "english_fallback": true,
@@ -127,10 +132,24 @@
     "english_fallback": true,
     "text": "Install sha256sum, shasum or openssl to verify the Tectrun engine."
   },
+  "bootstrap-missing-utility": {
+    "arguments": {
+      "tool": "block"
+    },
+    "english_fallback": true,
+    "text": "Make {tool} available on PATH to run the Tectrun launcher."
+  },
   "bootstrap-no-latest": {
     "arguments": {},
     "english_fallback": true,
     "text": "Could not select the latest stable release."
+  },
+  "bootstrap-retained-stage": {
+    "arguments": {
+      "path": "block"
+    },
+    "english_fallback": true,
+    "text": "The installer retained {path}."
   },
   "bootstrap-retry": {
     "arguments": {

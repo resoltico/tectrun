@@ -17,7 +17,7 @@ from . import driver
 
 
 def _cancel_sh_transfer(
-    command: Sequence[str | Path], environment: dict[str, str], work: Path
+    command: Sequence[str | Path], environment: dict[str, str], work: Path, *, foreign_entry: bool
 ) -> CompletedProcess[bytes]:
     environment = {
         key: value
@@ -52,6 +52,9 @@ def _cancel_sh_transfer(
                         else:
                             message = "The launcher did not finish its CONNECT request."
                             raise AssertionError(message)
+                        if foreign_entry:
+                            (directory,) = Path(environment["TMPDIR"]).iterdir()
+                            (directory / "foreign").write_bytes(b"belongs to someone else")
                         launcher.send_signal(signal.SIGTERM)
                         stdout, stderr = launcher.communicate(timeout=fixture.timeout(5))
                         if request.read(1) != b"":
@@ -77,14 +80,27 @@ class BootstrapTests(driver.BootstrapTests):
         arguments: Sequence[str],
         environment: dict[str, str],
     ) -> CompletedProcess[bytes]:
-        if _case["scenario"] != "transfer-cancelled":
+        if _case["scenario"] not in {"transfer-cancelled", "transfer-foreign-entry"}:
             return super()._invoke_sh(_case, script, arguments, environment)
 
         work = script.parent
         del environment[f"{self.release.prefix}_DOWNLOAD_BASE"]
         destination = work / "not-installed"
-        result = _cancel_sh_transfer([*self.command, script, "--install-dir", destination], environment, work)
-        self.assertEqual(list(Path(environment["TMPDIR"]).iterdir()), [], result.stderr)
+        foreign_entry = _case["scenario"] == "transfer-foreign-entry"
+        result = _cancel_sh_transfer(
+            [*self.command, script, "--install-dir", destination],
+            environment,
+            work,
+            foreign_entry=foreign_entry,
+        )
+        entries = list(Path(environment["TMPDIR"]).iterdir())
+        if foreign_entry:
+            (directory,) = entries
+            (foreign,) = directory.iterdir()
+            self.assertEqual(foreign.name, "foreign")
+            self.assertEqual(foreign.read_bytes(), b"belongs to someone else")
+        else:
+            self.assertEqual(entries, [], result.stderr)
         self.assertFalse(destination.exists())
         return result
 

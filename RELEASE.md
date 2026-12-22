@@ -105,7 +105,7 @@ For a supervised product also rehearse failed stop, activation, start and data h
 
 ## POSIX runtime requirements
 
-Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher uses `uname`, `mktemp`, `chmod`, `rm`, `rmdir` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl`. A local mirror uses `cp`. The fallback cache uses `mkdir`, and macOS uses `sysctl` to select the native ARM64 engine under Rosetta. The launcher tests for executable temporary storage. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun`. [Shell launcher](bootstrap/install.sh.in)
+Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and a local mirror needs `cp`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
 
 For the earlier generated installer, see the [v0.2.0 POSIX requirements](https://github.com/resoltico/tectrun/blob/v0.2.0/RELEASE.md#posix-runtime-requirements).
 
@@ -120,6 +120,8 @@ Publish the product's glibc, musl or static target explicitly. The engine reads 
 Quick Install resolves GitHub’s designated Latest release and checks that the redirect belongs to the expected repository and names a stable tag. It reads that release's launcher to obtain the embedded plan, then downloads and verifies the engine for that plan. It retains the verified engine and plan if the child operation cannot be confirmed and prints a retry command. Review the exact published paste block and rehearse it under the intended shell or PowerShell edition before sharing it. Publish exact-tag saved-launcher instructions alongside Quick Install. [Update and Quick Install handoff](crates/engine-cli/src/update.rs) · [Launcher qualification](QUALIFICATION.md#qualification-targets-and-evidence)
 
 On macOS and Linux, SIGTERM stops an in-progress acquisition and returns `143`. Quick Install and installed-engine `update` forward cancellation once the verified engine starts. If cancellation then stops the operation before commit, the parent retains the verified engine and plan for retry. After commit, the verified engine reports the outcome.
+
+The saved launchers clean their verified stage after a confirmed refusal or invalid arguments when the engine offers no retry. If the engine offers a replacement command for an unmanaged executable, it keeps the verified engine and plan so that command can run. After running that command directly on Windows, remove the reported temporary directory once its engine exits.
 
 On Windows the launcher supports Windows PowerShell 5.1 and PowerShell 7. It uses the native argument spelling and the Windows system `curl.exe` for HTTPS. When using a saved script, follow the account’s execution policy. Tectrun publishes Windows binaries without Authenticode signing. On macOS, browser-saved downloads can carry quarantine attributes. Test that saved route separately from a terminal download on each supported macOS version. [Windows curl](https://learn.microsoft.com/en-us/windows/curl/) · [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
 

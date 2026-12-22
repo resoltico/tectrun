@@ -86,22 +86,43 @@ $bootstrapStatus = & {
         $forward = @('--plan-file', $planFile)
         if (@@QUICK@@) { $forward += '--quick' }
         $forward += $args
+        $code = $null
         $process = Invoke-NativeProgram $engine $forward
         $code = $process.ExitCode
-        return $code
     } catch {
         Write-BootstrapError $failure
         return 1
     } finally {
-        if ($work -and (!$verified -or $code -in @(0, 3))) {
-            foreach ($name in @('engine.exe', 'plan')) {
-                Remove-Item -LiteralPath (Join-Path $work $name) -Force -ErrorAction SilentlyContinue
-            }
-            if (!(Get-ChildItem -LiteralPath $work -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-                Remove-Item -LiteralPath $work -Force -Confirm:$false -ErrorAction SilentlyContinue
+        if ($work) {
+            try {
+                $marker = Join-Path $work 'retain'
+                $hasMarker = Test-Path -LiteralPath $marker -PathType Leaf
+                $retry = $code -eq 1 -and $hasMarker
+                $unconfirmed = $code -notin @(0, 1, 2, 3)
+                if ($verified -and ($retry -or $unconfirmed)) {
+                    if ($hasMarker) { Remove-Item -LiteralPath $marker -Force -Confirm:$false }
+                    if ($unconfirmed) { Write-BootstrapError ($retained_stage.Replace('@', $work)) }
+                } else {
+                    foreach ($name in @('engine.exe', 'plan', 'retain')) {
+                        $owned = Join-Path $work $name
+                        if (Test-Path -LiteralPath $owned -PathType Leaf) {
+                            Remove-Item -LiteralPath $owned -Force -Confirm:$false
+                        }
+                    }
+                    if (Get-ChildItem -LiteralPath $work -Force | Select-Object -First 1) {
+                        throw $cleanup_failed
+                    }
+                    Remove-Item -LiteralPath $work -Force -Confirm:$false
+                }
+            } catch {
+                Write-BootstrapError $cleanup_failed
+                if (Test-Path -LiteralPath $work -PathType Container) {
+                    Write-BootstrapError ($retained_stage.Replace('@', $work))
+                }
             }
         }
     }
+    return $code
 } @args
 
 # Running the saved script reports its native status. An evaluated script

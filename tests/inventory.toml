@@ -32,6 +32,7 @@ unix = [
 [e2e]
 all = [
     "tests.e2e.test_engine.Portable.test_a_local_install_and_offline_uninstall",
+    "tests.e2e.test_engine.Portable.test_a_saved_launcher_cleans_stages_after_terminal_failures",
     "tests.e2e.test_engine.Portable.test_b_bad_probe_preserves_previous_release",
     "tests.e2e.test_engine.Portable.test_c_install_reinstall_update_select_older_and_remove",
     "tests.e2e.test_engine.Portable.test_c_two_distinct_products_share_one_directory",
@@ -40,6 +41,7 @@ all = [
     "tests.e2e.test_engine.Portable.test_f_unowned_record_inventory_and_engine_tampering_are_refused",
     "tests.e2e.test_engine.Portable.test_g_bad_digest_and_archive_members_leave_installed_bytes_intact",
     "tests.e2e.test_engine.Portable.test_h_unmanaged_refusal_and_opt_in_preserve_a_backup",
+    "tests.e2e.test_engine.Portable.test_h_saved_launcher_replacement_command_uses_the_retained_stage",
     "tests.e2e.test_engine.Portable.test_i_line_break_and_relative_destinations_are_refused",
     "tests.e2e.test_engine.Portable.test_i_long_native_install_directory",
     "tests.e2e.test_engine.Portable.test_j_saved_bootstrap_excludes_installed_update",
@@ -91,6 +93,11 @@ all = [
     "tests.bootstrap.test_sh.BootstrapTests.test_quick_local",
     "tests.bootstrap.test_sh.BootstrapTests.test_install_cancelled_during_transfer",
     "tests.bootstrap.test_sh.BootstrapTests.test_quick_cancelled_during_transfer",
+    "tests.bootstrap.test_sh.BootstrapTests.test_foreign_scratch_entry_survives_cancellation",
+    "tests.bootstrap.test_sh.BootstrapTests.test_refuses_original_utility_set",
+    "tests.bootstrap.test_sh.BootstrapTests.test_mirror_requires_cp",
+    "tests.bootstrap.test_sh.BootstrapTests.test_darwin_x86_requires_sysctl",
+    "tests.bootstrap.test_sh.BootstrapTests.test_intel_without_arm64_flag",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_corrupt",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_truncated",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_html",
@@ -107,6 +114,8 @@ all = [
 [boot-sh-noexec]
 all = [
     "tests.bootstrap.test_sh_noexec.BootstrapTests.test_fallback_cache",
+    "tests.bootstrap.test_sh_noexec.BootstrapTests.test_fallback_creation_requires_mkdir",
+    "tests.bootstrap.test_sh_noexec.BootstrapTests.test_existing_fallback_needs_no_mkdir",
     "tests.bootstrap.test_sh_noexec.BootstrapTests.test_noexec_both_roots",
     "tests.bootstrap.test_sh_noexec.BootstrapTests.test_latin1_tmpdir",
 ]

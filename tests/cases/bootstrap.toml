@@ -21,6 +21,7 @@ exit = 0
 id = "install_cancelled_during_transfer"
 lanes = ["sh"]
 scenario = "transfer-cancelled"
+utilities = ["printf", "uname", "curl", "mktemp", "chmod", "rm", "rmdir", "sha256", "sysctl-if-needed"]
 exit = 143
 
 [[cases]]
@@ -29,6 +30,44 @@ lanes = ["sh"]
 scenario = "transfer-cancelled"
 quick = true
 exit = 143
+
+[[cases]]
+id = "foreign_scratch_entry_survives_cancellation"
+lanes = ["sh"]
+scenario = "transfer-foreign-entry"
+exit = 143
+diagnostic = "Could not remove the private launcher directory."
+
+[[cases]]
+id = "refuses_original_utility_set"
+lanes = ["sh"]
+scenario = "missing-utility"
+utilities = ["uname", "curl", "mktemp", "chmod", "rm", "sha256"]
+exit = 1
+diagnostic = "available on PATH to run the Tectrun launcher."
+
+[[cases]]
+id = "mirror_requires_cp"
+lanes = ["sh"]
+scenario = "missing-utility"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "sha256", "sysctl-if-needed"]
+exit = 1
+diagnostic = "Make cp available on PATH"
+
+[[cases]]
+id = "darwin_x86_requires_sysctl"
+lanes = ["sh"]
+scenario = "rosetta-missing-utility"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
+exit = 1
+diagnostic = "Make sysctl available on PATH"
+
+[[cases]]
+id = "intel_without_arm64_flag"
+lanes = ["sh"]
+scenario = "intel"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256", "sysctl"]
+exit = 0
 
 [[cases]]
 id = "engine_corrupt"
@@ -109,6 +148,21 @@ exit = 1
 id = "fallback_cache"
 lanes = ["sh-noexec"]
 scenario = "fallback"
+exit = 0
+
+[[cases]]
+id = "fallback_creation_requires_mkdir"
+lanes = ["sh-noexec"]
+scenario = "missing-utility"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
+exit = 1
+diagnostic = "Make mkdir available on PATH"
+
+[[cases]]
+id = "existing_fallback_needs_no_mkdir"
+lanes = ["sh-noexec"]
+scenario = "fallback-existing"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
 exit = 0
 
 [[cases]]

@@ -5,6 +5,7 @@
 
 use std::{
     io,
+    mem::ManuallyDrop,
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use tectrun_core::outcome::Signal;
@@ -24,6 +25,15 @@ pub struct Cancellation {
 }
 
 impl Cancellation {
+    /// Keep cooperative signal handling through CLI teardown and process exit.
+    ///
+    /// # Errors
+    ///
+    /// Propagates handler registration failures.
+    pub fn install_for_process() -> io::Result<ManuallyDrop<Self>> {
+        Self::install().map(ManuallyDrop::new)
+    }
+
     /// # Errors
     ///
     /// Fails if handlers cannot be installed or if this process already owns

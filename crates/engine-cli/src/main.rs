@@ -116,7 +116,7 @@ fn run(
             })?;
             return Ok(Outcome::Completed);
         }
-        let cancellation = Cancellation::install()?;
+        let cancellation = Cancellation::install_for_process()?;
         let result = with_plan(
             args,
             &plan,
@@ -166,7 +166,7 @@ fn run(
         })?;
         return Ok(Outcome::Completed);
     }
-    let cancellation = Cancellation::install()?;
+    let cancellation = Cancellation::install_for_process()?;
     from_installed(
         args,
         platform,

@@ -32,8 +32,6 @@ class PolicyTests(unittest.TestCase):
             for name, directive in (
                 ("fixture.sh", "# shellcheck disable=SC1112"),
                 ("fixture.ps1", "[Diagnostics.CodeAnalysis.SuppressMessage('PSAvoidUsingWriteHost','')]"),
-                ("fixture.rs", "#[allow(clippy::unwrap_used)]"),
-                ("fixture.rs", "#![cfg_attr(debug_assertions, expect(clippy::unwrap_used))]"),
                 ("bootstrap.sh.in", "# shellcheck disable=SC2086"),
             ):
                 script = root / name

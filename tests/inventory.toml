@@ -10,6 +10,7 @@ all = [
     "tests.test_qualification_checks.QualificationChecksTests.test_base_image_pins_refuse_a_different_python_version",
     "tests.test_qualification_checks.QualificationChecksTests.test_dependency_boundary_refuses_an_adapter_in_core",
     "tests.test_qualification_checks.QualificationChecksTests.test_pin_consistency_refuses_a_mismatched_rust_pin",
+    "tests.test_qualification_checks.QualificationChecksTests.test_source_policy_rejects_inline_lint_bypasses",
     "tests.test_tools.ToolSetupTests.test_both_windows_architectures_have_distinct_verified_engine_destinations",
     "tests.test_tools.ToolSetupTests.test_desktop_setup_installs_modules_without_a_core_engine",
     "tests.test_tools.ToolSetupTests.test_digest_refusal_preserves_the_previously_verified_tool",

@@ -2,9 +2,11 @@
 # Copyright 2026 Ervins Strauhmanis
 """Rejection fixtures for the source contract gates."""
 
+import tempfile
 import unittest
 from pathlib import Path
 
+from tests.policy import check_policy
 from tests.qualification_checks import changelog_format, dependency_boundary, image_pins, pin_consistency
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +18,24 @@ def read(name: str) -> str:
 
 
 class QualificationChecksTests(unittest.TestCase):
+    def test_source_policy_rejects_inline_lint_bypasses(self) -> None:
+        controls = [
+            ("fixture.py", "value = 1  # noqa: F841\n"),
+            ("fixture.sh", "# shellcheck disable=SC2086\n"),
+            ("fixture.ps1", "[Diagnostics.CodeAnalysis.SuppressMessage('PSAvoidUsingWriteHost','')]\n"),
+            ("fixture.rs", "#[allow(clippy::unwrap_used)]\n"),
+            ("fixture.rs", read("tests/gates/lint-bypass.rs.txt")),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for name, directive in controls:
+                source = root / name
+                source.write_text(directive, encoding="utf-8")
+                with self.subTest(name=name, directive=directive), self.assertRaisesRegex(
+                    ValueError, "configure lint exceptions|central analyzer settings"
+                ):
+                    check_policy([source], root)
+
     def test_base_image_pins_refuse_a_different_python_version(self) -> None:
         with self.assertRaisesRegex(ValueError, "python container disagrees"):
             image_pins(read("tests/gates/image-pin-broken.txt"), "3.15.3", "1.100.1")

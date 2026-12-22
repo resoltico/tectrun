@@ -79,7 +79,7 @@ The [bootstrap driver](tests/bootstrap/driver.py) accepts `TECTRUN_TEST_BOOT_SH=
 
 ### Linux distribution coverage
 
-The Linux workflow exercises Ubuntu glibc and Alpine musl on both architectures. The stock checks run network-disabled against the pinned Alpine 3.25.1, Fedora 45, Debian 13 slim, Ubuntu 26.04 and Amazon Linux 2023 images. The gate checks ELF program headers and dynamic tags, and it rejects a dynamically linked control. Product executables still require their own platform rehearsal on the oldest supported userspace. [Linux CI](.github/workflows/qualify-linux.yml) · [Product rehearsal](RELEASE.md#rehearse-the-packaged-executable)
+The Linux workflow exercises Ubuntu glibc and Alpine musl on both architectures. The stock checks run network-disabled against pinned Alpine, Alpine with gcompat, Void musl, Fedora, Debian, Ubuntu and Amazon Linux images. A Nix-style chroot checks target selection when the shell's loader lives under `/nix/store` and there is no `/lib` or `/lib64`. The static binary gate checks ELF program headers and dynamic tags, and it rejects a dynamically linked control. Product executables still require their own platform rehearsal on the oldest supported userspace. [Linux CI](.github/workflows/qualify-linux.yml) · [Product rehearsal](RELEASE.md#rehearse-the-packaged-executable)
 
 To build the pinned native Linux test tools and run the Alpine harness on the host's Linux architecture, use Docker and run this from the checkout root. The `true` build option also produces the LazyFS test executable.
 
@@ -129,7 +129,7 @@ The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=S
 
 ### LazyFS journal-data check
 
-The pinned [LazyFS image](.github/qualification/Dockerfile) tests the journal data boundary with a real FUSE mount. The harness verifies the test executable, waits for the mount and fault FIFOs, and fails if the mount never becomes available. It drops unsynced data and checks that a frame written through the engine’s durable row routine survives. The pinned LazyFS rename implementation refuses `RENAME_NOREPLACE` at a vacant destination. The lane checks that limitation and leaves complete transaction recovery to the native-filesystem tests. [LazyFS harness](tests/lazyfs.sh) · [LazyFS rename implementation](https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680)
+The pinned [LazyFS image](.github/qualification/Dockerfile) tests the journal data boundary with a real FUSE mount. The harness verifies the test executable, waits for the mount and fault FIFOs, and fails if the mount never becomes available. It drops unsynced data and checks that a frame written through the engine’s durable row routine survives. The pinned LazyFS rename implementation refuses `RENAME_NOREPLACE` at a vacant destination. The lane checks that limitation and runs the full storage-loss matrix separately on ext4. [LazyFS harness](tests/lazyfs.sh) · [LazyFS rename implementation](https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680)
 
 On a disposable Linux Docker host with the native Linux test output from above, expose the FUSE character device. Load the `fuse` module if needed on that host and confirm the device before starting. The container runs with networking disabled.
 
@@ -143,7 +143,13 @@ docker run --rm --network none --cap-add SYS_ADMIN --device /dev/fuse \\
     /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
 ```
 
-This filesystem experiment covers synced journal data. Native Linux crash tests cover full transactions. Windows file flushes and write-through moves need separate runtime qualification, and ordinary-user Win32 APIs do not offer the same parent-directory fsync contract. [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) · [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
+### Ext4 storage-loss matrix
+
+The Linux storage-loss job runs every before and after journal cut from the independent model on ext4 backed by an nbdkit writeback cache. It kills the storage process before dismount, then reattaches the surviving image to the same block device. The directory-sync control verifies that atomic no-replace rename refuses an occupied destination, that an unsynced rename disappears, and that syncing both parent directories preserves the rename. [Storage-loss harness](tests/model/durability.py) · [nbdkit writeback cache](https://manpages.ubuntu.com/manpages/noble/man1/nbdkit-cache-filter.1.html)
+
+For a local run, use a disposable Linux VM with an unused NBD device, ext4 and the pinned Python. The hosted job installs `nbdkit`, `nbd-client` and `e2fsprogs` from the runner's distribution and runs the harness in a private mount namespace. Use that job's command with the native regular and fault engines from the Linux build above. [Linux storage-loss job](.github/workflows/qualify-linux.yml)
+
+This tests ext4 recovery with a stable device identity and a storage cache that honors flushes. Windows file flushes and write-through moves need separate runtime qualification, and ordinary-user Win32 APIs do not offer the same parent-directory fsync contract. [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) · [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-movefileexw)
 
 ## Reproduction and release controls
 

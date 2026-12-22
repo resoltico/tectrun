@@ -114,16 +114,17 @@ def crash_and_compare(world: Observation, case: Case, row: int, phase: str) -> N
     initial = initial_state(world, case)
     requested = operation(case)
     abort_at(world, requested, row, phase)
-    _recover_and_compare(world, case, initial, requested, (row, phase))
+    recover_and_compare(world, case, initial, requested, (row, phase))
 
 
-def _recover_and_compare(
+def recover_and_compare(
     world: Observation,
     case: Case,
     initial: State,
     requested: Operation,
     point: tuple[int, str],
 ) -> State:
+    """Check the independent model after reopening through the public engine."""
     row, phase = point
     if row == commit_row(case, world.rules) and phase == "after":
         expected = transition(initial, requested, world.rules).state
@@ -162,4 +163,4 @@ def sample(world: Observation, initial: State, requested: Operation, generator: 
     row = generator.randint(1, commit_row(case, world.rules))
     phase = generator.choice(("before", "after"))
     abort_at(world, requested, row, phase)
-    return _recover_and_compare(world, case, initial, requested, (row, phase))
+    return recover_and_compare(world, case, initial, requested, (row, phase))

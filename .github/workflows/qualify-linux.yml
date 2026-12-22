@@ -161,7 +161,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        distribution: [alpine, fedora, debian, ubuntu, amazon]
+        distribution: [alpine, alpine-gcompat, void-musl, fedora, debian, ubuntu, amazon, nix-like]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,18 +175,25 @@ jobs:
       - name: Launch, install, reject the other libc, and uninstall offline
         env:
           DISTRIBUTION: ${{ matrix.distribution }}
-          EXPECTED_LIBC: ${{ matrix.distribution == 'alpine' && 'musl' || 'gnu' }}
+          EXPECTED_LIBC: ${{ contains(fromJSON('["alpine","alpine-gcompat","void-musl"]'), matrix.distribution) && 'musl' || 'gnu' }}
         run: |
           mkdir "$RUNNER_TEMP/qualification"
           tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
           docker build --target "$DISTRIBUTION" -t tectrun-stock -f .github/qualification/Dockerfile .
-          docker run --rm --network none \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/qualification,target=/qualification,readonly" \
-            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
-            --entrypoint /bin/sh tectrun-stock /qualification/stock-smoke.sh /artifacts "$EXPECTED_LIBC"
+          mount_args=(
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/qualification,target=/qualification,readonly"
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly"
+          )
+          if [[ "$DISTRIBUTION" == nix-like ]]; then
+            docker run --rm --network none --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+              "${mount_args[@]}" --entrypoint /bin/sh tectrun-stock /qualification/nix-like-smoke.sh /artifacts
+          else
+            docker run --rm --network none "${mount_args[@]}" \
+              --entrypoint /bin/sh tectrun-stock /qualification/stock-smoke.sh /artifacts "$EXPECTED_LIBC"
+          fi
 
   lazyfs:
-    name: LazyFS durable journal qualification
+    name: Linux storage-loss qualification
     if: ${{ ! inputs.nightly }}
     needs: binaries
     runs-on: ubuntu-24.04
@@ -196,6 +203,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.PACKAGE }}-${{ runner.arch }}
@@ -214,6 +224,21 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/tests/lazyfs.sh,target=/qualification/lazyfs.sh,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
             --entrypoint /bin/sh tectrun-qualification-lazyfs /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
+      - name: Recover every journal cut from an ext4 storage image
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nbdkit nbd-client e2fsprogs
+          dpkg-query -W nbdkit nbd-client e2fsprogs
+          if [[ ! -b /dev/nbd0 ]]; then
+            sudo modprobe nbd nbds_max=1
+            sudo udevadm settle
+          fi
+          test -b /dev/nbd0
+          ulimit -c 0
+          sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
+            "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
+            "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault" \
+            "$(command -v python)" -m tests.model.durability /dev/nbd0
 
   nightly-model:
     name: Native Linux nightly model shard ${{ matrix.shard }}

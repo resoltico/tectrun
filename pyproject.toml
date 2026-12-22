@@ -26,14 +26,10 @@ ignore = [
 allowed-confusables = ["‘", "’", "‚", "‛", "–"] # Intentional display and quoting fixtures.
 
 [tool.ruff.lint.per-file-ignores]
-"tectrun/__main__.py" = ["T201"] # Console adapter.
-"tectrun/publish.py" = ["S403"] # Reviewed native atomic directory rename APIs.
-"tectrun/render.py" = ["S603"] # Argument-vector calls to Git, found on the trusted tool search path.
 "tests/**/test_*.py" = ["D101", "D102", "PT009", "PT027", "S603"] # unittest and native process fixtures.
 "tests/tectrun_fixture.py" = ["S603"] # Argument vectors for the isolated publisher and product fixtures.
 "tests/qualification_checks.py" = ["S603", "S607"] # Cargo and Git queries using fixed argument vectors.
 "tests/model/*.py" = ["S311", "S603", "T201"] # Reproducible seeds, native test arguments and replay diagnostics.
 "tests/bootstrap/driver.py" = ["PT009"] # Shared unittest assertions for the bootstraps.
-"tests/qualify.py" = ["S603", "T201"] # Qualification subprocesses and counts.
 "tests/release_qualification.py" = ["S603", "T201"] # Git and GitHub CLI argument vectors, and status output.
 "tests/tools.py" = ["S202", "S310"] # Fixed HTTPS URLs and verified digests before extracting pinned tool ZIPs.

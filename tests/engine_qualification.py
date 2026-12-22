@@ -13,7 +13,12 @@ from tests.inventory import check_ids, check_result, check_test_bodies
 
 ROOT = Path(__file__).resolve().parents[1]
 _LANES = {
-    "portable": ("tests.test_inventory", "tests.test_qualification_checks", "tests.test_tools"),
+    "portable": (
+        "tests.test_inventory",
+        "tests.test_policy",
+        "tests.test_qualification_checks",
+        "tests.test_tools",
+    ),
     "boot-sh": ("tests.bootstrap.test_sh",),
     "boot-sh-noexec": ("tests.bootstrap.test_sh_noexec",),
     "boot-powershell": ("tests.bootstrap.test_powershell",),

@@ -6,6 +6,8 @@ all = [
     "tests.test_inventory.InventoryTests.test_inventory_rejects_an_early_return",
     "tests.test_inventory.InventoryTests.test_inventory_rejects_missing_extra_and_duplicate_cases",
     "tests.test_inventory.InventoryTests.test_result_rejects_empty_and_skipped_runs",
+    "tests.test_policy.PolicyTests.test_inline_bypasses_and_nested_config_are_rejected",
+    "tests.test_policy.PolicyTests.test_pyw_is_in_the_same_policy_scope",
     "tests.test_qualification_checks.QualificationChecksTests.test_changelog_refuses_out_of_order_headings",
     "tests.test_qualification_checks.QualificationChecksTests.test_base_image_pins_refuse_a_different_python_version",
     "tests.test_qualification_checks.QualificationChecksTests.test_dependency_boundary_refuses_an_adapter_in_core",
@@ -13,7 +15,7 @@ all = [
     "tests.test_qualification_checks.QualificationChecksTests.test_pin_consistency_refuses_a_mismatched_rust_pin",
     "tests.test_qualification_checks.QualificationChecksTests.test_source_policy_rejects_inline_lint_bypasses",
     "tests.test_tools.ToolSetupTests.test_both_windows_architectures_have_distinct_verified_engine_destinations",
-    "tests.test_tools.ToolSetupTests.test_desktop_setup_installs_modules_without_a_core_engine",
+    "tests.test_tools.ToolSetupTests.test_desktop_setup_installs_the_analyzer_without_a_core_engine",
     "tests.test_tools.ToolSetupTests.test_digest_refusal_preserves_the_previously_verified_tool",
     "tests.test_tools.ToolSetupTests.test_refuses_unencrypted_initial_or_redirected_tool_urls",
 ]

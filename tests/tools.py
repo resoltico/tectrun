@@ -39,12 +39,12 @@ def fetch_verified_tool(url: str, expected: str, target: Path) -> None:
 def _install_windows(
     pins: dict[str, Any], destination: Path, archive: Path, arch: str, engine: str | None
 ) -> None:
-    for name in ("Pester", "PSScriptAnalyzer"):
-        version = pins[name]["version"]
-        url = f"https://cdn.powershellgallery.com/packages/{name.lower()}.{version}.nupkg"
-        fetch_verified_tool(url, pins[name]["sha256"], archive)
-        with zipfile.ZipFile(archive) as source:
-            source.extractall(destination / "modules" / name / version)
+    name = "PSScriptAnalyzer"
+    version = pins[name]["version"]
+    url = f"https://cdn.powershellgallery.com/packages/{name.lower()}.{version}.nupkg"
+    fetch_verified_tool(url, pins[name]["sha256"], archive)
+    with zipfile.ZipFile(archive) as source:
+        source.extractall(destination / "modules" / name / version)
     if engine == "desktop":
         return
     runtimes = pins["powershell"]

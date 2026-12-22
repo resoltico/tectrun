@@ -4,7 +4,7 @@ Copyright © 2026 Ervins Strauhmanis. Contributors retain copyright in their con
 
 Tectrun source, templates, tools, tests and documentation are available under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`). See [LICENSE](LICENSE). The license's warranty disclaimer and limitation of liability apply.
 
-The legacy installer files in `posix/` and `powershell/` that carry a PDFConcat notice contain code adapted from PDFConcat, Copyright © 2026 Ervins Strauhmanis, under AGPL-3.0-only. [PDFConcat installer source at revision `b688dbd`](https://github.com/resoltico/pdfconcat/tree/b688dbd9181d82b52c4474573e868ffd6697d5fd/install)
+Earlier releases contained portions of POSIX and PowerShell installer code adapted from PDFConcat, Copyright © 2026 Ervins Strauhmanis, under AGPL-3.0-only. [PDFConcat installer source at revision `b688dbd`](https://github.com/resoltico/pdfconcat/tree/b688dbd9181d82b52c4474573e868ffd6697d5fd/install)
 
 Use the `AGPL-3.0-only` SPDX identifier in maintained source under the project license when the file supports comments. Include applicable copyright notices and retain upstream attribution. First-party documentation and data without headers use this notice.
 

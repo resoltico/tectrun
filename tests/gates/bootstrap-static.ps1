@@ -21,8 +21,19 @@ $settings = @{
         PSUseCompatibleTypes = @{ Enable = $true; TargetProfiles = $TargetProfiles }
     }
 }
+function Test-LauncherSyntax([string]$Source) {
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errors)
+    return ($errors.Count -eq 0 -and !$ast.ScriptRequirements -and !$ast.ParamBlock)
+}
+foreach ($source in @('#requires -Version 99.0', 'param([string] $Name)', 'if (')) {
+    if (Test-LauncherSyntax $source) { throw 'Launcher syntax gate accepted an invalid control.' }
+}
 foreach ($name in @('install.ps1', 'quick-install.ps1')) {
     $script = Join-Path $Bundle $name
+    if (!(Test-LauncherSyntax (Get-Content -Raw -LiteralPath $script))) {
+        throw "$name must parse without executable requirements or a parameter block."
+    }
     $findings = @(Invoke-ScriptAnalyzer -Path $script -Settings $settings)
     if ($findings.Count -ne 0) {
         $findings | Format-List | Out-String | Write-Error

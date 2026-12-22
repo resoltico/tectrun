@@ -60,7 +60,7 @@ class ToolSetupTests(unittest.TestCase):
             with self.subTest(machine=machine, override=override), tempfile.TemporaryDirectory() as directory:
                 self._verify_windows_setup(Path(directory), machine, architecture, upstream, override)
 
-    def test_desktop_setup_installs_modules_without_a_core_engine(self) -> None:
+    def test_desktop_setup_installs_the_analyzer_without_a_core_engine(self) -> None:
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(tools.platform, "system", return_value="Windows"),
@@ -69,7 +69,13 @@ class ToolSetupTests(unittest.TestCase):
         ):
             output = Path(directory)
             tools.install(output, engine="desktop")
-            self.assertEqual(download.call_count, 2)
+            pin = _PINS["PSScriptAnalyzer"]
+            version = pin["version"]
+            url = f"https://cdn.powershellgallery.com/packages/psscriptanalyzer.{version}.nupkg"
+            download.assert_called_once()
+            self.assertEqual(download.call_args.args[:2], (url, pin["sha256"]))
+            installed = output / "modules" / "PSScriptAnalyzer" / version / "PSScriptAnalyzer.psd1"
+            self.assertEqual(installed.read_text(encoding="utf-8"), url)
             self.assertFalse((output / "powershell").exists())
 
     def _verify_windows_setup(
@@ -82,7 +88,7 @@ class ToolSetupTests(unittest.TestCase):
         ):
             tools.install(output, windows_arch=override)
             fetched = {call.args[:2] for call in download.call_args_list}
-        self.assertEqual(download.call_count, 4)
+        self.assertEqual(download.call_count, 3)
         for pin in _PINS["powershell"].values():
             version = pin["version"]
             file = f"PowerShell-{version}-win-{upstream}.zip"
@@ -93,4 +99,5 @@ class ToolSetupTests(unittest.TestCase):
     @staticmethod
     def _fixture_zip(url: str, _digest: str, archive: Path) -> None:
         with ZipFile(archive, "w") as fixture:
-            fixture.writestr("pwsh.exe", url)
+            name = "PSScriptAnalyzer.psd1" if url.endswith(".nupkg") else "pwsh.exe"
+            fixture.writestr(name, url)

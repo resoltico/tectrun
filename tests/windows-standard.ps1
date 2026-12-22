@@ -7,6 +7,7 @@ param(
     [string]$Binaries,
     [string]$SourceRevision,
     [switch]$DisposableVm,
+    [switch]$ContainmentOnly,
     [ValidateRange(1, 900)][int]$WorkerTimeoutSeconds = 600,
     [string]$Worker
 )
@@ -15,11 +16,9 @@ $ErrorActionPreference = 'Stop'
 if ($Worker) {
     $request = Get-Content -LiteralPath $Worker -Raw -Encoding UTF8 | ConvertFrom-Json
     $work = Split-Path $Worker
-    # Service-started local accounts may lack an initialized profile temp folder.
-    $env:TEMP = $work
-    $env:TMP = $work
+    $env:TECTRUN_TEST_STANDARD_USER_WORKSPACE = $work
     $env:TECTRUN_TEST_BIN_DIR = $request.Binaries
-    $env:TECTRUN_TEST_DISPOSABLE_REGISTRY = '1'
+    $temp = $null
     $state = 1
     try {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -28,18 +27,27 @@ if ($Worker) {
         if ($sid -cne $request.AccountSid -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw 'The worker did not run under the disposable non-administrator identity.'
         }
-        $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($sid)
-        if (!$hive) { throw 'The disposable account registry hive was not loaded.' }
-        $hive.Dispose()
-        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-        if (!$key) { throw 'The disposable account Environment key is unavailable.' }
-        try {
-            $probe = 'TectrunCheck-' + [guid]::NewGuid().ToString('N')
-            $key.SetValue($probe, 'worker')
+        # A service-started account may lack a profile temp directory. Keep any
+        # private files where their owner can remove them before the worker exits.
+        $temp = (New-Item -Path (Join-Path $work 'worker-temp') -ItemType Directory).FullName
+        $env:TEMP = $temp
+        $env:TMP = $temp
+        $env:TECTRUN_TEST_DISPOSABLE_REGISTRY = $null
+        if ($request.LoadProfile) {
+            $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($sid)
+            if (!$hive) { throw 'The disposable account registry hive was not loaded.' }
+            $hive.Dispose()
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+            if (!$key) { throw 'The disposable account Environment key is unavailable.' }
             try {
-                if ($key.GetValue($probe) -cne 'worker') { throw 'The disposable registry probe could not be read.' }
-            } finally { $key.DeleteValue($probe, $false) }
-        } finally { $key.Dispose() }
+                $probe = 'TectrunCheck-' + [guid]::NewGuid().ToString('N')
+                $key.SetValue($probe, 'worker')
+                try {
+                    if ($key.GetValue($probe) -cne 'worker') { throw 'The disposable registry probe could not be read.' }
+                } finally { $key.DeleteValue($probe, $false) }
+            } finally { $key.Dispose() }
+            $env:TECTRUN_TEST_DISPOSABLE_REGISTRY = '1'
+        }
         $env:TECTRUN_TEST_STANDARD_USER_SID = $sid
         $streams = @{
             RedirectStandardOutput = Join-Path $work 'stdout.txt'
@@ -54,7 +62,16 @@ if ($Worker) {
     } catch {
         Set-Content -LiteralPath (Join-Path $work 'worker-error.txt') -Value $_.Exception.ToString()
         throw
-    } finally { Set-Content -LiteralPath (Join-Path $work 'result') -Value $state }
+    } finally {
+        try {
+            if ($temp -and [IO.Directory]::Exists($temp)) {
+                Remove-Item -LiteralPath $temp -Recurse -Force
+            }
+        } catch {
+            $state = 1
+            Add-Content -LiteralPath (Join-Path $work 'worker-error.txt') -Value $_.Exception.ToString()
+        } finally { Set-Content -LiteralPath (Join-Path $work 'result') -Value $state }
+    }
     exit $state
 }
 
@@ -96,16 +113,19 @@ try {
     $system = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
     Add-Type -Path (Join-Path $PSScriptRoot 'StandardUserProcess.cs')
     $manifest = Join-Path $work 'request.json'
+    # The abrupt containment probe can kill this supervisor before it unloads a profile.
+    $loadProfile = !$ContainmentOnly
     @{
         Python = $Python
         Repo = $repo
         Binaries = $localBinaries
         AccountSid = $account.SID.Value
+        LoadProfile = $loadProfile
     } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $workerPath + '" -Worker "' + $manifest + '"'
     Write-Output "Standard-user qualification at $SourceRevision"
     $status = [Tectrun.Qualification.StandardUserProcess]::Run(
-        $system, $user, $password, $desktop, $arguments, $repo, [uint32]($WorkerTimeoutSeconds * 1000))
+        $system, $loadProfile, $user, $password, $desktop, $arguments, $repo, [uint32]($WorkerTimeoutSeconds * 1000))
     $marker = Join-Path $work 'result'
     if ($status -ne 0 -or ![IO.File]::Exists($marker) -or
         (Get-Content -LiteralPath $marker -Raw).Trim() -ne '0') {

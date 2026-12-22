@@ -36,7 +36,9 @@ public static class CancellationFixture
         int pid = Process.GetCurrentProcess().Id;
         if (args.Length == 2 && args[0] == "--hold")
         {
-            string workspace = Environment.GetEnvironmentVariable("TEMP");
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TECTRUN_TEST_DISPOSABLE_REGISTRY")))
+                throw new InvalidOperationException("The containment probe must not enable registry edits.");
+            string workspace = Environment.GetEnvironmentVariable("TECTRUN_TEST_STANDARD_USER_WORKSPACE");
             string marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "holder.ready");
             using (File.Open(Path.Combine(workspace, "holder.lock"), FileMode.CreateNew,
                 FileAccess.ReadWrite, FileShare.None))
@@ -62,7 +64,7 @@ $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.
 if ($LASTEXITCODE) { throw 'Could not compile the cancellation fixture.' }
 $launcher = Join-Path $PSScriptRoot 'windows-standard.ps1'
 $desktop = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '" -DisposableVm -Python "' + $fixture +
+$arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '" -DisposableVm -ContainmentOnly -Python "' + $fixture +
     '" -Binaries "' + (Resolve-Path -LiteralPath $Binaries).Path + '" -SourceRevision ' + $SourceRevision + ' -WorkerTimeoutSeconds 120'
 $streams = @{
     RedirectStandardOutput = Join-Path $control 'supervisor.stdout.log'
@@ -95,6 +97,10 @@ try {
     }
     $ownedWorkspace = $workspace
     $ownedAccount = $localUser
+    $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$($localUser.SID.Value)'"
+    if ($request.LoadProfile -ne $false -or ($profile -and $profile.Loaded)) {
+        throw 'The containment probe must run without loading a profile.'
+    }
     $heldFile = Join-Path $workspace 'holder.lock'
     try {
         $file = [IO.File]::Open($heldFile, 'Open', 'Read', 'None')

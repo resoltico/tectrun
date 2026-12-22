@@ -142,6 +142,7 @@ lanes = ["powershell"]
 scenario = "constrained"
 quick = true
 exit = 0
+# Invoke-Expression evaluates the launcher text without a native argument vector.
 arguments = []
 
 [[cases]]
@@ -163,7 +164,6 @@ lanes = ["powershell"]
 scenario = "hash-unavailable"
 exit = 1
 diagnostic = "Could not compute the Tectrun engine SHA-256 digest."
-# Invoke-Expression evaluates the launcher text without a native argument vector.
 arguments = []
 
 [[cases]]

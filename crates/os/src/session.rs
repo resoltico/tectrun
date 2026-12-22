@@ -10,7 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use tectrun_core::outcome::Signal;
 use tectrun_record::record::NativePath;
+
+use crate::cancellation::Cancellation;
 
 pub fn arguments() -> impl Iterator<Item = OsString> {
     env::args_os().skip(1)
@@ -37,18 +40,31 @@ pub fn temporary_directory() -> PathBuf {
 pub enum ChildExit {
     Code(i32),
     Signal(i32),
+    CancelledBeforeLaunch(Signal),
     Unknown,
 }
 
 /// Runs a previously verified engine directly with an argument vector.
+/// On Unix, forward cancellation to the child to let it resolve its own transaction.
 ///
 /// # Errors
 ///
-/// Propagates launch or wait errors.
-pub fn run_engine(executable: &Path, arguments: &[OsString]) -> io::Result<ChildExit> {
-    let result = std::process::Command::new(executable)
+/// Propagates launch, signal delivery or wait errors.
+pub fn run_engine(
+    executable: &Path,
+    arguments: &[OsString],
+    cancellation: &Cancellation,
+) -> io::Result<ChildExit> {
+    if let Some(signal) = cancellation.signal() {
+        return Ok(ChildExit::CancelledBeforeLaunch(signal));
+    }
+    let mut child = std::process::Command::new(executable)
         .args(arguments)
-        .status()?;
+        .spawn()?;
+    #[cfg(unix)]
+    let result = wait_for_engine(&mut child, cancellation)?;
+    #[cfg(windows)]
+    let result = child.wait()?;
     if let Some(code) = result.code() {
         return Ok(ChildExit::Code(code));
     }
@@ -60,6 +76,40 @@ pub fn run_engine(executable: &Path, arguments: &[OsString]) -> io::Result<Child
         }
     }
     Ok(ChildExit::Unknown)
+}
+
+#[cfg(unix)]
+fn wait_for_engine(
+    child: &mut std::process::Child,
+    cancellation: &Cancellation,
+) -> io::Result<std::process::ExitStatus> {
+    let pid = libc::pid_t::try_from(child.id())
+        .map_err(|_| io::Error::other("Engine process ID exceeds pid_t."))?;
+    loop {
+        if let Some(result) = child.try_wait()? {
+            return Ok(result);
+        }
+        if let Some(signal) = cancellation.signal() {
+            let signal = match signal {
+                Signal::Interrupt => libc::SIGINT,
+                Signal::Terminate => libc::SIGTERM,
+            };
+            // SAFETY: try_wait did not reap this child. Its PID is still reserved.
+            if unsafe { libc::kill(pid, signal) } != 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    if let Some(result) = child.try_wait()? {
+                        return Ok(result);
+                    }
+                    return Err(error);
+                }
+            }
+            // Its exit status still owns the outcome, including a commit that
+            // finished before the signal arrived.
+            return child.wait();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 #[cfg(feature = "fault-injection")]

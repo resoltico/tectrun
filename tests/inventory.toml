@@ -42,17 +42,22 @@ all = [
     "tests.e2e.test_engine.Portable.test_h_unmanaged_refusal_and_opt_in_preserve_a_backup",
     "tests.e2e.test_engine.Portable.test_i_line_break_and_relative_destinations_are_refused",
     "tests.e2e.test_engine.Portable.test_i_long_native_install_directory",
+    "tests.e2e.test_engine.Portable.test_j_saved_bootstrap_excludes_installed_update",
     "tests.e2e.test_engine.Portable.test_j_update_and_uninstall_serialize_with_a_kernel_lock",
     "tests.e2e.test_engine.Portable.test_m_japanese_help_and_machine_notice_use_distinct_streams",
     "tests.e2e.test_engine.Portable.test_n_admission_refuses_without_mutating_the_active_release",
 ]
 unix = [
+    "tests.e2e.test_engine.Unix.test_a_unset_home_refuses_default_destination_and_allows_explicit_offline_use",
     "tests.e2e.test_engine.Unix.test_d_startup_edit_preserves_non_utf8_user_bytes_and_exact_line",
     "tests.e2e.test_engine.Unix.test_d_shared_destination_keeps_startup_file_byte_exact",
     "tests.e2e.test_engine.Unix.test_i_symlinked_home_and_install_bind_to_physical_paths",
     "tests.e2e.test_engine.Unix.test_k_sigterm_during_probe_preserves_previous_installation",
     "tests.e2e.test_engine.Unix.test_k_closed_stdout_does_not_restore_the_previous_release",
     "tests.e2e.test_engine.Unix.test_l_latest_update_hands_off_to_verified_engine",
+    "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_installed_update",
+    "tests.e2e.test_engine.Unix.test_l_parent_sigterm_cancels_quick_install",
+    "tests.e2e.test_engine.Unix.test_l_parent_sigterm_during_committed_update_with_full_stdout",
     "tests.e2e.test_engine.Unix.test_l_unconfirmed_quick_install_retains_verified_retry",
 ]
 linux = [

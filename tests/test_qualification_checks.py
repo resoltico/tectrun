@@ -31,8 +31,9 @@ class QualificationChecksTests(unittest.TestCase):
             for name, directive in controls:
                 source = root / name
                 source.write_text(directive, encoding="utf-8")
-                with self.subTest(name=name, directive=directive), self.assertRaisesRegex(
-                    ValueError, "configure lint exceptions|central analyzer settings"
+                with (
+                    self.subTest(name=name, directive=directive),
+                    self.assertRaisesRegex(ValueError, "configure lint exceptions|central analyzer settings"),
                 ):
                     check_policy([source], root)
 

@@ -185,7 +185,7 @@ fn with_plan(
             modify_path: options.modify_path,
             replace_unmanaged: args.replace_unmanaged,
         };
-        return run_handoff(handoff, presentation);
+        return run_handoff(handoff, cancellation, presentation);
     }
     let requested = match &options.install_dir {
         Some(path) => path.clone(),
@@ -345,6 +345,7 @@ fn from_installed(
                 modify_path: options.modify_path,
                 replace_unmanaged: false,
             },
+            cancellation,
             presentation,
         );
     }
@@ -357,6 +358,7 @@ fn from_installed(
             executable,
             &record,
             options.modify_path,
+            cancellation,
             presentation,
         );
     }
@@ -404,6 +406,7 @@ fn reexec_for_uninstall(
     executable: &Path,
     record: &Record,
     modify: bool,
+    cancellation: &Cancellation,
     presentation: &Presentation,
 ) -> Result<Outcome, Failure> {
     let scratch = tectrun_os::scratch::Scratch::near(&session::temporary_directory())?;
@@ -427,14 +430,19 @@ fn reexec_for_uninstall(
     presentation.diagnostic(Message::TemporaryFilesRetained {
         path: &display(&copy),
     })?;
-    Ok(child_outcome(session::run_engine(&copy, &child)?))
+    Ok(child_outcome(session::run_engine(
+        &copy,
+        &child,
+        cancellation,
+    )?))
 }
 
 fn run_handoff(
     request: update::Request<'_>,
+    cancellation: &Cancellation,
     presentation: &Presentation,
 ) -> Result<Outcome, Failure> {
-    let execution = update::handoff(request).map_err(|error| match error {
+    let execution = update::handoff(request, cancellation).map_err(|error| match error {
         update::Error::Download(error) => Failure::unexpected(error),
         update::Error::Plan(error) => {
             Failure::refusal(Refusal::RecordIntegrity, format!("{error:?}"))
@@ -516,6 +524,7 @@ fn child_outcome(exit: ChildExit) -> Outcome {
     match exit {
         ChildExit::Code(0) => Outcome::Completed,
         ChildExit::Code(3) => Outcome::CommittedCleanupIncomplete,
+        ChildExit::CancelledBeforeLaunch(signal) => Outcome::Interrupted(signal),
         ChildExit::Code(130) | ChildExit::Signal(2) => Outcome::Interrupted(Signal::Interrupt),
         ChildExit::Code(143) | ChildExit::Signal(1 | 15) => Outcome::Interrupted(Signal::Terminate),
         ChildExit::Code(_) | ChildExit::Signal(_) | ChildExit::Unknown => Outcome::Failed,

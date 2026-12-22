@@ -14,6 +14,7 @@ use tectrun_core::{
     profile::{EngineAsset, INSTALL_PS1, INSTALL_SH, Os, Plan, Platform, Repository},
 };
 use tectrun_os::{
+    cancellation::Cancellation,
     download::{DownloadBase, DownloadError, fetch_verified, latest_version, read_https},
     fs::write_exclusive,
     scratch::Scratch,
@@ -97,7 +98,10 @@ pub(crate) enum Execution {
     },
 }
 
-pub(crate) fn handoff(request: Request<'_>) -> Result<Execution, Error> {
+pub(crate) fn handoff(
+    request: Request<'_>,
+    cancellation: &Cancellation,
+) -> Result<Execution, Error> {
     if request.mode == Mode::Installed && request.install_dir.is_none() {
         return Err(Error::MissingInstallDir);
     }
@@ -128,7 +132,7 @@ pub(crate) fn handoff(request: Request<'_>) -> Result<Execution, Error> {
     write_exclusive(&plan_file, &envelope, 0o600)?;
 
     let arguments = child_arguments(&request, &plan_file, version);
-    match run_engine(&executable, &arguments) {
+    match run_engine(&executable, &arguments, cancellation) {
         Ok(exit @ ChildExit::Code(0 | 3)) => Ok(Execution::Child {
             exit,
             retained: None,
@@ -367,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_handoff_requires_a_destination_before_network_access() {
+    fn installed_handoff_requires_a_destination_before_network_access() -> io::Result<()> {
         let repository = Repository {
             owner: "fixture".into(),
             name: ".github".into(),
@@ -383,6 +387,11 @@ mod tests {
             modify_path: true,
             replace_unmanaged: false,
         };
-        assert!(matches!(handoff(request), Err(Error::MissingInstallDir)));
+        let cancellation = Cancellation::install()?;
+        assert!(matches!(
+            handoff(request, &cancellation),
+            Err(Error::MissingInstallDir)
+        ));
+        Ok(())
     }
 }

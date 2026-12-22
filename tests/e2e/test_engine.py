@@ -4,12 +4,14 @@
 
 import errno
 import hashlib
+import io
 import json
 import os
 import shlex
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -286,6 +288,51 @@ class Portable(_Checks):
             require(blocked.run(install, home, "uninstall", installed=True))
             self.uninstalled(blocked, install)
 
+    def test_j_saved_bootstrap_excludes_installed_update(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old")
+            newer = prepare(root / "new", "1.2.4", probe_mode="blocked")
+            require(old.run(install, home, "--no-modify-path"))
+            marker, gate = root / "probe-ready", root / "probe-release"
+            (newer.bundle / newer.asset).write_bytes(newer.archive.read_bytes())
+            env = newer.environment(
+                home,
+                TECTRUN_TEST_PROBE_MARKER=str(marker),
+                TECTRUN_TEST_PROBE_RELEASE=str(gate),
+            )
+            env[f"{newer.prefix}_DOWNLOAD_BASE"] = str(newer.bundle)
+            if sys.platform == "win32":
+                (Path(env["LOCALAPPDATA"]) / "Temp").mkdir(parents=True)
+                powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                launcher = [
+                    str(powershell),
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(newer.bundle / "install.ps1"),
+                ]
+            else:
+                launcher = ["/bin/sh", str(newer.bundle / "install.sh")]
+            with subprocess.Popen(
+                [*launcher, "--install-dir", str(install), "--no-modify-path"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    wait_marker(marker, child)
+                    losing = old.run(install, home, "update", "--no-modify-path", installed=True)
+                    self.refusal(losing, b"holds the installation lock")
+                    self.active(old, install)
+                finally:
+                    gate.touch()
+                    stdout, stderr = child.communicate(timeout=timeout(25))
+            require(subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr))
+            self.active(newer, install)
+
     def test_m_japanese_help_and_machine_notice_use_distinct_streams(self) -> None:
         with workspace() as root:
             release = prepare(root / "release")
@@ -380,6 +427,26 @@ def _remote_environment(root: Path, release: Release, home: Path) -> dict[str, s
 
 
 class Unix(_Checks):
+    def test_a_unset_home_refuses_default_destination_and_allows_explicit_offline_use(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release")
+            home, install = root / "home", root / "bin"
+            env = release.environment(home)
+            del env["HOME"]
+            original = observe_product_paths(home)
+            missing = run_argv(
+                [release.engine, "--plan-file", release.plan_file, "--no-modify-path"], env=env
+            )
+            self.refusal(missing, b"HOME")
+            self.assertEqual(observe_product_paths(home), original)
+            self.assertFalse(install.exists())
+            require(release.run(install, home, "--no-modify-path", env=env))
+            self.active(release, install)
+            release.archive.unlink()
+            require(release.run(install, home, "uninstall", installed=True, env=env))
+            self.uninstalled(release, install)
+            self.assertEqual(observe_product_paths(home), original)
+
     def test_d_startup_edit_preserves_non_utf8_user_bytes_and_exact_line(self) -> None:
         with workspace() as root:
             home = root / "home"
@@ -530,6 +597,135 @@ class Unix(_Checks):
                 ],
             )
             self.assertEqual(list((root / "temp").iterdir()), [])
+
+    def test_l_parent_sigterm_cancels_quick_install(self) -> None:
+        self._assert_handoff_cancels(installed=False)
+
+    def test_l_parent_sigterm_cancels_installed_update(self) -> None:
+        self._assert_handoff_cancels(installed=True)
+
+    def test_l_parent_sigterm_during_committed_update_with_full_stdout(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old")
+            newer = prepare(root / "new", "1.2.4", probe_mode="blocked")
+            require(old.run(install, home, "--no-modify-path"))
+            marker, gate = root / "probe-ready", root / "probe-release"
+            env = _remote_environment(root, newer, home) | {
+                "TECTRUN_TEST_PROBE_MARKER": str(marker),
+                "TECTRUN_TEST_PROBE_RELEASE": str(gate),
+            }
+            reader_fd, writer_fd = os.pipe()
+            with io.FileIO(reader_fd, "rb") as reader, io.FileIO(writer_fd, "wb") as writer:
+                os.set_blocking(writer.fileno(), False)
+                # Fill down to the last byte so even a short result must wait.
+                for block in (b"\x00" * 4096, b"\x00"):
+                    with self.assertRaises(BlockingIOError):
+                        while True:
+                            os.write(writer.fileno(), block)
+                os.set_blocking(writer.fileno(), True)
+                with subprocess.Popen(
+                    old.invocation(install, "update", "--no-modify-path", installed=True),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=writer,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                ) as parent:
+                    writer.close()
+                    parent.stdout = reader
+                    try:
+                        wait_marker(marker, parent)
+                        gate.touch()
+                        stage = install / f".{newer.command}-transaction"
+                        deadline = time.monotonic() + timeout(10)
+                        while time.monotonic() < deadline:
+                            if not stage.exists() and (install / newer.exe).read_bytes() == newer.payload:
+                                break
+                            time.sleep(0.02)
+                        else:
+                            self.fail("Update did not commit while stdout was full.")
+                        self.assertIsNone(parent.poll())
+                        parent.send_signal(signal.SIGTERM)
+                        stdout, stderr = parent.communicate(timeout=timeout(10))
+                    finally:
+                        if parent.poll() is None:
+                            os.killpg(parent.pid, signal.SIGTERM)
+                            parent.communicate(timeout=timeout(10))
+                result = stdout.lstrip(b"\x00")
+                self.assertEqual(parent.returncode, 0, (result, stderr))
+                self.assertIn(os.fsencode(install / newer.exe), result)
+            self.active(newer, install)
+
+    def _assert_handoff_cancels(self, *, installed: bool) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old")
+            newer = prepare(root / "new", "1.2.4", probe_mode="blocked")
+            require(old.run(install, home, "--no-modify-path"))
+            before = observe_product_paths(install)
+            marker, gate = root / "probe-ready", root / "probe-release"
+            env = _remote_environment(root, newer, home)
+            blocked_env = env | {
+                "TECTRUN_TEST_PROBE_MARKER": str(marker),
+                "TECTRUN_TEST_PROBE_RELEASE": str(gate),
+            }
+            if installed:
+                args = old.invocation(install, "update", "--no-modify-path", installed=True)
+            else:
+                args = newer.invocation(install, "--quick", "--no-modify-path")
+            with subprocess.Popen(
+                args,
+                env=blocked_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            ) as parent:
+                try:
+                    wait_marker(marker, parent)
+                    parent.send_signal(signal.SIGTERM)
+                    stdout, stderr = parent.communicate(timeout=timeout(5))
+                    self.assertEqual(parent.returncode, 143, (stdout, stderr))
+                    self.assertEqual(stdout, b"")
+                finally:
+                    if parent.poll() is None:
+                        os.killpg(parent.pid, signal.SIGTERM)
+                        parent.communicate(timeout=timeout(10))
+
+            self.assertFalse(gate.exists())
+            self.assertEqual(observe_product_paths(install), before)
+            self.active(old, install)
+            commands = [
+                shlex.split(line)
+                for line in stderr.decode("utf-8").splitlines()
+                if line.startswith("'") and "--plan-file" in line
+            ]
+            self.assertEqual(len(commands), 1, stderr)
+            retry = commands[0]
+            engine, plan = Path(retry[0]), Path(retry[2])
+            self.assertEqual(engine.name, newer.engine.name)
+            self.assertEqual(engine.parent, plan.parent)
+            self.assertEqual(engine.read_bytes(), newer.engine.read_bytes())
+            self.assertEqual(plan.read_bytes(), newer.plan_file.read_bytes())
+            self.assertEqual(
+                retry[1:],
+                [
+                    "--plan-file",
+                    str(plan),
+                    "--version",
+                    "v1.2.4",
+                    *(["update"] if installed else []),
+                    "--install-dir",
+                    str(install),
+                    "--no-modify-path",
+                ],
+            )
+            # The cancelled probe can no longer activate this release, even if its gate opens.
+            gate.touch()
+            self.assertEqual(observe_product_paths(install), before)
+            require(run_argv(retry, env=blocked_env))
+            self.active(newer, install)
 
     def test_l_unconfirmed_quick_install_retains_verified_retry(self) -> None:
         with workspace() as root:

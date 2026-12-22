@@ -65,6 +65,26 @@ def _require_unused_device(device: Path) -> None:
         raise ValueError(msg)
 
 
+def _attach(device: Path, socket: Path, server: subprocess.Popen[bytes]) -> None:
+    # A netlink disconnect can return before the kernel releases the previous
+    # configuration. Only retry setup on a device that still verifies as idle.
+    deadline = time.monotonic() + timeout(3)
+    while True:
+        _require_unused_device(device)
+        result = run_argv(("nbd-client", "-unix", socket, device), seconds=30)
+        if (
+            result.returncode == 0
+            or b"Failed to setup device, check dmesg" not in result.stderr
+            or server.poll() is not None
+            or time.monotonic() >= deadline
+        ):
+            require(result)
+            return
+        detail = result.stderr.decode(errors="replace").strip()
+        print(f"NBD setup refused for idle {device}: {detail}", flush=True)
+        time.sleep(0.1)
+
+
 @contextmanager
 def _mounted(device: Path, image: Path, mount: Path, *, crash: bool) -> Generator[None]:
     _require_unused_device(device)
@@ -88,7 +108,7 @@ def _mounted(device: Path, image: Path, mount: Path, *, crash: bool) -> Generato
             if not sock.is_socket():
                 msg = f"nbdkit did not open its control socket.\n{log.read_text(errors='replace')}"
                 raise RuntimeError(msg)
-            _run("nbd-client", "-unix", sock, device)
+            _attach(device, sock, server)
             try:
                 _run("mount", "-t", "ext4", "-o", "commit=600", device, mount)
                 try:

@@ -261,6 +261,7 @@ jobs:
             --entrypoint /bin/sh tectrun-qualification-lazyfs-matrix tests/lazyfs.sh --matrix
       - name: Recover every journal cut from an ext4 storage image
         run: |
+          trap 'sudo dmesg | tail -120' ERR
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nbdkit nbd-client e2fsprogs
           dpkg-query -W nbdkit nbd-client e2fsprogs
@@ -271,6 +272,7 @@ jobs:
             "$(command -v python)" -m tests.model.durability /dev/nbd0
       - name: Recover after device renumbering and reject substituted identities
         run: |
+          trap 'sudo dmesg | tail -120' ERR
           ulimit -c 0
           sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
             "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \

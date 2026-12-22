@@ -6,7 +6,7 @@ This guide is for maintainers who publish a product with generated Tectrun insta
 2. Run `python -m tectrun verify` with the same profile, tag, revision and output directory. Keep the five-file bundle. Check architecture, archive members and legal files and [rehearse the packaged executable](#rehearse-the-packaged-executable). [Bundle build example](README.md#build-from-a-clean-checkout) · [Generator qualification](QUALIFICATION.md)
 3. Stage the archives and release copies of the installer scripts in a separate directory and [generate the checksum manifests](#checksum-manifests). Preserve the exact script bytes, including the PowerShell byte-order mark. Exercise install, update and offline uninstall on the product’s supported systems. If offering Quick Install, [rehearse the exact paste block](#rehearse-quick-install) with these staged files.
 4. Upload the applicable saved installer, product archives and manifests to the tagged GitHub release. Link the product’s operating instructions from that page. Retain the profile, verified bundle, and both source revisions. Distribute the [corresponding source and notices](PROJECT-NOTICE.md) required by the license.
-5. Download the published assets by exact tag and compare them byte for byte with the reviewed files. If you publish the whole bundle, run `python -m tectrun verify` against its downloaded directory. Smoke-test the published install, update and offline uninstall on the supported systems. If offering Quick Install, check the live Latest selection and complete a fresh install with the published paste route before exposing the block.
+5. Download the published assets by exact tag and compare them byte for byte with the reviewed files. If you publish the whole bundle, place just its five files in a directory and run `python -m tectrun verify` against that directory. Smoke-test the published install, update and offline uninstall on the supported systems. If offering Quick Install, check the live Latest selection and complete a fresh install with the published paste route before exposing the block.
 
 ## Product integration contract
 
@@ -39,7 +39,7 @@ The executable's `--version` must exit zero within 20 seconds and write exactly 
 
 Handle the version branch before loading configuration, credentials or plug-ins and before regular startup. The embedded version must be available with absent, unreadable, malformed or unsupported settings. The probe must work with closed input and independently of the working directory, installed filename, running service instance and network access. It must perform no writes, initialization, migrations or child launches. It must make no network calls and take no service actions. Tectrun's extraction, staging and installation writes are separate from writes by the executable.
 
-The installer runs the probe as the invoking account and verifies executable identity within the [trusted publisher model](#trust-and-recovery). It drains both streams, retains bounded prefixes and compares the exact stdout bytes. It displays diagnostic samples as UTF-8 with replacement for malformed bytes and omits a partial character at a truncated boundary. On timeout or interruption the POSIX adapter stops the probe's process group. On Windows, timeout stops the direct probe. A helper outside those bounds can survive. Publishers establish side-effect conformance in their [release rehearsal](#rehearse-the-packaged-executable).
+The installer runs the probe as the invoking account and verifies executable identity within the [trusted publisher model](#trust-and-recovery). It drains both streams, retains bounded prefixes and compares the exact stdout bytes. It displays diagnostic samples as UTF-8 with replacement for malformed bytes and omits a partial character at a truncated boundary. Windows labels stdout and stderr separately, escapes control characters, and marks clipped samples with an ellipsis. On timeout or interruption the POSIX adapter stops the probe's process group. On Windows, timeout stops the direct probe. A helper outside those bounds can survive. Publishers establish side-effect conformance in their [release rehearsal](#rehearse-the-packaged-executable).
 
 ### Native service deployment
 
@@ -88,7 +88,7 @@ See the [profile reference](CONFIG.md) for the exact archive member paths and ch
 ## POSIX runtime requirements
 
 - Run the installer with a POSIX `sh`. It uses text and file utilities including `cmp` for exact byte comparisons, `mktemp` for private staging, `stat` for file identity, and `sha256sum` or `shasum` for digests. The [installer's command checks](posix/download.sh) list the commands by operation. The tools must support the options used by the installer. On Linux, that includes `stat -L -c` for device and inode information.
-- Install, update and uninstall need a `mkdir` whose non-recursive invocation fails if another caller created the same directory first. For example, Ubuntu 26.04’s `rust-coreutils 0.10.0-1ubuntu2~26.04.1` can report success for both callers. If refused, put a fixed `mkdir` on PATH, such as GNU mkdir or uutils 0.11.0 or later. A distro backport that reports the same affected upstream version is also refused. [uutils defect](https://github.com/uutils/coreutils/issues/13970) · [Upstream fix](https://github.com/uutils/coreutils/releases/tag/0.11.0)
+- Install, update and uninstall need a `mkdir` whose non-recursive invocation fails if another caller created the same directory first. The installer refuses affected uutils versions that can report success for both callers. If refused, put a conforming `mkdir` on PATH, such as GNU mkdir or uutils 0.11.0 or later. A distribution backport that reports an affected upstream version is also refused. [uutils defect](https://github.com/uutils/coreutils/issues/13970) · [Upstream fix](https://github.com/uutils/coreutils/releases/tag/0.11.0)
 - Install and update need `tar` that can unpack gzip archives and stream a selected member to standard output. If `tar` invokes an external `gzip`, keep that command on PATH. HTTPS downloads and Quick Install need `curl` with HTTPS support and a usable certificate trust store. Local archive installs and offline uninstall do not need `curl`. Offline uninstall needs the saved installer and its installation record.
 - Choose an absolute installation path writable by the user. Install and update execute the verified candidate from `${TMPDIR:-/tmp}` before activation, so the temporary filesystem must permit execution and support named pipes. The POSIX installer uses `mkfifo` for bounded version-probe output, `od` for UTF-8 diagnostic rendering and `sleep` for the 20-second deadline and needs `setsid` on Linux or the system `/bin/bash` on macOS to isolate the probe’s process group. On timeout or interruption it stops the probe and helpers in that group before changing the installation. See the [executable version probe](#executable-version-probe) for helpers that can survive. PATH updates use supported shell startup files. Use `--no-modify-path` if those files are externally managed, then put the chosen installation directory on PATH through your usual configuration.
 
@@ -164,7 +164,7 @@ Use this procedure after a saved installer expressly reports that uninstall remo
 
 Copy the separate line beginning with `{"Stage":` into `uninstall-recovery.json` and save it as UTF-8. A directly launched installer writes the record to redirected standard error as UTF-8. An installer invoked with `& .\install.ps1` writes it as a separate host line after the diagnostic. [PowerShell character encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding)
 
-Save the following PowerShell block as `move-uninstall-stage.ps1` and run it with `-RecordFile .\uninstall-recovery.json`. It checks the hashes and moves the whole verified stage to a new sibling of the install directory by default. If that parent is unwritable, pass `-PreservationDirectory` with an existing writable ordinary directory on the same local drive and outside the installation tree. The move preserves the stage contents. Keep the preserved copy until the same offline uninstall command finishes processing the pending receipt.
+Save the following PowerShell block as `move-uninstall-stage.ps1`. Keep both files together outside the installation directory. It checks the hashes and moves the whole verified stage to a new sibling of the install directory by default. If that parent is unwritable, pass `-PreservationDirectory` with an existing writable ordinary directory on the same local drive and outside the installation tree. The move preserves the stage contents. Keep the preserved copy until the same offline uninstall command finishes processing the pending receipt.
 
 ~~~powershell
 param(
@@ -254,6 +254,18 @@ $preserved = Join-Path $storage.FullName ('.tectrun-review-' + [guid]::NewGuid()
 $preserved
 ~~~
 
+From the folder where you saved both files, run the helper.
+
+~~~powershell
+& .\move-uninstall-stage.ps1 -RecordFile .\uninstall-recovery.json
+~~~
+
+If you cannot write to the parent of the install directory, replace the example path with an eligible directory you can write to.
+
+~~~powershell
+& .\move-uninstall-stage.ps1 -RecordFile .\uninstall-recovery.json -PreservationDirectory 'C:\Users\you\Documents'
+~~~
+
 If any check fails, leave the stage and its contents in place for inspection. A stage may legitimately contain both `previous.exe` and `recovery.txt`, only `recovery.txt`, or neither. Retry with the [original offline uninstall command](README.md#uninstall) only after the stage has moved successfully.
 
 ## Trust and recovery
@@ -266,8 +278,8 @@ Windows activation writes explanatory prose and JSON transaction facts to a priv
 
 ## PowerShell output and encoding
 
-In a top-level saved ConsoleHost invocation with `powershell.exe -File` or `pwsh -File`, Tectrun writes its own messages and retry commands as UTF-8 without a BOM to redirected OS stdout and stderr. Tectrun warnings appear as text on stdout. PowerShell argument errors and native subprocess diagnostics use their host’s output behavior.
+In a top-level saved ConsoleHost invocation with `powershell.exe -File` or `pwsh -File`, Tectrun writes its own messages and retry commands as UTF-8 without a BOM to redirected OS stdout and stderr. Tectrun warnings appear as text on stdout. The Windows uninstall stage recovery record appears as a separate line on stderr. PowerShell argument errors and native subprocess diagnostics use their host’s output behavior.
 
-A saved script invoked by another PowerShell command and a pasted Quick Install block use the caller’s streams. In-process status and warnings use streams 6 and 3. Saved scripts write errors to stream 2 and return status 1. Failures from pasted blocks are terminating PowerShell errors.
+A saved script invoked by another PowerShell command and a pasted Quick Install block use the caller’s streams. In-process status and the Windows uninstall stage recovery record use stream 6. Warnings use stream 3. Saved scripts write errors to stream 2 and return status 1. Failures from pasted blocks are terminating PowerShell errors.
 
 Interactive rendering uses the host console. Windows Console Host can visibly render the directional isolates in Arabic prose. Copyable commands are printed on separate lines. Use a UTF-8 host to capture translated native child diagnostics because PowerShell decodes captured native output using its configured encoding. Latest selection and the completion acknowledgement use separate ASCII protocols. See [Windows qualification](QUALIFICATION.md#windows) for console and pipe checks. [Console output encoding](https://learn.microsoft.com/en-us/dotnet/api/system.console.outputencoding)

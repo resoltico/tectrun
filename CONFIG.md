@@ -9,10 +9,10 @@ The file is UTF-8 TOML 1.1, limited to 64 KiB. TOML defines the syntax. `schema_
 | Root | `schema_version` | Exact integer `1`. |
 | `[product]` | `id` | Stable lowercase ASCII identity for installer ownership, beginning with a letter, up to 48 characters including digits and hyphens. |
 | | `name` | Display name of up to 120 Unicode scalar values after NFC normalization, without control characters or leading/trailing whitespace. Unicode is supported. |
-| | `command` | Installed command basename and first word of version output. Begins with an ASCII letter, uses letters, digits, underscores and hyphens, and is up to 48 characters. Windows appends `.exe`. |
+| | `command` | Installed command basename and first word of version output. Begins with an ASCII letter, uses letters, digits, underscores and hyphens, and is up to 48 characters. Reserved Windows device names are refused. Windows appends `.exe`. |
 | | `environment_prefix` | Prefix for product-specific installer options. Uppercase ASCII letter followed by up to 39 uppercase letters, digits or underscores. |
 | | `windows_folder` | One Windows directory name for the default location, up to 120 Unicode scalar values after NFC normalization. Required for Windows targets and forbidden for Unix-only products. The validator rejects reserved Windows device names, trailing dots or spaces, Windows filename separators and other invalid filename characters, and `%` and `;` in this field. |
-| `[release]` | `repository` | Public GitHub `owner/repository`; used to derive HTTPS release URLs. |
+| `[release]` | `repository` | Public GitHub `owner/repository` used to derive HTTPS release URLs. The repository name starts with an ASCII letter, digit or underscore and cannot end in a dot or `.git`. |
 | | `checksum_manifest` | Basename of the archive SHA-256 manifest. |
 | | `installer_manifest` | Basename of the installer SHA-256 manifest. Defaults to `checksum_manifest`. |
 | `[[targets]]` | `os`, `arch` | Unique pair from `macos`, `linux`, `windows` and `x86_64`, `aarch64`. Supply at least one pair. |
@@ -30,5 +30,3 @@ Executable and legal members must be nonempty regular files and appear exactly o
 Write checksum manifests as ASCII text with LF or CRLF line endings and no byte-order mark. The final line may omit its line ending. Each downloaded archive or installer needs one entry with its exact basename. Use 64 hexadecimal digits, then two spaces or a space and `*`, then the basename.
 
 Qualify the executable and document its data and deployment lifecycle using the [product integration contract](RELEASE.md#product-integration-contract).
-
-Windows version mismatches label stdout and stderr separately, escape control characters, and mark clipped samples with an ellipsis.

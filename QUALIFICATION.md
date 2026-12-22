@@ -182,13 +182,13 @@ foreach ($edition in $editions) {
 }
 ~~~
 
-Run the standard-user cases in addition to the full native suite. They cover ACL denial, long-path behavior, interrupted uninstall and failed rollback. When signed in under a disposable standard account, run each `tests.qualify --windows` command again with `--standard-user` to select this subset. To launch a separate standard account from an elevated process in a disposable VM, use the command below. The base CPython executable and all PowerShell executables must be readable and executable by the separate account. The worker checks its restricted token and must return a completion record.
+Run the standard-user cases in addition to the full native suite. They cover ACL denial, long-path behavior, interrupted uninstall and failed rollback. When signed in under a disposable standard account, run each `tests.qualify --windows` command again with `--standard-user` to select this subset. To launch a separate standard account from an elevated process in a disposable VM, use the command below. The base CPython executable and all PowerShell executables must be readable and executable by the separate account. The worker checks the disposable account’s identity and access to its user registry and must return a completion record. The SYSTEM launcher loads the account’s profile before starting the worker.
 
 ~~~powershell
 .\tests\windows-standard.ps1 -DisposableVm -Python $qualificationBasePython -Edition $editions -SourceRevision $revision
 ~~~
 
-The launcher gives each edition its own worker and ten-minute budget. On timeout it terminates the worker’s Windows job and waits for its descendants to exit before workspace cleanup. The failed edition’s captured output accompanies the error. Use `-WorkerTimeoutSeconds` for a bounded timeout control in a disposable VM.
+The launcher gives each edition its own worker and a ten-minute default budget. On timeout it terminates the Windows job and waits for its descendants to exit before removing the disposable profile, account and workspace. The failed edition’s captured output accompanies the error. Use `-WorkerTimeoutSeconds` for a bounded timeout control in a disposable VM.
 
 If the supervisor is stopped abruptly, Windows closes its job handle and terminates the worker and its job descendants. The PowerShell cleanup cannot run after an abrupt stop. The disposable account, its profile, and the `TectrunCheck-*` workspace under `ProgramData` may remain. Discard the VM after an interrupted qualification.
 

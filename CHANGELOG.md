@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Action required
 
 - Publishers must test side-effect-free `--version` on each target and link product instructions from the release. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable)
-
 - Remove explicit version and install-only switches from uninstall commands. Uninstall still ignores a version inherited from the environment.
 - Choose ordinary Windows paths without reserved device components.
 - Keep profile display text within 120 Unicode scalar values after NFC normalization.
@@ -22,6 +23,7 @@
 - Build and verify handle otherwise valid boundary-length bundle names. Publication remains atomic and preserves existing output.
 - POSIX uninstall preserves edited or ambiguous PATH entries and names the startup files that need manual review.
 - Windows prompts for a new terminal only after changing persistent PATH.
+- Windows uninstall supplies a recovery record when committed cleanup leaves a private stage. [Stage recovery](RELEASE.md#windows-uninstall-stage-recovery)
 - Receipt inventory refusals identify an unexpected member when it can be displayed safely and direct users to preserve the record for inspection.
 - Corrected startup PATH limit translations in German, Korean and Spanish, and the German message for unexpected files during Windows uninstall cleanup.
 

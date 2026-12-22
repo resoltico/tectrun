@@ -61,6 +61,14 @@ exit = 1
 diagnostic = "Make cp available on PATH"
 
 [[cases]]
+id = "missing_sha256_tool"
+lanes = ["sh"]
+scenario = "missing-utility"
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sysctl-if-needed"]
+exit = 1
+diagnostic = "Install sha256sum, shasum or openssl to verify the Tectrun engine."
+
+[[cases]]
 id = "darwin_x86_requires_sysctl"
 lanes = ["sh"]
 scenario = "rosetta-missing-utility"

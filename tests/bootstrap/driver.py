@@ -195,13 +195,19 @@ def _invoke_powershell(
         invoke = """
 & {
     $text = Get-Content -LiteralPath $env:TECTRUN_BOOT_SCRIPT -Raw
+    $callerEncoding = [Console]::OutputEncoding
     Invoke-Expression $text
     $savedStatus = $LASTEXITCODE
+    if ([Console]::OutputEncoding -cne $callerEncoding) {
+        throw 'The evaluated launcher changed the caller console encoding.'
+    }
     Set-Content -LiteralPath $env:TECTRUN_BOOT_HOST_MARKER -Value host-survived -Encoding Ascii
     $global:LASTEXITCODE = $savedStatus
 }
 """
     if constrained:
+        # A non-UTF-8 caller makes an unintended switch to UTF-8 observable.
+        caller_encoding = "[Console]::OutputEncoding = [Text.Encoding]::ASCII\n" if evaluated else ""
         # Model a policy that trusts the inbox module, independently of whether
         # a manually constrained runspace can cold-load its script commands.
         prepare_host = ""
@@ -210,7 +216,8 @@ def _invoke_powershell(
                 f"if ($PSVersionTable.PSEdition -eq 'Desktop') {{\n    {POWERSHELL_UTILITY_IMPORT}\n}}\n"
             )
         invoke = (
-            prepare_host
+            caller_encoding
+            + prepare_host
             + "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n"
             + "if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') { exit 91 }\n"
             + invoke

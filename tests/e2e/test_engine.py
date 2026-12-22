@@ -404,7 +404,16 @@ class Portable(_Checks):
                         self.refusal(help_result, b"holds the installation lock")
                     self.active(installed, install)
                     gate.touch()
-                    output, error = child.communicate(timeout=timeout(25))
+                    # The probe has been released. Allow the Windows fixture
+                    # time for file publication and antivirus activity.
+                    completion = 90 if sys.platform == "win32" else 25
+                    try:
+                        output, error = child.communicate(timeout=timeout(completion))
+                    except subprocess.TimeoutExpired as failure:
+                        child.kill()
+                        output, error = child.communicate(timeout=timeout(5))
+                        failure.add_note(f"After releasing the probe: stdout={output!r}, stderr={error!r}")
+                        raise
                     require(subprocess.CompletedProcess(child.args, child.returncode, output, error))
                 finally:
                     if child.poll() is None:

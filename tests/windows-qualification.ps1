@@ -50,13 +50,13 @@ if ($Lane -ne 'boot') {
 if ($Lane -eq 'native') {
     Invoke-CheckedProgram cargo @('test', '--locked', '--target', $Target, '--workspace')
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'e2e')
-    Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'model')
     & (Join-Path $PSScriptRoot 'windows-standard.ps1') -DisposableVm -Python $python `
         -Binaries $env:TECTRUN_TEST_BIN_DIR -SourceRevision $env:GITHUB_SHA
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & (Join-Path $PSScriptRoot 'windows-standard-cancel.ps1') -DisposableVm `
         -Binaries $env:TECTRUN_TEST_BIN_DIR -SourceRevision $env:GITHUB_SHA
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'model')
 } elseif ($Lane -eq 'nightly') {
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'model-nightly')
 } else {

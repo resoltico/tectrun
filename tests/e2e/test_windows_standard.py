@@ -18,43 +18,65 @@ from tests.tectrun_fixture import (
     run_argv,
     run_windows_image,
     timeout,
-    wait_marker,
     workspace,
 )
 
 _COMPONENT_LIMIT = 255
 _CLASSIC_PATH_LIMIT = 260
 _CTRL_C_EXIT = 130
-_SEND_CTRL_C = """
+_CONSOLE_INTERRUPT_PROBE = """
 import ctypes
+import os
+from pathlib import Path
+import subprocess
 import sys
+
+from tests.tectrun_fixture import timeout, wait_marker
+
 kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-pid = int(sys.argv[1])
-if not kernel.FreeConsole() or not kernel.AttachConsole(pid):
+# The Windows account supervisor may itself inherit a Ctrl+C ignore flag.
+# Establish normal delivery before launching the engine in this private console.
+if not kernel.SetConsoleCtrlHandler(None, False):
     raise ctypes.WinError(ctypes.get_last_error())
-if not kernel.SetConsoleCtrlHandler(None, True):
-    raise ctypes.WinError(ctypes.get_last_error())
-try:
-    processes = (ctypes.c_ulong * 32)()
-    count = kernel.GetConsoleProcessList(processes, len(processes))
-    if not count or count > len(processes) or pid not in processes[:count]:
-        raise RuntimeError('The fixture did not join the expected console.')
-    if not kernel.GenerateConsoleCtrlEvent(0, 0):
-        raise ctypes.WinError(ctypes.get_last_error())
-finally:
-    if not kernel.FreeConsole():
-        raise ctypes.WinError(ctypes.get_last_error())
+with subprocess.Popen(
+    sys.argv[2:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+) as child:
+    try:
+        wait_marker(Path(sys.argv[1]), child)
+        processes = (ctypes.c_ulong * 8)()
+        count = kernel.GetConsoleProcessList(processes, len(processes))
+        if count != 2 or set(processes[:count]) != {os.getpid(), child.pid}:
+            raise RuntimeError('The fixture console does not contain exactly the driver and engine.')
+        # Ignore the broadcast only in the driver and only after the engine started.
+        if not kernel.SetConsoleCtrlHandler(None, True) or not kernel.GenerateConsoleCtrlEvent(0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        stdout, stderr = child.communicate(timeout=timeout(15))
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.communicate(timeout=timeout(10))
+sys.stdout.buffer.write(stdout)
+sys.stderr.buffer.write(stderr)
+raise SystemExit(child.returncode)
 """
 
 _CODEPAGE_PROBE = """
 import ctypes
 from ctypes import wintypes
 import msvcrt
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+open_console = kernel.CreateFileW
+open_console.argtypes = [
+    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+]
+open_console.restype = wintypes.HANDLE
+kernel.CloseHandle.argtypes = [wintypes.HANDLE]
 
 class Coord(ctypes.Structure):
     _fields_ = [('X', ctypes.c_short), ('Y', ctypes.c_short)]
@@ -74,14 +96,28 @@ sys.stdout.buffer.write(redirected.stdout)
 sys.stderr.buffer.write(redirected.stderr)
 if redirected.returncode:
     raise SystemExit(redirected.returncode)
-with open('CONOUT$', 'r+b', buffering=0) as screen:
-    subprocess.run(argv, stdout=screen, stderr=screen, timeout=30, check=True)
+# CPython's console stream does not support a read/write CONOUT$ stream.
+# Open the native screen buffer for writing by the engine and reading by the probe.
+read_write = 0xC0000000
+share_read_write = 3
+open_existing = 3
+handle = open_console('CONOUT$', read_write, share_read_write, None, open_existing, 0, None)
+if handle == wintypes.HANDLE(-1).value:
+    raise ctypes.WinError(ctypes.get_last_error())
+try:
+    descriptor = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+except OSError:
+    kernel.CloseHandle(handle)
+    raise
+try:
+    subprocess.run(argv, stdout=descriptor, stderr=descriptor, timeout=30, check=True)
     cells = ctypes.create_unicode_buffer(4096)
     count = wintypes.DWORD()
-    handle = msvcrt.get_osfhandle(screen.fileno())
     if not read_cells(handle, cells, len(cells), Coord(0, 0), ctypes.byref(count)):
         raise ctypes.WinError(ctypes.get_last_error())
     Path(sys.argv[2]).write_text(cells[:count.value], encoding='utf-8')
+finally:
+    os.close(descriptor)
 if (kernel.GetConsoleCP(), kernel.GetConsoleOutputCP()) != (codepage, codepage):
     raise RuntimeError(f'The engine changed the fixture console code pages from {codepage}.')
 """
@@ -190,22 +226,22 @@ class StandardUserTests(unittest.TestCase):
             environment = blocked.environment(
                 home, TECTRUN_TEST_PROBE_MARKER=str(marker), TECTRUN_TEST_PROBE_RELEASE=str(gate)
             )
-            with subprocess.Popen(
-                blocked.invocation(install, "--no-modify-path"),
+            environment["TECTRUN_TEST_TIME_SCALE"] = os.environ.get("TECTRUN_TEST_TIME_SCALE", "1")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    _CONSOLE_INTERRUPT_PROBE,
+                    str(marker),
+                    *blocked.invocation(install, "--no-modify-path"),
+                ],
                 env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 creationflags=_private_console_flags(),
-            ) as child:
-                try:
-                    wait_marker(marker, child)
-                    require(run_argv([sys.executable, "-c", _SEND_CTRL_C, str(child.pid)], seconds=10))
-                    stdout, stderr = child.communicate(timeout=timeout(15))
-                    self.assertEqual(child.returncode, _CTRL_C_EXIT, (stdout, stderr))
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-                        child.communicate(timeout=timeout(10))
+                timeout=timeout(60),
+                check=False,
+            )
+            require(result, _CTRL_C_EXIT)
             self.assertFalse(install.exists())
             require(good.run(install, home, "--no-modify-path"))
             self.assertEqual((install / good.exe).read_bytes(), good.payload)

@@ -110,6 +110,7 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
         $evidence = @{ Executable = $exe; Previous = $previous; State = $stateDir; Pending = $pending;
             ReceiptHash = $receiptHash; BinaryHash = $Receipt.BinaryHash; PathChange = $PathChange }
         [IO.File]::WriteAllText($journal, ($evidence | ConvertTo-Json -Depth 4), $utf8)
+        $journalHash = Get-Digest $journal
         if ($hadBinary) { [IO.File]::Move($exe, $previous) }
         try { [IO.Directory]::Move($stateDir, $pending) }
         catch { Exit-Installer could-not-stage-the-installer-receipt $stateDir ($_.Exception.Message) }
@@ -155,8 +156,14 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
         Remove-Item -LiteralPath $journal -Force
         [IO.Directory]::Delete($stage)
     } catch {
+        $recovery = [ordered]@{
+            Stage = $stage; Pending = $pending; ReceiptHash = $receiptHash; JournalHash = $journalHash
+            BinaryHash = if ($hadBinary) { $Receipt.BinaryHash } else { '' }
+        }
         $detail = (Get-Message uninstall-committed-cleanup-incomplete $exe) + "`n" +
-            (Get-Message cleanup-path-detail $stage ($_.Exception.Message))
+            (Get-Message cleanup-path-detail $stage ($_.Exception.Message)) + "`n" +
+            (Get-Message preserve-uninstall-stage-for-recovery) + "`n" +
+            ($recovery | ConvertTo-Json -Compress)
         throw [InvalidOperationException]::new($detail, $_.Exception)
     }
     Complete-UninstallCleanup $pending -KnownCommit

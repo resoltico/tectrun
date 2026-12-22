@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$InstallDir,
-    [Parameter(Mandatory)][ValidateSet('interrupt', 'rollback', 'cleanup', 'stage-cleanup')][string]$Scenario
+    [Parameter(Mandatory)][ValidateSet('interrupt', 'rollback', 'cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')][string]$Scenario
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,9 +16,13 @@ $offset = [Array]::IndexOf($lines, $receiptBoundary)
 if ($offset -lt 0 -or $lines[$offset + 2] -cne '        if ($PathChange) {') {
     throw 'The expected uninstall transaction boundary is missing.'
 }
-if ($Scenario -in @('cleanup', 'stage-cleanup')) {
-    $cleanupBoundary = if ($Scenario -eq 'cleanup') { '            Invoke-StateRemoval $Directory $verified.Legal' }
-        else { '        [IO.Directory]::Delete($stage)' }
+if ($Scenario -in @('cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')) {
+    $cleanupBoundary = switch ($Scenario) {
+        cleanup { '            Invoke-StateRemoval $Directory $verified.Legal' }
+        previous-cleanup { '            Remove-Item -LiteralPath $previous -Force' }
+        journal-cleanup { '        Remove-Item -LiteralPath $journal -Force' }
+        stage-cleanup { '        [IO.Directory]::Delete($stage)' }
+    }
     $cleanupOffset = [Array]::IndexOf($lines, $cleanupBoundary)
     if ($cleanupOffset -lt 0) { throw 'The expected post-commit uninstall cleanup boundary is missing.' }
     Set-PSBreakpoint -Script $Installer -Line ($cleanupOffset + 1) -Action {
@@ -44,7 +48,7 @@ if ($Scenario -in @('cleanup', 'stage-cleanup')) {
         [IO.File]::WriteAllText($env:TECTRUN_TEST_BOUNDARY, 'created a concurrent file before the denied receipt move')
     } | Out-Null
 }
-if ($Scenario -in @('cleanup', 'stage-cleanup')) {
+if ($Scenario -in @('cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')) {
     # Capture the installer's error record before the console wraps long paths.
     & $Installer -Uninstall -InstallDir $InstallDir -NoModifyPath 2>&1 | ForEach-Object {
         if ($_ -is [Management.Automation.ErrorRecord]) {

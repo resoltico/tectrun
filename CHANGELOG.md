@@ -7,7 +7,8 @@
 - Publishers must test side-effect-free `--version` on each target and link product instructions from the release. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable)
 
 - Remove explicit version and install-only switches from uninstall commands. Uninstall still ignores a version inherited from the environment.
-- Choose ordinary Windows paths without reserved device components. Profile display text must fit 120 Unicode scalar values after NFC normalization.
+- Choose ordinary Windows paths without reserved device components.
+- Keep profile display text within 120 Unicode scalar values after NFC normalization.
 - Handle nonzero saved and Quick Install results after commit. If required cleanup fails, the diagnostic identifies what completed and where files or locks remain.
 
 ### Changes

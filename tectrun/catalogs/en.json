@@ -51,7 +51,7 @@
     "installer-failed": {"arguments": ["detail"], "text": "Installer failed: {detail}"}
   },
   "posix-install": {
-    "could-not-remove-owned-directory": {"arguments": ["path"], "text": "Could not remove the empty installation directory: {path}."},
+    "could-not-remove-owned-directory": {"arguments": ["path"], "text": "Could not verify removal of the installation directory: {path}."},
     "startup-file-preserved-after-removal": {"arguments": ["file"], "text": "Kept installer-created startup file {file} after removing the PATH entry. It may now be empty."},
     "startup-entry-no-longer-matches": {"arguments": ["file", "directory", "marker"], "text": "Left {file} unchanged because the recorded PATH line could not be matched uniquely. Review the file if it still adds {directory} ({marker})."},
     "a-colon-cannot-be-represented-in": {"arguments": [], "text": "A colon cannot be represented in PATH; startup files left unchanged."},
@@ -193,6 +193,7 @@
     "version-needs-a-nonempty-value": {"arguments": [], "text": "--version needs a nonempty value."}
   },
   "powershell-install": {
+    "preserve-uninstall-stage-for-recovery": {"arguments": [], "text": "Preserve the stage and pending installation record. Use the record below with the Windows uninstall stage recovery procedure in the Tectrun release guide."},
     "cleanup-path-detail": {"arguments": ["path", "detail"], "text": "Cleanup at {path} failed: {detail}"},
     "windows-reserved-component": {"arguments": ["component"], "text": "Windows reserves this path component: {component}."},
     "a-component-of-the-install-directory": {"arguments": [], "text": "A component of the install directory exceeds the Windows local filesystem limit of 255 characters."},

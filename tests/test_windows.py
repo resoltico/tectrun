@@ -17,7 +17,7 @@ import time
 import unittest
 import warnings
 import zipfile
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from ctypes import wintypes
 from hashlib import sha256
 from pathlib import Path
@@ -978,10 +978,11 @@ class WindowsTests(unittest.TestCase):
         self.assertFalse(pending.exists())
         self.assertFalse(self.dest.exists())
 
-    def test_saved_uninstall_empty_stage_denial_has_a_manual_recovery(self) -> None:
-        self.install()
-        pending = self.dest / ".sample-install-removing-created"
-        command, env, marker = self._fault_command("stage-cleanup")
+    def _deny_committed_uninstall_cleanup(self, checkpoint: str, member: str | None) -> Path:
+        command, env, marker = self._fault_command(checkpoint)
+        marker.unlink(missing_ok=True)
+        release = marker.with_suffix(".release")
+        release.unlink(missing_ok=True)
         child = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             until = time.monotonic() + 15
@@ -989,46 +990,126 @@ class WindowsTests(unittest.TestCase):
                 time.sleep(0.1)
             self.assertTrue(marker.exists())
             (stage,) = self.dest.glob(".sample-stage-*")
-            self.assertEqual(list(stage.iterdir()), [])
-            receipt = (pending / "receipt.json").read_bytes()
-            self._change_acl(self.dest, "(DC)")
-            try:
-                self._change_acl(stage, "(DE)")
-                try:
-                    marker.with_suffix(".release").touch()
-                    stdout, stderr = child.communicate(timeout=30)
-                    state = "removed" if not self.program.exists() and not self.receipt.exists() else "active"
-                    self.assertEqual(
-                        (child.returncode == 0, state), OPERATION_OUTCOMES["uninstall cleanup failed"]
-                    )
-                    self.assertIn(b"was removed. Cleanup is incomplete.", stderr)
-                    self.assertIn(str(stage).encode(), stderr)
-                    self.assertNotIn(b"has been uninstalled.", stdout)
-                    self.assertEqual((pending / "receipt.json").read_bytes(), receipt)
-                finally:
-                    self._change_acl(stage, None)
-            finally:
-                self._change_acl(self.dest, None)
+            with ExitStack() as obstruction:
+                if member:
+                    obstruction.enter_context((stage / member).open("rb"))
+                else:
+                    self._change_acl(self.dest, "(DC)")
+                    obstruction.callback(self._change_acl, self.dest, None)
+                    self._change_acl(stage, "(DE)")
+                    obstruction.callback(self._change_acl, stage, None)
+                release.touch()
+                stdout, stderr = child.communicate(timeout=30)
         finally:
-            marker.with_suffix(".release").touch()
+            release.touch()
             if child.poll() is None:
                 child.communicate(timeout=30)
 
+        state = "removed" if not self.program.exists() and not self.receipt.exists() else "active"
+        self.assertEqual((child.returncode == 0, state), OPERATION_OUTCOMES["uninstall cleanup failed"])
+        self.assertIn(b"was removed. Cleanup is incomplete.", stderr)
+        self.assertIn(str(stage).encode(), stderr)
+        self.assertNotIn(b"has been uninstalled.", stdout)
+        (evidence,) = [line for line in stderr.splitlines() if line.startswith(b'{"Stage":')]
+        record = self.home / "uninstall-recovery.json"
+        record.write_bytes(evidence)
+        return record
+
+    def _run_stage_recovery(self, record: Path) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            self.command(self.home / "move-uninstall-stage.ps1", "-RecordFile", str(record)),
+            env=self.env,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+
+    def _check_stage_recovery_refusals(self, stage: Path, record: Path, original: dict[str, bytes]) -> None:
         unexpected = stage / "unexpected.txt"
         unexpected.write_bytes(b"preserve")
-        output = self.install(VERSIONS[0], "-Uninstall", success=False)
-        self.assertIn(str(stage), output)
-        with self.assertRaises(OSError):
-            stage.rmdir()
+        result = self._run_stage_recovery(record)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Unexpected stage entry", result.stderr)
         self.assertEqual(unexpected.read_bytes(), b"preserve")
-        self.assertEqual((pending / "receipt.json").read_bytes(), receipt)
         unexpected.unlink()
-        stage.rmdir()
-        result = self.install(VERSIONS[0], "-Uninstall")
-        self.assertIn("Finished uninstall cleanup", result)
-        self.assertEqual(
-            (True, "active" if self.dest.exists() else "removed"), OPERATION_OUTCOMES["completed uninstall"]
+
+        # A junction to the genuine stage must still be refused at the reported pathname.
+        actual = stage.with_name("uninstall-stage-control")
+        stage.rename(actual)
+        subprocess.run(
+            [
+                SHELL,
+                "-NoProfile",
+                "-Command",
+                (
+                    "New-Item -ItemType Junction -Path $env:FIXTURE_JUNCTION "
+                    "-Target $env:FIXTURE_TARGET | Out-Null"
+                ),
+            ],
+            env=self.env | {"FIXTURE_JUNCTION": str(stage), "FIXTURE_TARGET": str(actual)},
+            capture_output=True,
+            timeout=30,
+            check=True,
         )
+        try:
+            result = self._run_stage_recovery(record)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"not an ordinary directory", result.stderr)
+            self.assertEqual({item.name: item.read_bytes() for item in actual.iterdir()}, original)
+        finally:
+            stage.rmdir()
+            actual.rename(stage)
+
+        changed = json.loads(record.read_bytes())
+        changed["ReceiptHash"] = "0" * 64
+        bad_record = self.home / "unverified-recovery.json"
+        bad_record.write_text(json.dumps(changed), encoding="utf-8")
+        result = self._run_stage_recovery(bad_record)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Recovery file could not be verified", result.stderr)
+        self.assertEqual({item.name: item.read_bytes() for item in stage.iterdir()}, original)
+
+    def test_saved_uninstall_stage_denial_has_a_guarded_manual_recovery(self) -> None:
+        release_guide = Path(__file__).parents[1] / "RELEASE.md"
+        section = release_guide.read_text(encoding="utf-8").split("### Windows uninstall stage recovery", 1)[
+            1
+        ]
+        procedure = section.split("~~~powershell\n", 1)[1].split("~~~", 1)[0]
+        (self.home / "move-uninstall-stage.ps1").write_text(procedure, encoding="utf-8-sig")
+        pending = self.dest / ".sample-install-removing-created"
+        for checkpoint, member, names in (
+            ("previous-cleanup", "previous.exe", {"previous.exe", "recovery.txt"}),
+            ("journal-cleanup", "recovery.txt", {"recovery.txt"}),
+            ("stage-cleanup", None, set()),
+        ):
+            with self.subTest(checkpoint=checkpoint):
+                self.install()
+                receipt = (self.receipt / "receipt.json").read_bytes()
+                record = self._deny_committed_uninstall_cleanup(checkpoint, member)
+                evidence = json.loads(record.read_bytes())
+                stage = Path(evidence["Stage"])
+                self.assertEqual(Path(evidence["Pending"]), pending)
+                original = {item.name: item.read_bytes() for item in stage.iterdir()}
+                self.assertEqual(set(original), names)
+                output = self.install(VERSIONS[0], "-Uninstall", success=False)
+                self.assertIn(str(stage), output)
+                self.assertEqual((pending / "receipt.json").read_bytes(), receipt)
+
+                if member == "previous.exe":
+                    self._check_stage_recovery_refusals(stage, record, original)
+                result = self._run_stage_recovery(record)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                preserved = Path(os.fsdecode(result.stdout).strip())
+                self.assertEqual(preserved.parent, self.dest.parent)
+                self.assertFalse(stage.exists())
+                self.assertEqual({item.name: item.read_bytes() for item in preserved.iterdir()}, original)
+                output = self.install(VERSIONS[0], "-Uninstall")
+                self.assertIn("Finished uninstall cleanup", output)
+                self.assertFalse(pending.exists())
+                self.assertEqual(
+                    (True, "active" if self.dest.exists() else "removed"),
+                    OPERATION_OUTCOMES["completed uninstall"],
+                )
 
     def test_saved_install_cleanup_denial_reports_active_receipt(self) -> None:
         script = self.home / VERSIONS[0] / "install.ps1"

@@ -158,7 +158,77 @@ Compare the result with the entry for the exact script filename in the publisher
 
 For offline removal, recommend saving the exact installed release’s verified installer under its original filename and keeping the printed uninstall command with the original install directory. Test that explicit command with release downloads unavailable. A compatible installation record, matching product and command, verified install location and resolved recovery govern admission. A product version difference alone does not prevent removal.
 
-On Windows, if uninstall reports that the installation was removed and names its private staging directory as the cleanup failure, release the process holding that directory open. If the reported staging directory is an ordinary empty directory and the pending uninstall record is still present, delete only that exact empty directory with PowerShell’s `[IO.Directory]::Delete($stage, $false)`, where `$stage` is the reported path. Run the same offline uninstall command again to finish verified receipt cleanup. Preserve the stage and its contents for inspection if it contains files, is a reparse point, or its identity or outcome is uncertain. [User uninstall instructions](README.md#uninstall)
+### Windows uninstall stage recovery
+
+Use this procedure after a saved installer expressly reports that uninstall removed the installation and provides a recovery record for a private stage. Clear the actual deletion obstruction, such as a denied ACL or an open handle. Close other installer or recovery sessions for this destination. Preserve the stage and pending receipt if the committed outcome or the record is uncertain.
+
+Save the JSON line from that diagnostic to `uninstall-recovery.json`. Save the following PowerShell block as `move-uninstall-stage.ps1` and run it with `-RecordFile .\uninstall-recovery.json`. It checks the diagnostic's hashes and moves the whole verified stage to a new sibling of the install directory. Keep that preserved copy until the same offline uninstall command has finished processing the pending receipt.
+
+~~~powershell
+param([Parameter(Mandatory)][string]$RecordFile)
+$ErrorActionPreference = 'Stop'
+$record = Get-Content -LiteralPath $RecordFile -Raw | ConvertFrom-Json
+foreach ($path in @($record.Stage, $record.Pending)) {
+    if ($path -isnot [string] -or $path -notmatch '\A[A-Za-z]:[\\/]') {
+        throw 'The recovery record must name absolute local-drive paths.'
+    }
+}
+$stage = Get-Item -LiteralPath $record.Stage -Force
+$pending = Get-Item -LiteralPath $record.Pending -Force
+if ($pending.Name -cnotmatch '\A\.([A-Za-z][A-Za-z0-9_-]{0,47})-install-removing(?:-created)?\z') {
+    throw 'The pending receipt name does not match an uninstall record.'
+}
+$command = $Matches[1]
+$stagePrefix = '.' + $command + '-stage-'
+$directory = $stage.Parent
+if (-not $directory -or -not $directory.Parent -or
+    $pending.Parent.FullName -ine $directory.FullName -or
+    $stage.Name -cnotmatch ('\A' + [regex]::Escape($stagePrefix) + '[0-9a-f]{32}\z')) {
+    throw 'The stage and pending receipt do not match one installation directory.'
+}
+foreach ($item in @($stage, $pending)) {
+    while ($item) {
+        if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Recovery path is not an ordinary directory: $($item.FullName)"
+        }
+        $item = $item.Parent
+    }
+}
+foreach ($name in @("$command.exe", ".$command-install", ".$command-install.lock")) {
+    if (Test-Path -LiteralPath (Join-Path $directory.FullName $name)) {
+        throw 'An active installation or installer lock exists.'
+    }
+}
+foreach ($filter in @("$stagePrefix*", ".$command-install-removing*")) {
+    if (@(Get-ChildItem -LiteralPath $directory.FullName -Force -Filter $filter).Count -ne 1) {
+        throw 'More than one stage or pending receipt may exist.'
+    }
+}
+function Assert-RecoveryFile($File, [string]$Hash) {
+    if ($File -isnot [IO.FileInfo] -or ($File.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $Hash -cnotmatch '\A[0-9a-f]{64}\z' -or
+        (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash -ine $Hash) {
+        throw "Recovery file could not be verified: $($File.FullName)"
+    }
+}
+Assert-RecoveryFile (Get-Item -LiteralPath (Join-Path $pending.FullName 'receipt.json') -Force) $record.ReceiptHash
+$expected = @{ 'previous.exe' = $record.BinaryHash; 'recovery.txt' = $record.JournalHash }
+$names = @(Get-ChildItem -LiteralPath $stage.FullName -Force | ForEach-Object {
+    if ($_.Name -cnotin @('previous.exe', 'recovery.txt')) {
+        throw "Unexpected stage entry: $($_.FullName)"
+    }
+    Assert-RecoveryFile $_ $expected[$_.Name]
+    $_.Name
+})
+if ('previous.exe' -in $names -and 'recovery.txt' -notin $names) {
+    throw 'The prior executable has no recovery journal.'
+}
+$preserved = Join-Path $directory.Parent.FullName ('.tectrun-review-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::Move($stage.FullName, $preserved)
+$preserved
+~~~
+
+If any check fails, leave the stage and its contents in place for inspection. A stage may legitimately contain both `previous.exe` and `recovery.txt`, only `recovery.txt`, or neither. Retry with the [original offline uninstall command](README.md#uninstall) only after the stage has moved successfully.
 
 ## Trust and recovery
 

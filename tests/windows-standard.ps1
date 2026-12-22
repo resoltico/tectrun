@@ -78,7 +78,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not grant access to the disposable test directory.' }
 
     $source = Split-Path $PSScriptRoot
-    foreach ($item in @('.python-version', 'VERSION', 'tectrun', 'posix', 'powershell', 'tests', 'examples')) {
+    foreach ($item in @('.python-version', 'VERSION', 'RELEASE.md', 'tectrun', 'posix', 'powershell', 'tests', 'examples')) {
         Copy-Item -LiteralPath (Join-Path $source $item) -Destination $repo -Recurse
     }
     $workerPath = Join-Path $repo 'tests\windows-standard.ps1'

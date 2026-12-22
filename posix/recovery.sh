@@ -214,14 +214,23 @@ rollback() {
         stage=''
     fi
 }
-owned_destination_is_empty() {
-    [ ! -h "${install_dir}" ] || return 1
-    [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ] || return 1
-    [ -r "${install_dir}" ] && [ -x "${install_dir}" ] || return 1
-    for remaining_entry in "${install_dir}"/* "${install_dir}"/.[!.]* "${install_dir}"/..?*; do
-        if [ -e "${remaining_entry}" ] || [ -h "${remaining_entry}" ]; then return 1; fi
-    done
-    return 0
+destination_removal_resolved() {
+    # The pathname can go away or be replaced while cleanup is running.
+    # A failed identity lookup alone does not establish either outcome.
+    if remaining_identity=$(stat "${identity_option}" '%d:%i' "${install_dir}" 2>/dev/null); then
+        [ "${remaining_identity}" = "${locked_directory_identity}" ] || return 0
+        for remaining_entry in "${install_dir}"/* "${install_dir}"/.[!.]* "${install_dir}"/..?*; do
+            if [ -e "${remaining_entry}" ] || [ -h "${remaining_entry}" ]; then return 0; fi
+        done
+        # A failed rmdir on a still-owned directory needs inspection unless
+        # we positively observed an entry to retain.
+        return 1
+    fi
+    remaining_parent=${install_dir%/*}
+    remaining_parent=${remaining_parent:-/}
+    [ -x "${remaining_parent}" ] &&
+        find "${remaining_parent%/}/." ! -name . -prune >/dev/null 2>&1 &&
+        [ ! -e "${install_dir}" ] && [ ! -h "${install_dir}" ]
 }
 cleanup() {
     cleanup_status=$1
@@ -264,9 +273,12 @@ cleanup() {
         cleanup_failed=1
         warn temporary-files-retained "${tmp}"
     fi
-    if [ "${remove_created_dir:-0}" = 1 ] &&
-        [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then
-        if ! rmdir "${install_dir}" 2>/dev/null && owned_destination_is_empty; then
+    if [ "${remove_created_dir:-0}" = 1 ]; then
+        if [ ! -h "${install_dir}" ] &&
+            [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ] &&
+            rmdir "${install_dir}" 2>/dev/null; then
+            :
+        elif ! destination_removal_resolved; then
             cleanup_failed=1
             warn could-not-remove-owned-directory "${install_dir}"
         fi

@@ -122,6 +122,8 @@ With Windows PowerShell 5.1, choose an install directory shorter than 248 charac
 
 Use an ordinary absolute local-drive path, such as `C:\Users\you\Tools\my-tool`. Choose a directory whose ancestors contain no junctions or other reparse points. When allowing the installer to edit PATH, keep semicolons and percent signs out of the installation path.
 
+If uninstall reports committed removal and a private staging cleanup failure, clear the actual obstruction, such as a denied ACL or an open handle. Use the guarded recovery procedure to preserve the stage before retrying. [Windows uninstall stage recovery](RELEASE.md#windows-uninstall-stage-recovery)
+
 ## Build from a clean checkout
 
 Use Git and the CPython release in [`.python-version`](.python-version). Run from the Tectrun checkout root. Use `python3` if that is the name of the pinned interpreter on your system. The output directory must be new, and its parent must support atomic directory rename without replacing an existing destination.

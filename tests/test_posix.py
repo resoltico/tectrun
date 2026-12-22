@@ -699,21 +699,84 @@ exit 7
         self.assertEqual(self.startup.read_bytes(), profile)
 
     def test_uninstall_reports_denial_removing_owned_empty_destination(self) -> None:
-        self.invoke()
+        modes = ("injected", "0755", "0111") if os.geteuid() != 0 else ("injected",)
+        for mode in modes:
+            with self.subTest(mode=mode):
+                self.invoke()
+                marker = self.home / "rmdir-status"
+                marker.unlink(missing_ok=True)
+                self.fixture_tool(
+                    "rmdir",
+                    """
+                    if [ "$1" != "$SAMPLE_INSTALL_DIR" ]; then exec /bin/rmdir "$@"; fi
+                    if [ "$FIXTURE_MODE" = injected ]; then exit 91; fi
+                    /bin/chmod "$FIXTURE_MODE" "$SAMPLE_INSTALL_DIR"
+                    /bin/chmod u-w "$FIXTURE_PARENT"
+                    /bin/rmdir "$@"
+                    status=$?
+                    printf '%s\n' "$status" >"$FIXTURE_MARKER"
+                    exit "$status"
+                    """,
+                )
+                try:
+                    result = self.invoke(
+                        TAGS[0],
+                        "--uninstall",
+                        success=False,
+                        FIXTURE_MODE=mode,
+                        FIXTURE_PARENT=str(self.root),
+                        FIXTURE_MARKER=str(marker),
+                    )
+                    if mode != "injected":
+                        self.assertNotEqual(int(marker.read_text()), 0)
+                finally:
+                    self.root.chmod(0o700)
+                    if self.bin.exists():
+                        self.bin.chmod(0o755)
+                self.assertEqual(list(self.bin.iterdir()), [])
+                self.assertIn(
+                    f"Could not verify removal of the installation directory: {self.bin}", result.stderr
+                )
+                self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
+                self.assertNotIn("has been uninstalled", result.stdout)
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+                self.bin.rmdir()
+
+    def test_uninstall_preserves_observed_replacement_and_nonempty_destination(self) -> None:
         self.fixture_tool(
             "rmdir",
             """
-            if [ "$1" = "$SAMPLE_INSTALL_DIR" ]; then exit 91; fi
-            exec /bin/rmdir "$@"
+            if [ "$1" != "$SAMPLE_INSTALL_DIR" ]; then exec /bin/rmdir "$@"; fi
+            case "$FIXTURE_CHANGE" in
+                populated) printf '%s' unrelated >"$1/foreign" ;;
+                gone) /bin/rmdir "$1" ;;
+                replaced) /bin/rmdir "$1" && /bin/mv "$FIXTURE_REPLACEMENT" "$1" ;;
+            esac
+            exit 91
             """,
         )
-        result = self.invoke(TAGS[0], "--uninstall", success=False)
-        self.assertEqual(list(self.bin.iterdir()), [])
-        self.assertIn(f"Could not remove the empty installation directory: {self.bin}", result.stderr)
-        self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
-        self.assertNotIn("has been uninstalled", result.stdout)
-        self.assertEqual(self.startup.read_bytes(), self.original)
-        self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+        replacement = self.root / "replacement"
+        for change in ("populated", "gone", "replaced"):
+            with self.subTest(change=change):
+                self.invoke()
+                if change == "replaced":
+                    replacement.mkdir()
+                    (replacement / "foreign").write_bytes(b"unrelated")
+                result = self.invoke(
+                    TAGS[0],
+                    "--uninstall",
+                    FIXTURE_CHANGE=change,
+                    FIXTURE_REPLACEMENT=str(replacement),
+                )
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                if change == "gone":
+                    self.assertFalse(self.bin.exists())
+                else:
+                    self.assertEqual((self.bin / "foreign").read_bytes(), b"unrelated")
+                    (self.bin / "foreign").unlink()
+                    self.bin.rmdir()
 
     def test_term_after_uninstall_commit_preserves_status_and_finishes_cleanup(self) -> None:
         scratch = self.root / "uninstall-scratch"

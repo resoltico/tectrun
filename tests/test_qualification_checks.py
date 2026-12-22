@@ -2,10 +2,14 @@
 # Copyright 2026 Ervins Strauhmanis
 """Rejection fixtures for the source contract gates."""
 
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+from tests.model.durability import _require_unused_device
 from tests.policy import check_policy
 from tests.qualification_checks import changelog_format, dependency_boundary, image_pins, pin_consistency
 
@@ -44,6 +48,29 @@ class QualificationChecksTests(unittest.TestCase):
     def test_dependency_boundary_refuses_an_adapter_in_core(self) -> None:
         with self.assertRaisesRegex(ValueError, "tectrun-core.*tectrun-os"):
             dependency_boundary(read("tests/gates/metadata-broken.json"))
+
+    def test_nbd_preflight_refuses_aliases_and_distinct_misnamed_devices(self) -> None:
+        device = MagicMock(spec=Path)
+        device.name = "nbd1"
+        device.__str__.return_value = "/dev/nbd1"
+        device_numbers = SimpleNamespace(major=lambda _: 43, minor=lambda value: value)
+        with (
+            patch("tests.model.durability.os", device_numbers),
+            patch.object(Path, "exists", return_value=False),
+            patch.object(
+                Path,
+                "read_text",
+                autospec=True,
+                side_effect=lambda path, **_: "43:32\n" if path.name == "dev" else "0\n",
+            ),
+        ):
+            device.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=32)
+            _require_unused_device(device)
+            for minor in (0, 448):
+                with self.subTest(minor=minor):
+                    device.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=minor)
+                    with self.assertRaisesRegex(ValueError, f"device number 43:{minor}; sysfs reports 43:32"):
+                        _require_unused_device(device)
 
     def test_changelog_refuses_out_of_order_headings(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unexpected Unreleased heading"):

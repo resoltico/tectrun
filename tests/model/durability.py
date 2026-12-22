@@ -47,10 +47,19 @@ def _run(*arguments: str | Path) -> None:
 def _require_unused_device(device: Path) -> None:
     # Only the disposable qualification device is eligible. mkfs takes a
     # private regular file, so it can never format the supplied device.
-    if not re.fullmatch(r"/dev/nbd[0-9]+", str(device)) or not stat.S_ISBLK(device.lstat().st_mode):
+    if not re.fullmatch(r"/dev/nbd[0-9]+", str(device)):
         msg = f"An allocated /dev/nbdN block device is required, received {device}."
         raise ValueError(msg)
+    node = device.lstat()
+    if not stat.S_ISBLK(node.st_mode):
+        msg = f"An allocated NBD block device is required, received {device}."
+        raise ValueError(msg)
     state = Path("/sys/block") / device.name
+    expected = (state / "dev").read_text(encoding="ascii").strip()
+    actual = f"{os.major(node.st_rdev)}:{os.minor(node.st_rdev)}"
+    if actual != expected:
+        msg = f"The qualification device {device} has device number {actual}; sysfs reports {expected}."
+        raise ValueError(msg)
     if (state / "pid").exists() or (state / "size").read_text(encoding="ascii").strip() != "0":
         msg = f"The qualification device is already attached: {device}."
         raise ValueError(msg)

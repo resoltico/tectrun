@@ -51,7 +51,7 @@ $tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWN
         # created without Force so even a pre-existing directory is refused.
         if (!$env:LOCALAPPDATA) { Write-BootstrapError $temp_failed; return 1 }
         $parent = Join-Path $env:LOCALAPPDATA 'Temp'
-        $leaf = 'tectrun-' + (New-Guid).ToString('N')
+        $leaf = 'tectrun-' + [guid]::NewGuid().ToString('N')
         $candidate = Join-Path $parent $leaf
         $null = New-Item -Path $candidate -ItemType Directory
         $work = $candidate

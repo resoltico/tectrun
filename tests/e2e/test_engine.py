@@ -523,6 +523,10 @@ def _saved_launcher(release: Release, env: dict[str, str]) -> tuple[list[str], P
         return ["/bin/sh", str(release.bundle / "install.sh")], Path(env["TMPDIR"])
     scratch = Path(env["LOCALAPPDATA"]) / "Temp"
     scratch.mkdir(parents=True, exist_ok=True)
+    # A Python intermediary does not filter PowerShell 7 module paths for Desktop.
+    for key in tuple(env):
+        if key.casefold() == "psmodulepath":
+            del env[key]
     powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     return [
         str(powershell),
@@ -575,9 +579,12 @@ def _remote_environment(root: Path, release: Release, home: Path) -> dict[str, s
     transport = _transport(root)
     temporary = root / "temp"
     temporary.mkdir()
+    system_path = os.defpath
+    if sys.platform == "darwin":
+        system_path += os.pathsep + "/usr/sbin"
     return release.environment(
         home,
-        PATH=f"{transport}{os.pathsep}{os.defpath}",
+        PATH=f"{transport}{os.pathsep}{system_path}",
         TMPDIR=str(temporary),
         TECTRUN_TEST_PRODUCT=release.command,
         TECTRUN_TEST_BUNDLE=str(release.bundle),

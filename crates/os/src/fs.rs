@@ -8,6 +8,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+use tectrun_record::record::FileIdentity as StoredIdentity;
 
 #[cfg(unix)]
 #[path = "fs/unix.rs"]
@@ -115,6 +116,45 @@ pub fn identity(path: &Path) -> io::Result<FileIdentity> {
 /// Returns the native metadata error if the open file cannot be observed.
 pub fn file_identity(file: &File) -> io::Result<FileIdentity> {
     platform::file_identity(file)
+}
+
+impl From<FileIdentity> for StoredIdentity {
+    fn from(identity: FileIdentity) -> Self {
+        Self::Local {
+            device: identity.device,
+            inode: identity.inode,
+        }
+    }
+}
+
+/// Identify a file for recovery, using the identity form already recorded when
+/// checking durable state.
+///
+/// # Errors
+/// Propagates an observation error.
+pub(crate) fn durable_identity(
+    path: &Path,
+    expected: Option<StoredIdentity>,
+) -> io::Result<StoredIdentity> {
+    #[cfg(target_os = "linux")]
+    if !matches!(expected, Some(StoredIdentity::Local { .. })) {
+        return platform::durable_identity(path);
+    }
+    let _ = expected;
+    identity(path).map(Into::into)
+}
+
+#[cfg(unix)]
+pub(crate) fn durable_file_identity(
+    file: &File,
+    expected: Option<StoredIdentity>,
+) -> io::Result<StoredIdentity> {
+    #[cfg(target_os = "linux")]
+    if !matches!(expected, Some(StoredIdentity::Local { .. })) {
+        return platform::durable_file_identity(file);
+    }
+    let _ = expected;
+    file_identity(file).map(Into::into)
 }
 
 /// Test metadata from a no-follow observation. Windows treats every reparse

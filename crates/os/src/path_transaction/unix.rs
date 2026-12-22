@@ -46,35 +46,21 @@ struct ImageSeal {
 impl ImageSeal {
     fn capture(image: &Image) -> Self {
         Self {
-            identity: store_identity(image.identity),
+            identity: image.durable,
             mode: image.mode,
             sha256: digest(&image.bytes),
         }
     }
 
     fn matches(&self, image: &Image) -> bool {
-        self.identity == store_identity(image.identity)
+        image.matches_identity(self.identity)
             && self.mode == image.mode
             && self.sha256 == digest(&image.bytes)
     }
 }
 
-fn store_identity(identity: fs::FileIdentity) -> FileIdentity {
-    FileIdentity {
-        device: identity.device,
-        inode: identity.inode,
-    }
-}
-
-fn native_identity(identity: FileIdentity) -> fs::FileIdentity {
+fn metadata_identity(metadata: &Metadata) -> fs::FileIdentity {
     fs::FileIdentity {
-        device: identity.device,
-        inode: identity.inode,
-    }
-}
-
-fn metadata_identity(metadata: &Metadata) -> FileIdentity {
-    FileIdentity {
         device: metadata.dev(),
         inode: metadata.ino(),
     }
@@ -85,9 +71,10 @@ fn observe_raw(path: &Path) -> Result<Option<Image>, Error> {
         Ok(metadata) if metadata.is_file() && !fs::is_alias(&metadata) => {
             let snapshot = startup::observe(path)?;
             if snapshot.physical != path
-                || snapshot.image.as_ref().is_none_or(|image| {
-                    store_identity(image.identity) != metadata_identity(&metadata)
-                })
+                || snapshot
+                    .image
+                    .as_ref()
+                    .is_none_or(|image| image.identity != metadata_identity(&metadata))
             {
                 return Err(Error::Changed);
             }
@@ -118,7 +105,7 @@ impl Work {
     ) -> Result<Self, Error> {
         let before = snapshot.image.as_ref().map(ImageSeal::capture);
         let after = ImageSeal {
-            identity: store_identity(staged.identity),
+            identity: staged.identity,
             mode: before.as_ref().map_or(0o600, |image| image.mode),
             sha256: digest(bytes),
         };
@@ -132,7 +119,7 @@ impl Work {
                 return Err(Error::Changed);
             }
             let preimage = fs::open_regular(&retained)?;
-            if store_identity(fs::file_identity(&preimage)?) != before.identity {
+            if fs::durable_file_identity(&preimage, Some(before.identity))? != before.identity {
                 return Err(Error::Changed);
             }
             // The user may have edited the old startup file without flushing
@@ -147,7 +134,7 @@ impl Work {
             logical: session::path_to_record(logical),
             physical: session::path_to_record(&snapshot.physical),
             stage: session::path_to_record(&staged.directory),
-            stage_identity: store_identity(fs::identity(&staged.directory)?),
+            stage_identity: fs::durable_identity(&staged.directory, None)?,
             before,
             after,
         })
@@ -184,7 +171,8 @@ impl Work {
             Ok(metadata)
                 if metadata.is_dir()
                     && !fs::is_alias(&metadata)
-                    && metadata_identity(&metadata) == self.stage_identity =>
+                    && fs::durable_identity(stage, Some(self.stage_identity))?
+                        == self.stage_identity =>
             {
                 if stdfs::canonicalize(stage)? != stage {
                     return Err(Error::Changed);
@@ -236,7 +224,7 @@ impl Work {
             &Staged {
                 directory: stage,
                 file,
-                identity: native_identity(self.after.identity),
+                identity: self.after.identity,
             },
         )?;
         Ok(None)
@@ -270,7 +258,7 @@ impl Work {
                 &Staged {
                     directory: stage,
                     file: retained,
-                    identity: native_identity(before.identity),
+                    identity: before.identity,
                 },
             )?;
         } else {
@@ -299,8 +287,12 @@ impl Work {
                 Ok(metadata)
                     if metadata.is_file()
                         && !fs::is_alias(&metadata)
-                        && seal
-                            .is_some_and(|seal| metadata_identity(&metadata) == seal.identity) =>
+                        && match seal {
+                            Some(seal) => {
+                                fs::durable_identity(&path, Some(seal.identity))? == seal.identity
+                            }
+                            None => false,
+                        } =>
                 {
                     fs::remove_file(&path)?;
                 }
@@ -472,12 +464,7 @@ pub(super) fn prepare_uninstall(
             .as_ref()
             .filter(|_| logical == snapshot.physical)
             .map_or(Removal::Unmatched, |image| {
-                startup::remove_line(
-                    image,
-                    native_identity(*identity),
-                    line,
-                    prefix_sha256.as_deref(),
-                )
+                startup::remove_line(image, *identity, line, prefix_sha256.as_deref())
             });
         match outcome {
             Removal::Changed(bytes) => {
@@ -565,7 +552,7 @@ mod tests {
         else {
             panic!("Expected one recorded startup edit")
         };
-        assert_eq!(*identity, store_identity(fs::identity(&profile)?));
+        assert_eq!(*identity, fs::durable_identity(&profile, None)?);
         assert_eq!(prefix_sha256.as_deref(), Some(digest(contents).as_str()));
         work.restore()?;
         work.restore()?;

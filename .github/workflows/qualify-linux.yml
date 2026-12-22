@@ -240,7 +240,7 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nbdkit nbd-client e2fsprogs
           dpkg-query -W nbdkit nbd-client e2fsprogs
           if [[ ! -b /dev/nbd0 ]]; then
-            sudo modprobe nbd nbds_max=1
+            sudo modprobe nbd nbds_max=2
             sudo udevadm settle
           fi
           test -b /dev/nbd0
@@ -249,6 +249,14 @@ jobs:
             "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
             "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault" \
             "$(command -v python)" -m tests.model.durability /dev/nbd0
+      - name: Recover after device renumbering and reject substituted identities
+        run: |
+          test -b /dev/nbd1
+          ulimit -c 0
+          sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
+            "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
+            "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault" \
+            "$(command -v python)" -m tests.model.device_identity /dev/nbd0 /dev/nbd1
 
   nightly-model:
     name: Native Linux nightly model shard ${{ matrix.shard }}

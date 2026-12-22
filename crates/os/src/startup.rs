@@ -14,7 +14,7 @@ use std::{
 };
 
 use tectrun_core::path_edit::{self, Removal, StartupEntry, StartupFile, StartupInputs};
-use tectrun_record::record::digest;
+use tectrun_record::record::{FileIdentity as StoredIdentity, digest};
 
 use crate::fs::{self, FileIdentity, RenameError, ResolveError};
 
@@ -42,6 +42,7 @@ pub struct Snapshot {
 #[derive(Debug, Eq, PartialEq)]
 pub struct Image {
     pub identity: FileIdentity,
+    pub durable: StoredIdentity,
     pub bytes: Vec<u8>,
     pub mode: u32,
 }
@@ -50,7 +51,16 @@ pub struct Image {
 pub struct Staged {
     pub directory: PathBuf,
     pub file: PathBuf,
-    pub identity: FileIdentity,
+    pub identity: StoredIdentity,
+}
+
+impl Image {
+    pub(crate) fn matches_identity(&self, expected: StoredIdentity) -> bool {
+        match expected {
+            StoredIdentity::Local { .. } => StoredIdentity::from(self.identity) == expected,
+            StoredIdentity::LinuxExt4 { .. } => self.durable == expected,
+        }
+    }
 }
 
 /// # Errors
@@ -94,6 +104,7 @@ pub fn observe(logical: &Path) -> Result<Snapshot, Error> {
     };
     let metadata = file.metadata()?;
     let identity = fs::file_identity(&file)?;
+    let durable = fs::durable_file_identity(&file, None)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     if fs::identity(&physical)? != identity {
@@ -103,6 +114,7 @@ pub fn observe(logical: &Path) -> Result<Snapshot, Error> {
         physical,
         image: Some(Image {
             identity,
+            durable,
             bytes,
             mode: metadata.mode() & 0o7777,
         }),
@@ -133,7 +145,7 @@ pub fn stage(before: &Snapshot, bytes: &[u8]) -> Result<Staged, Error> {
     let directory = fs::create_private_temp(parent, "tectrun-path-")?;
     let file = directory.join("startup");
     let mode = before.image.as_ref().map_or(0o600, |image| image.mode);
-    match fs::write_exclusive(&file, bytes, mode).and_then(|()| fs::identity(&file)) {
+    match fs::write_exclusive(&file, bytes, mode).and_then(|()| fs::durable_identity(&file, None)) {
         Ok(identity) => Ok(Staged {
             directory,
             file,
@@ -153,7 +165,9 @@ pub fn stage(before: &Snapshot, bytes: &[u8]) -> Result<Staged, Error> {
 ///
 /// Refuses a concurrent change or a write that cannot be made durably.
 pub fn apply(logical: &Path, before: &Snapshot, staged: &Staged) -> Result<(), Error> {
-    if observe(logical)? != *before || fs::identity(&staged.file)? != staged.identity {
+    if observe(logical)? != *before
+        || fs::durable_identity(&staged.file, Some(staged.identity))? != staged.identity
+    {
         return Err(Error::Changed);
     }
     if let Some(image) = &before.image {
@@ -184,11 +198,11 @@ pub fn apply(logical: &Path, before: &Snapshot, staged: &Staged) -> Result<(), E
 #[must_use]
 pub fn remove_line(
     image: &Image,
-    identity: FileIdentity,
+    identity: StoredIdentity,
     line: &[u8],
     prefix_sha256: Option<&str>,
 ) -> Removal {
-    if image.identity != identity {
+    if !image.matches_identity(identity) {
         return Removal::Unmatched;
     }
     let last = image.bytes.strip_suffix(b"\n").unwrap_or(&image.bytes);

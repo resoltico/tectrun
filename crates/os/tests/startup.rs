@@ -41,7 +41,7 @@ fn replaces_the_target_with_native_bytes_and_preserves_a_later_append() {
     let Some(installed) = installed.image else {
         panic!("Missing installed image")
     };
-    assert_eq!(installed.identity, staged.identity);
+    assert_eq!(installed.durable, staged.identity);
     assert_eq!(installed.mode, 0o640);
     assert_eq!(
         startup::remove_line(&installed, staged.identity, line, Some(ORIGINAL_SHA256)),

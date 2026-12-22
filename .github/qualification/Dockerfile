@@ -62,8 +62,10 @@ ENV LD_LIBRARY_PATH=/opt/lazyfs/libs/libpcache/build
 
 FROM lazyfs AS lazyfs-matrix
 COPY --from=python-debian /usr/local/ /usr/local/
-# Directory sync is proposed in upstream PR 23. Remove this patch once the
-# pinned upstream accepts the matrix's directory sync and no-replace controls.
+# Directory sync: https://github.com/dsrhaslab/lazyfs/pull/23
+# No-replace flag rejection: https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680
+# When updating the pin, run the full LazyFS matrix without this patch. Remove
+# it once the no-replace and sync controls and all journal cuts pass.
 COPY .github/qualification/lazyfs-qualification.patch /tmp/lazyfs-qualification.patch
 RUN git apply --check /tmp/lazyfs-qualification.patch \
     && git apply /tmp/lazyfs-qualification.patch \

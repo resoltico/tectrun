@@ -18,6 +18,12 @@ use std::{
 
 use super::{FileIdentity, RenameError, ResolveError};
 
+#[cfg(target_os = "linux")]
+#[path = "unix/durable.rs"]
+mod durable;
+#[cfg(target_os = "linux")]
+pub(super) use durable::{durable_file_identity, durable_identity};
+
 pub(super) fn native_path(path: &Path) -> io::Result<Cow<'_, Path>> {
     if path.as_os_str().as_bytes().contains(&0) {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));

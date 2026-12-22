@@ -131,6 +131,8 @@ The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=S
 
 The unmodified pinned LazyFS image checks that a frame written by the engine's durable row routine survives a cache clear and that an unsynced frame disappears. That revision rejects `RENAME_NOREPLACE` at a vacant destination and lacks a directory sync handler. The derived test image forwards atomic no-replace and directory sync to its backing filesystem. On that image the model runs every before and after journal cut, clears cached data and compares recovery with the independent oracle. The matrix rejects an occupied destination and checks that synced bytes survive a rename and cache clear. The ext4 matrix below separately tests the loss of unsynced directory updates. [LazyFS harness](tests/lazyfs.sh) · [Test-image patch](.github/qualification/lazyfs-qualification.patch) · [Upstream directory sync proposal](https://github.com/dsrhaslab/lazyfs/pull/23)
 
+When updating the LazyFS pin, run the matrix below with the patch omitted. Remove the patch after unmodified upstream passes the vacant and occupied no-replace controls, the directory-sync control and all journal cuts. The pinned rename callback is the upstream location of the no-replace refusal. [Pinned rename callback](https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680)
+
 On a disposable Linux Docker host with the native Linux test output from above, expose the FUSE character device. Load the `fuse` module if needed on that host and confirm the device before starting. The container runs with networking disabled.
 
 ```sh
@@ -158,7 +160,7 @@ For a local run, use a disposable Linux VM with an unused NBD device, ext4 and t
 
 This tests ext4 recovery with a stable device identity and a storage cache that honors flushes. Windows file flushes and write-through moves need separate runtime qualification, and ordinary-user Win32 APIs do not offer the same parent-directory fsync contract. [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) · [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-movefileexw)
 
-To check device renumbering, use the same disposable VM and two unused NBD devices. Replace `-m tests.model.durability /dev/nbd0` in the workflow command with `-m tests.model.device_identity /dev/nbd0 /dev/nbd1`. The diagnostic checks the same image and inode after an update interrupted both before and after commit. Recovery currently refuses the changed device number. The check confirms the refusal preserves the installation, verifies recovery on the original device, and returns failure while renumbered recovery remains open. [Device-renumbering check](tests/model/device_identity.py)
+The same job reattaches ext4 images to a different NBD device after interrupted updates and uninstalls. It checks recovery on both sides of commit, including a cut after the startup PATH edit. Negative controls preserve all observed bytes after refusals of a changed filesystem UUID, replaced installation directory or byte-identical substituted executable. To run it locally with two unused NBD devices, replace `-m tests.model.durability /dev/nbd0` in the workflow command with `-m tests.model.device_identity /dev/nbd0 /dev/nbd1`. [Device-renumbering check](tests/model/device_identity.py)
 
 ## Reproduction and release controls
 

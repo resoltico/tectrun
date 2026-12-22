@@ -116,10 +116,17 @@ pub struct RecordedEngine {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct FileIdentity {
-    pub device: u64,
-    pub inode: u64,
+#[serde(untagged, deny_unknown_fields)]
+pub enum FileIdentity {
+    Local {
+        device: u64,
+        inode: u64,
+    },
+    LinuxExt4 {
+        filesystem_uuid: [u8; 16],
+        // Linux FILEID_INO32_GEN is an eight-byte inode and generation.
+        inode_generation_handle: [u8; 8],
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

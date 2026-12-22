@@ -6,31 +6,14 @@ use std::{io, path::Path};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tectrun_core::lifecycle::{Asset, Operation};
 
-use crate::{
-    fs::{self, FileIdentity},
-    path_transaction::PathWork,
-};
+use crate::{fs, path_transaction::PathWork};
 
 use super::Error;
 
 pub(super) const PREPARATION_BYTES: usize = 4096;
 pub(super) const MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Identity {
-    device: u64,
-    inode: u64,
-}
-
-impl From<FileIdentity> for Identity {
-    fn from(identity: FileIdentity) -> Self {
-        Self {
-            device: identity.device,
-            inode: identity.inode,
-        }
-    }
-}
+pub(super) use tectrun_record::record::FileIdentity as Identity;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -144,12 +127,20 @@ pub(super) fn exists(path: &Path) -> Result<bool, Error> {
 }
 
 pub(super) fn identity(path: &Path, directory: bool) -> Result<Option<Identity>, Error> {
+    identity_for(path, directory, None)
+}
+
+pub(super) fn identity_for(
+    path: &Path,
+    directory: bool,
+    expected: Option<Identity>,
+) -> Result<Option<Identity>, Error> {
     match fs::symlink_metadata(path) {
         Ok(metadata)
             if !fs::is_alias(&metadata)
                 && ((directory && metadata.is_dir()) || (!directory && metadata.is_file())) =>
         {
-            Ok(Some(fs::identity(path)?.into()))
+            Ok(Some(fs::durable_identity(path, expected)?))
         }
         Ok(_) => Err(Error::Changed(path.to_path_buf())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -162,8 +153,55 @@ pub(super) fn require(
     expected: Option<Identity>,
     directory: bool,
 ) -> Result<(), Error> {
-    if identity(path, directory)? != expected {
+    if identity_for(path, directory, expected)? != expected {
         return Err(Error::Changed(path.to_path_buf()));
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_never_treats_a_local_observation_as_a_persistent_identity() -> Result<(), Error> {
+        let directory = Path::new("/proc/sys");
+        let local = Identity::from(fs::identity(directory)?);
+        assert_eq!(identity(directory, true)?, Some(local));
+        require(directory, Some(local), true)?;
+        let ext4 = Identity::LinuxExt4 {
+            filesystem_uuid: [1; 16],
+            inode_generation_handle: [1; 8],
+        };
+        assert!(matches!(
+            require(directory, Some(ext4), true),
+            Err(Error::Changed(path)) if path == directory
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn identity_formats_remain_distinct_and_legacy_serialization_is_unchanged() -> io::Result<()> {
+        let legacy = Identity::Local {
+            device: 42,
+            inode: 24,
+        };
+        assert_eq!(
+            serde_json::to_string(&legacy).map_err(io::Error::other)?,
+            r#"{"device":42,"inode":24}"#
+        );
+        let durable = Identity::LinuxExt4 {
+            filesystem_uuid: [1; 16],
+            inode_generation_handle: [2; 8],
+        };
+        let mut encoded = serde_json::to_value(durable).map_err(io::Error::other)?;
+        assert_eq!(
+            serde_json::from_value::<Identity>(encoded.clone()).map_err(io::Error::other)?,
+            durable
+        );
+        encoded["device"] = 42.into();
+        encoded["inode"] = 24.into();
+        assert!(serde_json::from_value::<Identity>(encoded).is_err());
+        Ok(())
+    }
 }

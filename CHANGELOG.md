@@ -18,6 +18,7 @@
 - The stored engine supports `update` and offline `uninstall`. Uninstall keeps the installation directory and its persistent product lock.
 - On Windows, an update or uninstall can retain an in-use executable in a reported private directory. Remove the directory after the process using the executable exits.
 - Interrupted installation changes recover on the next run when the journal and affected files can be verified.
+- On ext4 with persistent file identity support, recovery can resume a new transaction after the same filesystem is reattached under a different Linux device number.
 - The release plan embeds the archive and engine SHA-256 digests. Existing checksum manifests and `bundle.json` are no longer used.
 - Linux selects an archive matching the detected libc, with an explicit static fallback.
 - Publishers opt into additional languages. Pending machine translations carry a visible notice.

@@ -395,16 +395,21 @@ fn rename_effect(
     let from_path = location.slot(asset, from, &manifest.preparation)?;
     let to_path = location.slot(asset, to, &manifest.preparation)?;
     let directory = asset_directory(asset);
-    let source = state::identity(&from_path, directory)?;
-    let destination = state::identity(&to_path, directory)?;
+    let source = state::identity_for(&from_path, directory, Some(expected))?;
+    let destination = state::identity_for(&to_path, directory, Some(expected))?;
     if source == Some(expected) && destination.is_none() {
         fs::rename_noreplace(&from_path, &to_path)?;
         return Ok(());
     }
     // A previous rollback may have completed both inverse moves for the asset.
-    let prior_restored =
-        from == Slot::Active && to == Slot::Candidate && source == manifest.active[index];
-    if reverse && destination == Some(expected) && (source.is_none() || prior_restored) {
+    if reverse
+        && destination == Some(expected)
+        && (source.is_none()
+            || (from == Slot::Active
+                && to == Slot::Candidate
+                && state::identity_for(&from_path, directory, manifest.active[index])?
+                    == manifest.active[index]))
+    {
         // Retry the sync even when a prior attempt already performed the move.
         fs::sync_parent(&to_path)?;
         if from_path.parent() != to_path.parent() {
@@ -799,7 +804,7 @@ fn clean_finished(location: &Location, manifest: &Manifest, phase: Phase) -> Res
         state::require(&workspace, Some(manifest.workspace), true)?;
         fs::remove_dir_all(&workspace)?;
     }
-    let current_record = state::identity(&location.record, true)?;
+    let current_record = state::identity_for(&location.record, true, Some(manifest.record))?;
     if current_record.is_some() && current_record != Some(manifest.record) {
         return Err(Error::Changed(location.record.clone()));
     }

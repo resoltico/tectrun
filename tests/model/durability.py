@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -105,30 +105,46 @@ def _attach(device: Path, socket: Path, server: subprocess.Popen[bytes]) -> None
         time.sleep(0.1)
 
 
+def _wait_for_server(server: subprocess.Popen[bytes], ready: Path, log: Path) -> None:
+    # nbdkit writes its PID file after it can accept connections. The Unix
+    # socket's pathname can exist before listen() starts accepting clients.
+    deadline = time.monotonic() + timeout(10)
+    while server.poll() is None and time.monotonic() < deadline:
+        try:
+            if ready.read_text(encoding="ascii").strip() == str(server.pid):
+                return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.02)
+    msg = f"nbdkit did not become ready to accept connections.\n{log.read_text(errors='replace')}"
+    raise RuntimeError(msg)
+
+
 @contextmanager
 def _mounted(device: Path, image: Path, mount: Path, *, crash: bool) -> Generator[None]:
     _require_unused_device(device)
     sock = image.with_suffix(".sock")
+    ready = image.with_suffix(".pid")
     log = image.with_suffix(".log")
     cache = ["--filter=cache"] if crash else []
     mode = ["cache=writeback"] if crash else []
     with (
         log.open("wb") as output,
         subprocess.Popen(
-            ["/usr/bin/nbdkit", "-f", "-U", sock, *cache, "file", image, *mode],
+            ["/usr/bin/nbdkit", "-f", "-U", sock, "-P", ready, *cache, "file", image, *mode],
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=output,
         ) as server,
     ):
         try:
-            deadline = time.monotonic() + timeout(10)
-            while not sock.is_socket() and server.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.02)
-            if not sock.is_socket():
-                msg = f"nbdkit did not open its control socket.\n{log.read_text(errors='replace')}"
-                raise RuntimeError(msg)
-            _attach(device, sock, server)
+            _wait_for_server(server, ready, log)
+            try:
+                _attach(device, sock, server)
+            except AssertionError as error:
+                with suppress(OSError):
+                    error.add_note(log.read_text(errors="replace"))
+                raise
             try:
                 _run("mount", "-t", "ext4", "-o", "commit=600", device, mount)
                 try:
@@ -154,6 +170,7 @@ def _mounted(device: Path, image: Path, mount: Path, *, crash: bool) -> Generato
                     server.kill()
                     server.wait(timeout=timeout(10))
             sock.unlink(missing_ok=True)
+            ready.unlink(missing_ok=True)
 
 
 def _rename_noreplace(source: Path, destination: Path) -> None:

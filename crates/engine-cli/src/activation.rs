@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tectrun_core::{
+    archive::Names,
     grammar::Version,
     lifecycle::{self, Asset, Operation, Request},
     messages::Message,
@@ -186,14 +187,15 @@ struct Payload<'a> {
 }
 
 fn acquire_payload<'a>(
-    plan: &'a Plan,
-    options: &Options,
-    platform: Platform,
+    request: &Install<'a>,
     scratch: &Scratch,
-    executable: &Path,
+    names: Names,
     cancellation: &Cancellation,
     presentation: &Presentation,
 ) -> Result<Payload<'a>, Failure> {
+    let plan = request.plan;
+    let platform = request.platform;
+    let executable = request.executable;
     let system = format!("{} {}", platform.os.name(), platform.arch.name());
     let target = select_target(&plan.targets, platform, libc_detection::host_libc()?)
         .map_err(|_| Failure::refusal(Refusal::UnsupportedTarget, system.clone()))?;
@@ -212,7 +214,7 @@ fn acquire_payload<'a>(
 
     check_cancel(cancellation)?;
     let default = DownloadBase::for_release(&plan.repository, plan.product_version);
-    let base = options.download_base.as_ref().unwrap_or(&default);
+    let base = request.options.download_base.as_ref().unwrap_or(&default);
     let archive_path = scratch.path().join("archive");
     download::fetch_verified(
         base,
@@ -231,7 +233,6 @@ fn acquire_payload<'a>(
     })?;
     let extraction = scratch.path().join("members");
     fs::create_dir(&extraction, 0o700)?;
-    let names = host::archive_names(scratch.path())?;
     let members = archive::extract(&archive_path, &target.target, &extraction, names)
         .map_err(|error| Failure::refusal(Refusal::UnsafeArchive, format!("{error:?}")))?;
     let program = extraction.join(&target.target.executable);
@@ -408,15 +409,14 @@ pub(crate) fn install(
         .parent()
         .ok_or(Refusal::InvalidInstallDirectory)?;
     let scratch = Scratch::near_or_temporary(parent)?;
-    let payload = acquire_payload(
-        plan,
-        request.options,
-        request.platform,
-        &scratch,
-        request.executable,
-        cancellation,
-        presentation,
+    let lock_path = location.lock_path();
+    let names = host::archive_names(
+        scratch.path(),
+        locked
+            .as_ref()
+            .map(|locked| (&locked._product, lock_path.as_path())),
     )?;
+    let payload = acquire_payload(&request, &scratch, names, cancellation, presentation)?;
     if resolve_directory(request.requested)? != location.install_dir() {
         return Err(Failure::refusal(
             Refusal::Installation(lifecycle::Refusal::OwnershipChanged),

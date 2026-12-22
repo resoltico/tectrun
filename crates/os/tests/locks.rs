@@ -56,6 +56,32 @@ fn product_lock_refuses_nonregular_leaf_and_unsafe_command() -> io::Result<()> {
 
 #[cfg(unix)]
 #[test]
+fn archive_names_use_the_held_product_lock_and_distinguish_literal_hard_links() -> io::Result<()> {
+    use tectrun_core::archive::Names;
+    use tectrun_os::host::archive_names;
+
+    let scratch = Scratch::new()?;
+    let Ok(lock) = acquire_product_lock(&scratch.0, "sample") else {
+        panic!("initial product lock");
+    };
+    let path = scratch.0.join(".sample-install.lock");
+    let folded = scratch.0.join(".SAMPLE-INSTALL.LOCK");
+    let names = if folded.try_exists()? {
+        Names::InsensitiveUnix
+    } else {
+        fs::hard_link(&path, &folded)?;
+        Names::SensitiveUnix
+    };
+    assert_eq!(identity(&folded)?, lock.identity()?);
+    assert_eq!(
+        archive_names(&scratch.0.join("absent-scratch"), Some((&lock, &path)))?,
+        names
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn path_lock_uses_explicit_state_directory_and_never_follows_the_lock_symlink() -> io::Result<()> {
     use std::os::unix::fs::symlink;
     let scratch = Scratch::new()?;

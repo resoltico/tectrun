@@ -90,12 +90,18 @@ class Table(TypedDict, closed=True):
     cases: list[Case]
 
 
-def _restrict_utilities(work: Path, environment: dict[str, str], utilities: Sequence[str]) -> None:
+def _restrict_utilities(
+    work: Path, environment: dict[str, str], utilities: Sequence[str], shell: Sequence[str]
+) -> None:
     path = work / "restricted tools"
     path.mkdir()
-    native = os.uname()
+    needs_sysctl = False
+    if "sysctl-if-needed" in utilities:
+        probe = fixture.run_argv([*shell, "-c", "uname -s && uname -m"], env=environment)
+        fixture.require(probe)
+        needs_sysctl = probe.stdout.splitlines() == [b"Darwin", b"x86_64"]
     for utility in utilities:
-        if utility == "sysctl-if-needed" and (native.sysname, native.machine) != ("Darwin", "x86_64"):
+        if utility == "sysctl-if-needed" and not needs_sysctl:
             continue
         name = "sysctl" if utility == "sysctl-if-needed" else utility
         candidates = ("sha256sum", "shasum", "openssl") if name == "sha256" else (name,)
@@ -406,7 +412,7 @@ class BootstrapTests(unittest.TestCase):
         else:
             _sh_platform_fixture(work, environment, scenario)
             if (utilities := case.get("utilities")) is not None:
-                _restrict_utilities(work, environment, utilities)
+                _restrict_utilities(work, environment, utilities, self.command)
             result = self._invoke_sh(case, script, arguments, environment)
         self.assertEqual(result.returncode, case["exit"], (result.stdout, result.stderr))
         if (diagnostic := case.get("diagnostic")) is not None:

@@ -51,7 +51,8 @@ jobs:
             echo 'actionlint accepted the ShellCheck control.' >&2
             exit 1
           fi
-          printf '%s\n' "$diagnostic" | rg 'SC2086'
+          printf '%s\n' "$diagnostic"
+          [[ "$diagnostic" == *SC2086* ]]
       - name: Check source boundaries, dependencies and pinned versions
         run: |
           python -m tests.qualification_checks --all

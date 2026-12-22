@@ -11,7 +11,7 @@ fi
 
 check_release() {
     result=0
-    rg --text --fixed-strings --quiet TECTRUN_FAULT "$1" || result=$?
+    LC_ALL=C grep -aFq TECTRUN_FAULT "$1" || result=$?
     case "$result" in
         0) return 1 ;;
         1) return 0 ;;

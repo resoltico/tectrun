@@ -162,12 +162,17 @@ For offline removal, recommend saving the exact installed release’s verified i
 
 Use this procedure after a saved installer expressly reports that uninstall removed the installation and provides a recovery record for a private stage. Clear the actual deletion obstruction, such as a denied ACL or an open handle. Close other installer or recovery sessions for this destination. Preserve the stage and pending receipt if the committed outcome or the record is uncertain.
 
-Save the JSON line from that diagnostic to `uninstall-recovery.json`. Save the following PowerShell block as `move-uninstall-stage.ps1` and run it with `-RecordFile .\uninstall-recovery.json`. It checks the diagnostic's hashes and moves the whole verified stage to a new sibling of the install directory. Keep that preserved copy until the same offline uninstall command has finished processing the pending receipt.
+Copy the separate line beginning with `{"Stage":` into `uninstall-recovery.json` and save it as UTF-8. A directly launched installer writes the record to redirected standard error as UTF-8. An installer invoked with `& .\install.ps1` writes it as a separate host line after the diagnostic. [PowerShell character encoding](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding)
+
+Save the following PowerShell block as `move-uninstall-stage.ps1` and run it with `-RecordFile .\uninstall-recovery.json`. It checks the hashes and moves the whole verified stage to a new sibling of the install directory by default. If that parent is unwritable, pass `-PreservationDirectory` with an existing writable ordinary directory on the same local drive and outside the installation tree. The move preserves the stage contents. Keep the preserved copy until the same offline uninstall command finishes processing the pending receipt.
 
 ~~~powershell
-param([Parameter(Mandatory)][string]$RecordFile)
+param(
+    [Parameter(Mandatory)][string]$RecordFile,
+    [string]$PreservationDirectory
+)
 $ErrorActionPreference = 'Stop'
-$record = Get-Content -LiteralPath $RecordFile -Raw | ConvertFrom-Json
+$record = Get-Content -LiteralPath $RecordFile -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($path in @($record.Stage, $record.Pending)) {
     if ($path -isnot [string] -or $path -notmatch '\A[A-Za-z]:[\\/]') {
         throw 'The recovery record must name absolute local-drive paths.'
@@ -186,12 +191,33 @@ if (-not $directory -or -not $directory.Parent -or
     $stage.Name -cnotmatch ('\A' + [regex]::Escape($stagePrefix) + '[0-9a-f]{32}\z')) {
     throw 'The stage and pending receipt do not match one installation directory.'
 }
+$storage = $directory.Parent
+if ($PSBoundParameters.ContainsKey('PreservationDirectory')) {
+    if ($PreservationDirectory -notmatch '\A[A-Za-z]:[\\/]') {
+        throw 'The preservation directory must be an absolute local-drive path.'
+    }
+    $storage = Get-Item -LiteralPath $PreservationDirectory -Force
+}
+function Assert-OrdinaryRecoveryDirectory($Item) {
+    if ($Item -isnot [IO.DirectoryInfo] -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Recovery path is not an ordinary directory: $($Item.FullName)"
+    }
+}
 foreach ($item in @($stage, $pending)) {
     while ($item) {
-        if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Recovery path is not an ordinary directory: $($item.FullName)"
-        }
+        Assert-OrdinaryRecoveryDirectory $item
         $item = $item.Parent
+    }
+}
+Assert-OrdinaryRecoveryDirectory $storage
+if ($storage.Root.FullName -ine $directory.Root.FullName) {
+    throw 'The preservation directory must be on the installation drive.'
+}
+for ($item = $storage; $item; $item = $item.Parent) {
+    Assert-OrdinaryRecoveryDirectory $item
+    # The verified stage name also identifies its parent through a short-name alias.
+    if (Test-Path -LiteralPath (Join-Path $item.FullName $stage.Name)) {
+        throw 'The preservation directory must be outside the installation tree.'
     }
 }
 foreach ($name in @("$command.exe", ".$command-install", ".$command-install.lock")) {
@@ -223,7 +249,7 @@ $names = @(Get-ChildItem -LiteralPath $stage.FullName -Force | ForEach-Object {
 if ('previous.exe' -in $names -and 'recovery.txt' -notin $names) {
     throw 'The prior executable has no recovery journal.'
 }
-$preserved = Join-Path $directory.Parent.FullName ('.tectrun-review-' + [guid]::NewGuid().ToString('N'))
+$preserved = Join-Path $storage.FullName ('.tectrun-review-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::Move($stage.FullName, $preserved)
 $preserved
 ~~~

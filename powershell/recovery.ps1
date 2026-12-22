@@ -162,9 +162,10 @@ function Invoke-ManagedUninstall([hashtable]$Receipt, [hashtable]$PathChange) {
         }
         $detail = (Get-Message uninstall-committed-cleanup-incomplete $exe) + "`n" +
             (Get-Message cleanup-path-detail $stage ($_.Exception.Message)) + "`n" +
-            (Get-Message preserve-uninstall-stage-for-recovery) + "`n" +
-            ($recovery | ConvertTo-Json -Compress)
-        throw [InvalidOperationException]::new($detail, $_.Exception)
+            (Get-Message preserve-uninstall-stage-for-recovery)
+        $failure = [InvalidOperationException]::new($detail, $_.Exception)
+        $failure.Data['TectrunUninstallRecovery'] = $recovery | ConvertTo-Json -Compress
+        throw $failure
     }
     Complete-UninstallCleanup $pending -KnownCommit
 }

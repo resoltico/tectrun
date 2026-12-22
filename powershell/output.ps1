@@ -21,9 +21,14 @@ function Write-InstallerLine([string]$Text) {
 }
 
 function Write-InstallerFailure([Management.Automation.ErrorRecord]$Failure) {
+    $recovery = $Failure.Exception.Data['TectrunUninstallRecovery']
     if ($cliOutput -and [Console]::IsErrorRedirected) {
-        Write-InstallerPipeLine ([Console]::OpenStandardError()) (Get-Message installer-failed $Failure.Exception.Message)
+        $errorStream = [Console]::OpenStandardError()
+        Write-InstallerPipeLine $errorStream (Get-Message installer-failed $Failure.Exception.Message)
+        if ($recovery) { Write-InstallerPipeLine $errorStream $recovery }
     } else {
         Write-Error -ErrorRecord $Failure -ErrorAction Continue
+        # The host can decorate or repeat error text. Keep the record separate.
+        if ($recovery) { Write-Host $recovery }
     }
 }

@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$InstallDir,
-    [Parameter(Mandatory)][ValidateSet('interrupt', 'rollback', 'cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')][string]$Scenario
+    [Parameter(Mandatory)][ValidateSet('interrupt', 'rollback', 'cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')][string]$Scenario,
+    [switch]$RawOutput
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,7 +49,10 @@ if ($Scenario -in @('cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cle
         [IO.File]::WriteAllText($env:TECTRUN_TEST_BOUNDARY, 'created a concurrent file before the denied receipt move')
     } | Out-Null
 }
-if ($Scenario -in @('cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')) {
+if ($RawOutput) {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    & $Installer -Uninstall -InstallDir $InstallDir -NoModifyPath
+} elseif ($Scenario -in @('cleanup', 'stage-cleanup', 'previous-cleanup', 'journal-cleanup')) {
     # Capture the installer's error record before the console wraps long paths.
     & $Installer -Uninstall -InstallDir $InstallDir -NoModifyPath 2>&1 | ForEach-Object {
         if ($_ -is [Management.Automation.ErrorRecord]) {

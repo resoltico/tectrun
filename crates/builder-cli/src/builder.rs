@@ -84,6 +84,21 @@ impl fmt::Display for Error {
                     write!(out, "InvalidProfileUtf8 (byte {})", error.valid_up_to())
                 }
                 profile::Error::InvalidToml(error) | profile::Error::Fields(error) => {
+                    if let Some(field) = error
+                        .message()
+                        .strip_prefix("unknown field `")
+                        .and_then(|message| message.split_once('`'))
+                        .map(|(field, _)| field)
+                        .filter(|field| {
+                            !field.is_empty()
+                                && field.len() <= 64
+                                && field.bytes().all(|byte| {
+                                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                                })
+                        })
+                    {
+                        return write!(out, "UnknownProfileField ({field})");
+                    }
                     if let Some(span) = error.span() {
                         write!(out, "InvalidProfileToml (byte {})", span.start)
                     } else {

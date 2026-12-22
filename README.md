@@ -1,151 +1,172 @@
 # Tectrun
 
-Tectrun generates standalone scripts that install, update and uninstall command-line tools for the current user. Publishers configure the scripts in a product profile and distribute them with the product’s GitHub releases.
+Tectrun installs command-line tools for the current user. A short sh or PowerShell bootstrap verifies and launches the Rust engine from the product’s GitHub release. The engine installs, updates and removes the tool.
 
-- **Installing a tool?** Start on the tool’s download page, then follow the [installer instructions](#install-update-or-uninstall-a-product).
-- **Publishing a tool?** Start with the [product profile](CONFIG.md), [build a bundle](#build-from-a-clean-checkout), and follow the [product release checklist](RELEASE.md).
-- **Contributing to Tectrun?** See the [qualification guide](QUALIFICATION.md) and [contribution terms](PROJECT-NOTICE.md#contribution-terms).
+- [Install, update or uninstall a product](#install-update-or-uninstall-a-product)
+- [Configure and publish a product](RELEASE.md#publish-a-product-release)
+- [Build from a clean checkout](#build-from-a-clean-checkout)
 
 ## When Tectrun fits
 
-Tectrun fits publishers who provide a command-line executable for each supported system and want users to install it for their own accounts. A native Linux package is useful when administrators manage installations across machines, dependencies come from the distribution, or users expect updates through their package manager.
+Tectrun fits publishers who provide an executable for each supported system. A native Linux package is useful when administrators manage shared installations, dependencies come from the distribution, or users expect updates through their package manager.
 
-| Decision | Generated Tectrun installer | Native Linux package, such as a DEB or RPM |
+| Decision | Tectrun | Native Linux package, such as a DEB or RPM |
 |---|---|---|
-| Where to get it | Download the installer from the product’s GitHub release or use the publisher’s Quick Install block. | Get the package from an enabled software source or install a package file supplied by the publisher. |
-| Who manages it | The script records the files and PATH entries it manages under your account. PATH is the list of folders your shell searches for commands. | The package manager records installed files and can manage shared system directories and services. |
-| Dependencies | The publisher supplies the executable and tells you which libraries or tools it needs. The installer leaves dependency setup to the publisher’s instructions. | Packages declare dependencies. The package manager can install available dependencies from enabled sources. |
-| Updates and removal | Run the installer for the desired version against the original installation directory. For offline removal, keep the installed version’s installer, printed uninstall command, and local installation record. | Use the package manager to update or remove the package. Repository updates depend on the versions available from enabled sources. |
-| Verification | Quick Install checks the script against the release checksum. The saved script checks the archive against its release checksum and runs the executable’s version check before installation. | Follow the package manager’s repository authentication policy and the publisher’s verification instructions for directly downloaded packages. |
+| Distribution | Download the bootstrap from the product’s GitHub release or use the publisher’s Quick Install block. | Get the package from an enabled software source or install a file supplied by the publisher. |
+| Ownership | The engine tracks its executable, legal files and PATH edits for the current user. | The package manager tracks installed files and can manage shared system directories and services. |
+| Dependencies | The publisher supplies the executable and documents its dependencies. | The package manager can install declared dependencies from enabled sources. |
+| Updates and removal | Run the engine stored with the installation to update or uninstall. Uninstall works offline. | Use the package manager to update or remove the package. |
+| Verification | The immutable release carries a GitHub attestation. The bootstrap checks the engine against an embedded SHA-256 digest. The engine verifies the archive and probes the executable before activation. | Follow the package manager’s repository authentication policy and the publisher’s instructions for directly downloaded packages. |
 
-If both routes are available, use the method you chose to update or remove the installation. [Debian package management](https://www.debian.org/doc/manuals/debian-reference/ch02.en.html) · [DNF5 installation](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) · [Tectrun release trust](RELEASE.md#trust-and-recovery)
+[Verify a Tectrun release and asset](RELEASE.md#verify-a-saved-installer)
 
 ## Install, update or uninstall a product
 
-Use the installer for a system and architecture listed by the product publisher. Tectrun targets x86-64 and ARM64 on macOS, Linux and Windows. macOS and Linux use a POSIX shell and [native command-line tools](RELEASE.md#posix-runtime-requirements). Windows uses Windows PowerShell 5.1 or PowerShell 7, requires a local drive for installation, and uses `curl.exe` for HTTPS downloads. Run the installer under the account that will use the tool. [Qualification targets and evidence](QUALIFICATION.md#qualification-targets-and-evidence)
+Use the release for an operating system and architecture supported by the publisher. Tectrun targets x86-64 and ARM64 on macOS, Linux and Windows. The macOS minimum is 15. Use POSIX sh on macOS or Linux and Windows PowerShell 5.1 or PowerShell 7 on Windows. Online installation uses `curl` or the system `curl.exe`. The sh bootstrap uses `sha256sum`, `shasum` or `openssl` to verify its engine download.
 
-Installing, updating, reinstalling or selecting an older release manages the executable, its installation record, packaged legal files and tracked PATH edits. Uninstall removes those installer-owned resources where it can verify ownership. Application settings, user files and other app data remain. Follow the product’s release instructions for setup, data compatibility, reset and any supervised deployment. [Product integration contract](RELEASE.md#product-integration-contract)
+Windows runtime and macOS 15 qualification are pending for this redesign. [Qualification targets and evidence](QUALIFICATION.md#qualification-targets-and-evidence)
 
 ### Use a saved installer
 
-Save `install.sh` for macOS or Linux, or `install.ps1` for Windows, from the product’s release page. Follow the publisher’s verification instructions before running it. [Check a saved installer’s checksum](RELEASE.md#verify-a-saved-installer)
-
-Open a terminal in the folder containing the verified script. On Windows, open Windows PowerShell or PowerShell 7 in that folder.
-
-#### Install or update
+Save `install.sh` or `install.ps1` from the product release. Verify the release with `gh release verify` and the downloaded file with `gh release verify-asset`. Run the saved bootstrap under the account that will use the tool. [Release verification instructions](RELEASE.md#verify-a-saved-installer)
 
 **macOS or Linux**
 
-~~~sh
-sh ./install.sh
-~~~
+```sh
+sh ./install.sh --install-dir "$HOME/.local/bin" --no-modify-path
+```
 
 **Windows**
 
-~~~powershell
-.\install.ps1
-~~~
+```powershell
+.\install.ps1 --install-dir "$env:LOCALAPPDATA\Programs\my-tool" --no-modify-path
+```
 
-The script installs the version of the release you downloaded. If you request a version explicitly or through the product’s `*_VERSION` variable, it must match that release. To update, run the target release’s installer against the same directory. To use a nondefault directory, pass its absolute path with `--install-dir` on macOS or Linux or `-InstallDir` on Windows.
+These commands choose an explicit location and leave PATH alone. Omit the options for the default installation. Both bootstraps accept the same GNU-style options. Add `--help` for the installer’s options.
 
-The installer prefers the command-line directory, then the product’s `*_INSTALL_DIR` setting. The default is `$XDG_BIN_HOME` when set and nonempty, otherwise `$HOME/.local/bin`, on macOS and Linux. On Windows the default is `%LOCALAPPDATA%\Programs\<windows_folder>`, where the publisher chooses `windows_folder`.
+The saved installer uses its own release. An explicit `--version vX.Y.Z` or the product’s `*_VERSION` must match that release. A command-line version takes priority over the environment. If the destination already contains an unmanaged executable, the installer refuses by default. It prints a separate command for explicit `--replace-unmanaged`, which preserves the original outside the install directory.
 
-Use `--no-modify-path` or `-NoModifyPath` to leave PATH settings alone. Open a new terminal if the installer says it changed PATH. You can also run the executable using the full path the installer prints.
+Use `--install-dir` to override the product’s `*_INSTALL_DIR`. With neither set, macOS and Linux use `$XDG_BIN_HOME` when nonempty and otherwise `$HOME/.local/bin`. Windows uses `%LOCALAPPDATA%\Programs\<windows_folder>`, where the publisher supplies the folder name. Use an absolute path below the root of a local filesystem. Directory names cannot contain line breaks. Windows also requires an ordinary drive path with no junction or other reparse-point ancestor.
 
-#### Uninstall
+Set `--no-modify-path` or `*_NO_MODIFY_PATH=1` to leave PATH alone. The engine also leaves PATH alone when other files share the directory. Automatic PATH editing requires directories without colons on Unix and without percent signs or semicolons on Windows. Open a new terminal after a PATH change or run the tool by its printed path.
 
-Keep the verified script for the installed release under its original filename and save the uninstall command the installer prints. Run that command from the folder containing the script. It uses the original install directory even if your defaults changed. Leave the local installation record in place. Uninstall works offline and preserves application data. A saved script from another release can also remove the installation if it can verify that record and the installation location.
+### Update
 
-If the installation uses the current default directory, run the applicable command below.
+The record includes an engine at `.<command>-install/engine/tectrun-engine` inside the installation directory. The Windows filename ends in `.exe`. Run that engine with `update` to select the product release designated Latest on GitHub. Include `--version vX.Y.Z` to select a specific tagged release, including an older one. Check the product’s data compatibility before selecting an older version.
+
+These commands show the engine location for a tool named `my-tool` installed in the explicit directories above.
 
 **macOS or Linux**
 
-~~~sh
-sh ./install.sh --uninstall
-~~~
+```sh
+engine="$HOME/.local/bin/.my-tool-install/engine/tectrun-engine"
+"$engine" update
+```
 
 **Windows**
 
-~~~powershell
-.\install.ps1 -Uninstall
-~~~
+```powershell
+$engine = "$env:LOCALAPPDATA\Programs\my-tool\.my-tool-install\engine\tectrun-engine.exe"
+& $engine update
+```
 
-For uninstall, you can pass the install directory and PATH opt-out. Leave out `--version`, `--replace-unmanaged` and `--public` on macOS and Linux, or `-Version`, `-ReplaceUnmanaged` and `-Public` on Windows. The installer ignores an inherited `*_VERSION` and refuses `*_UNINSTALL=1`. Clear that setting and use the explicit uninstall switch.
+An installed engine needs HTTPS access for the update handoff. A verified saved installer for the desired release can also reinstall or select that release against the original directory.
 
-If the installer reports a retained PATH entry, check it before editing PATH yourself. A shared install directory, PATH opt-out or an entry the installer cannot verify can cause it to leave PATH alone. Successful uninstall discards the installation record, so repeating it cannot remove the entry. Confirm that no other command needs the directory. On POSIX, inspect the current startup file and remove a line only if it matches exactly once and you can attribute it to this installation using its Tectrun marker. On Windows, inspect the current account’s user PATH and verify the exact directory segment. Leave duplicate, edited or otherwise ambiguous entries in place. These steps apply only to the startup files or user PATH involved in the installation.
+For a specific release, use `update --version v1.2.3` in place of `update`.
 
-Run `sh ./install.sh --help` or `.\install.ps1 -Help` for options and the exact names of the product’s environment variables.
+### Uninstall
+
+Use the engine path from [Update](#update). The installed copy can uninstall offline.
+
+```sh
+"$engine" uninstall
+```
+
+```powershell
+& $engine uninstall
+```
+
+The engine removes the files and PATH edits it can verify as its own. Application data stays in place. The installation directory keeps its persistent product lock. Windows prints the location of a temporary engine copy that can be removed after uninstall exits.
+
+An explicit `--uninstall` is also accepted. Uninstall ignores an inherited `*_VERSION`. Clear `*_UNINSTALL=1` before running the explicit command. Omit `--version` and `--replace-unmanaged`.
+
+Interrupted operations recover on the next run when the engine can verify the journal and affected files. To remove an installation made by Tectrun 0.3.0 or earlier, use its original installer before installing with the new engine. [Trust and recovery](RELEASE.md#trust-and-recovery)
 
 ### Quick Install
 
-If the publisher offers Quick Install, review and copy its complete block into `/bin/sh` on macOS or Linux or into PowerShell on Windows. Quick Install uses the release GitHub designates as Latest and requires a stable version tag. To choose a version yourself, use that release’s saved installer.
+Verify the Quick Install file as a release asset. Review its complete contents before pasting the block into sh or PowerShell, or run the verified saved file.
 
-When Quick Install cannot confirm installation after verifying the script, it normally prints where it kept the verified file and a command to retry that same release. If an executable without an installation record can be replaced, the installer prints a separate command for that explicit choice. An explicit request to skip PATH edits is included in the retry command. You can also opt out of PATH edits in the retry shell by setting the product’s `*_NO_MODIFY_PATH=1`.
+```sh
+sh ./quick-install.sh
+```
 
-Quick Install normally removes its download after successful installation or failed verification. If Quick Install confirmed installation but could not remove its own temporary files, it reports the active installation and the temporary path and returns a nonzero status. If it could not confirm installation, check the installed command before retrying. If you need offline removal, download and verify the saved installer for the exact tag shown during installation and keep the printed uninstall command. [Quick Install checks and cancellation](RELEASE.md#quick-install-and-manual-review)
+```powershell
+.\quick-install.ps1
+```
+
+Quick Install selects GitHub’s Latest stable release by default. Use `--version vX.Y.Z` to select a tag explicitly. When a verified handoff cannot confirm completion, the engine prints a retry command that uses the retained verified engine and plan. Check the installed command before retrying. Exit status `3` reports a committed operation with cleanup incomplete. [Quick Install review and rehearsal](RELEASE.md#quick-install-and-manual-review)
 
 ### Installer language
 
-The saved installer and Quick Install have catalogs for English (`en`), Latvian (`lv`), Arabic (`ar`), Korean (`ko`), Japanese (`ja`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), Spanish (`es`) and German (`de`). The eight translations are machine-assisted and pending fluent review. The language changes help and messages. The commands to run and the installation record work across language changes.
+English is always available. Publishers can opt into Latvian (`lv`), Arabic (`ar`), Korean (`ko`), Japanese (`ja`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), Spanish (`es`) and German (`de`). The engine displays a notice in an enabled language when the translation is machine-assisted and pending review. Bootstrap diagnostics before the engine runs are in English.
 
-On macOS, the installer tries `LC_ALL` or `LC_MESSAGES` when set, then macOS Preferred Languages in order. It reads `LANG` when the preference is unavailable. On Linux, it reads `LC_ALL`, `LC_MESSAGES` or `LANG` in that order. Outside the C/POSIX locale family it tries the `LANGUAGE` list first, then the base locale. PowerShell reports command-line errors, such as a missing argument value, before Tectrun selects its language. PowerShell Core uses its session UI culture. Windows PowerShell 5.1 uses the account’s Windows display-language override when available and otherwise uses its session UI culture.
+Use `--language TAG` to override `TECTRUN_LANG` and the system language preferences. An unsupported or unenabled override selects English. Empty `TECTRUN_LANG` uses automatic selection.
 
-Set `TECTRUN_LANG` to request a language. For example, `es-MX` selects Spanish, and `zh-TW` selects Traditional Chinese. An explicit `Hans` or `Hant` script takes precedence over region. An unsupported or invalid override selects English. An empty override enables automatic selection.
+```sh
+sh ./install.sh --help --language ja
+```
 
-These commands show help in the selected language without making installation changes. Run them with a verified saved installer.
+```powershell
+.\install.ps1 --help --language ja
+```
 
-**macOS or Linux**
+[Publisher language settings](CONFIG.md#languages)
 
-~~~sh
-TECTRUN_LANG=es-MX sh ./install.sh --help
-~~~
+### Mirrors and troubleshooting
 
-**Windows**
+Set the product’s `*_DOWNLOAD_BASE` to an HTTPS directory or an absolute local directory. For an offline saved install, put the release engine assets and product archives together in the mirror and run the verified saved bootstrap. The embedded digests still apply. [Release trust and mirrors](RELEASE.md#trust-and-recovery)
 
-~~~powershell
-& {
-    $previous = $env:TECTRUN_LANG
-    try {
-        $env:TECTRUN_LANG = 'zh-Hant'
-        & .\install.ps1 -Help
-    } finally { $env:TECTRUN_LANG = $previous }
-}
-~~~
+- If a Unix `TMPDIR` cannot run executables, the sh bootstrap tries `$HOME/.cache/tectrun`. Use a temporary location that permits execution if both fail.
+- Browser-saved macOS files can carry quarantine metadata and be subject to Gatekeeper. Follow your organization’s policy for verified downloads. [Apple platform security](https://support.apple.com/guide/security/gatekeeper-and-runtime-protection-sec5599b66df/web)
+- The Windows bootstrap stages its engine under `%LOCALAPPDATA%\Temp`. If PowerShell blocks a saved script, inspect `Get-ExecutionPolicy -List` and follow your organization’s policy for reviewed scripts. [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+- If WSL refuses an atomic move on a Windows-mounted filesystem, choose a directory on the Linux filesystem. Product locking requires a local filesystem.
 
-### Windows troubleshooting
+## Publish a product
 
-If PowerShell blocks the script, inspect the effective settings with `Get-ExecutionPolicy -List` and follow your organization’s policy for reviewed scripts. [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+Use the Rust publisher `tectrun` or the [GitHub Action](action.yml). Build your target archives and pass their directory, the [profile](CONFIG.md), the release tag and the full Git object ID used to build the archives. The publisher leaves the original archives in place.
 
-With Windows PowerShell 5.1, choose an install directory shorter than 248 characters with room for files and staging directories underneath it. PowerShell 7 can use longer directories where the host and filesystem support them. [Windows path length limits](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
+```sh
+tectrun build --profile tectrun.toml --tag v1.2.3 \
+    --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --archives archives --output dist
+tectrun verify --profile tectrun.toml --tag v1.2.3 \
+    --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --archives archives --output dist
+```
 
-Use an ordinary absolute local-drive path, such as `C:\Users\you\Tools\my-tool`. Choose a directory whose ancestors contain no junctions or other reparse points. When allowing the installer to edit PATH, keep semicolons and percent signs out of the installation path.
-
-If uninstall reports committed removal and a private staging cleanup failure, resolve what blocked cleanup, such as folder permissions or a program holding a file open. Use the guarded recovery procedure to preserve the stage before retrying. [Windows uninstall stage recovery](RELEASE.md#windows-uninstall-stage-recovery)
+The output contains the saved and Quick Install bootstraps for sh and PowerShell, six engine assets and `release-plan.json`. Upload the output and product archives to a draft on a repository with immutable releases enabled. [Product release checklist](RELEASE.md#publish-a-product-release)
 
 ## Build from a clean checkout
 
-Clone the repository with Git and use the CPython release in [`.python-version`](.python-version). The builder uses Git to record its source revision, so start from a checkout. GitHub’s source archives omit Git metadata. Use `python3` if that is the name of the pinned interpreter on your system. The output directory must be new, and its parent must support atomic directory rename without replacing an existing destination.
+Build the workspace with the pinned Rust toolchain. Python 3.15 is used by the qualification harness and reference model.
 
-On WSL, choose a new directory on the Linux filesystem, for example `--output "$HOME/tectrun-dist"` on ext4. Some Windows-mounted locations reject the required atomic rename. When building on Windows with an active Sandbox, place the output outside any Sandbox-mapped directory if publication reports a sharing violation.
-
-The [rooted Windows example](examples/versioned-rooted.toml) uses separate archive and installer manifests. To build the [flat Unix example](examples/minimal-unix.toml) with a shared manifest, substitute its profile path in both commands and choose a new output directory.
-
-These commands render and verify a synthetic bundle using the example profile and checkout.
-
-~~~sh
+```sh
 git clone https://github.com/resoltico/tectrun.git
 cd tectrun
-python -m tectrun --version
-python -m tectrun build --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output dist
-python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output dist
-~~~
+cargo build --locked --workspace
+```
 
-For a product release, commit a [profile](CONFIG.md) in the product repository and pass its path with `--profile`. Use the product’s tag and the full Git object ID used to build its archives. Tectrun separately records the generator’s version and source revision and requires clean generator inputs.
-
-A bundle contains `install.sh`, `install.ps1`, `quick-install.sh`, `quick-install.ps1` and `bundle.json`. The publisher prepares the executable archives, writes the release manifests, and rehearses the matching saved installer and Quick Install block before distributing instructions. For a bundle covering both Unix and Windows, combine the target tables and set the profile-wide manifest names once. [Profile reference](CONFIG.md) · [Product release checklist](RELEASE.md)
+A development publisher needs `--engines DIR` to build or verify a bundle. Supply all six target engines in that directory. Asset names follow `tectrun-engine-<tectrun_version>-<os>-<arch>` with `.exe` on Windows. Get the development publisher version with `tectrun --version`. [Contributor qualification](QUALIFICATION.md)
 
 ## Source map
 
-[Profile validation](tectrun/profile.py) and [machine protocols](tectrun/protocol.py) own the shared build rules. The [renderer](tectrun/render.py) assembles the artifacts and verifies their bytes. The [publisher](tectrun/publish.py) writes the complete bundle atomically. [Installer catalogs](tectrun/catalogs/README.md) own vocabulary and message signatures, which the [catalog compiler](tectrun/localization.py) emits for the native scripts. The [POSIX](posix/) and [PowerShell](powershell/) fragments handle acquisition, storage, recovery, PATH and presentation for their platforms.
+| Component | Responsibility |
+|---|---|
+| [Core](crates/core/) | Product rules, lifecycle decisions, PATH planning and [message catalogs](catalogs/README.md) |
+| [Plan](crates/plan/) and [record](crates/record/) | Release-plan and installation-record formats, including the recovery journal |
+| [OS adapters](crates/os/) | Downloads, archives, filesystem operations, process control and PATH access |
+| [Engine CLI](crates/engine-cli/) and [publisher CLI](crates/builder-cli/) | Installer and publisher commands |
+| [Bootstraps](bootstrap/) | sh and PowerShell launchers emitted by the publisher |
+| [Tests](tests/) | Qualification suites and an independent Python lifecycle model |
 
-[`VERSION`](VERSION) owns the generator version. The product version, generator version, and profile, bundle and installation-record formats have separate identifiers. [Qualification](QUALIFICATION.md) · [Licensing](PROJECT-NOTICE.md)
+[Licensing and contribution terms](PROJECT-NOTICE.md)

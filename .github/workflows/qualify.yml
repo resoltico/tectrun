@@ -141,6 +141,9 @@ jobs:
         run: |
           sh .github/qualification/build-test-engines.sh "$TECTRUN_TEST_BIN_DIR"
           cargo test --locked -p tectrun-os
+      - name: Verify the Apple Silicon linker signature
+        if: runner.arch == 'ARM64'
+        run: |
           codesign --verify "$TECTRUN_TEST_BIN_DIR/tectrun-engine"
       - name: Run installer, launcher and model qualification
         run: |

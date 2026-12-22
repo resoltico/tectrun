@@ -72,6 +72,26 @@ fn assert_code(output: &Output, code: i32) {
 }
 
 #[test]
+fn publisher_names_an_unsupported_field_without_echoing_its_value() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let path = fixture.root.path().join("product.toml");
+    let template = fs::read_to_string(&path)?;
+    let mut profile = template;
+    profile.push_str("\nsha256 = \"sensitive-fixture-value\"\n");
+    fs::write(path, profile)?;
+    let output = fixture.run("build", true)?;
+    assert_code(&output, 1);
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("UnknownProfileField (sha256)"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("sensitive-fixture-value"));
+    assert!(!fixture.output.exists());
+    Ok(())
+}
+
+#[test]
 fn build_and_verify_publish_exact_files_and_anchor_plan_bytes() -> io::Result<()> {
     let fixture = Fixture::new()?;
     assert_code(&fixture.run("build", true)?, 0);

@@ -12,7 +12,6 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from tests.product_observation import observe_product_paths, seed_product_roots
 from tests.tectrun_fixture import (
@@ -24,9 +23,7 @@ from tests.tectrun_fixture import (
     wait_marker,
     workspace,
 )
-
-if TYPE_CHECKING:
-    from tests.tectrun_fixture import ArchiveMode, Release
+lazy from tests.tectrun_fixture import ArchiveMode, Release
 
 
 class _Checks(unittest.TestCase):

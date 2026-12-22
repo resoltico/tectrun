@@ -20,12 +20,10 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, Unpack
+from typing import Literal, TypedDict, Unpack
 lazy import ctypes
+lazy from collections.abc import Generator, Mapping, Sequence
 lazy from ctypes import wintypes
-
-if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping, Sequence
 
 _PROJECT = Path(__file__).resolve().parents[1]
 _REVISION = "ab" * 20

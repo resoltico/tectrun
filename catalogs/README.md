@@ -1,12 +1,18 @@
 # Installer catalogs
 
-`en.json` owns the English wording. Each message declares its named arguments as `inline` or `block`. The Rust compiler generates a typed variant with exactly those arguments. Use snake_case names, complete sentences or blocks, and `{argument}` placeholders. Use doubled braces for literal braces.
+English is always available. To offer other shipped languages, set `enabled` in the release profile’s `[languages]` table. The engine considers only the enabled catalogs when resolving native locale preferences or an explicit language selection. An unavailable explicit selection falls back to English. The bootstrap uses English diagnostics before it starts the engine. [Profile language settings](../CONFIG.md)
 
-`languages.json` declares the shipped language tags, locale aliases and right-to-left languages. English is always available. Publishers opt into other languages in their release profile. The engine displays a translated notice when a selected catalog was machine-assisted and its review is `pending`.
+`en.json` owns the wording. Declare each message as a complete sentence or block and give each named argument a snake_case name. Use `{argument}` placeholders and double braces for literal braces. The Rust compiler generates a typed variant with exactly the declared arguments. [English catalog](en.json)
 
-Each translation records the English source template, its SHA-256 fingerprint and the translated template. Hash the exact UTF-8 bytes for a single template. For plural templates, hash a compact UTF-8 JSON object with sorted keys. A changed source, malformed placeholder, missing or extra message, or embedded bidi control fails the build. The compiler inserts direction marks and isolates inline arguments in right-to-left output. Block arguments can contain multiple lines or copyable output and are left intact.
+- Use `inline` for short values such as names and paths. The renderer isolates inline text in both left-to-right and right-to-left messages. It also adds right-to-left direction marks where the catalog requires them.
+- Use `block` for multiline diagnostics or copyable commands. The renderer leaves block arguments intact.
+- Declare a numeric argument with `count`. Supply an `other` form and any additional forms the language needs. ICU4X selects the CLDR cardinal form and formats the number. Right-to-left rendering also isolates the formatted number.
 
-Declare a numeric argument with `count` and provide an `other` form plus any additional forms needed by the language. The renderer selects CLDR cardinal categories and formats numbers with ICU4X. Messages marked `english_fallback` have no translations. This includes the bootstrap diagnostics and engine messages awaiting translation.
+Each translation records the exact English source template, its SHA-256 fingerprint, and the translated template. Hash the UTF-8 bytes for a single template. For plurals, hash the compact UTF-8 JSON object with sorted keys. A stale fingerprint, malformed or missing argument, unexpected message, or embedded bidirectional control fails compilation. Keep flags, paths used as data, and release tags intact when translating their surrounding text.
+
+Some engine refusals and publisher messages still have English wording. An `english_fallback` declaration intentionally uses English for that message in every language. To retire a fallback, remove the declaration and supply the message in all eight translated catalogs. The compiler rejects missing translations for messages outside the explicit fallback list. [English catalog](en.json)
+
+The language manifest defines the available tags, locale aliases, and right-to-left catalogs. Each translated catalog declares `assistance` as `machine` or `human` and `review` as `pending` or `approved`. All eight translations are currently machine-assisted and pending fluent review. The engine displays a notice when it selects a pending machine-assisted catalog. [Language manifest](languages.json)
 
 | Term | Translator context |
 |---|---|
@@ -14,7 +20,7 @@ Declare a numeric argument with `count` and provide an `other` form plus any add
 | PATH | The command search path. Preserve the identifier. A PATH entry is one directory. |
 | Release tag | A release identifier such as `v1.2.3`. Keep its exact spelling. |
 | Managed executable | An executable owned by a verified installation record. |
-| Unmanaged executable | An executable without verified installer ownership. Explicit replacement preserves the original outside the install directory. |
+| Unmanaged executable | An existing executable without verified installer ownership. Explicit replacement preserves the original outside the install directory. |
 | Rollback | Reversing an interrupted operation automatically. |
 
-Review translations for the same operation together on a disposable installation. Check terminology, meaning, and the action the reader should take. Mark a catalog `approved` after a fluent reviewer approves its wording.
+Review translations for the same operation together on a disposable installation. Check terminology, meaning, and the action the reader should take. Mark a catalog `approved` after a fluent reviewer approves its wording. [Qualification](../QUALIFICATION.md)

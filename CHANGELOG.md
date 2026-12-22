@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Build release bundles with the Rust `tectrun` publisher or GitHub Action. The published builder needs neither Python nor a source checkout.
+- Use `schema_version = 2`, remove both manifest fields, declare `libc` for Linux targets, and opt into other `[languages]` as needed. [Profile guide](CONFIG.md)
+- Enable immutable releases on product repositories and upload the bundle and archives to a draft before publishing. [Release guide](RELEASE.md)
+- Remove older product installations with their original installers before reinstalling. The engine refuses installation records from 0.3.0 and earlier.
+- Use GNU-style installer options on Windows. The PowerShell-style parameters and `--public` have been removed.
+- Use macOS 15 or later for installation.
+- Rename Windows-reserved components in Windows archives and profiles, including `CONIN$`, `CONOUT$`, and names ending in a dot or space.
+
+### Changes
+
+- Installers for macOS, Linux, and Windows use one Rust engine. Short sh and PowerShell launchers verify the engine before passing on arguments.
+- The stored engine supports `update` and offline `uninstall`. Uninstall keeps the installation directory and its persistent product lock.
+- Interrupted installation changes recover on the next run when the journal and affected files can be verified.
+- The release plan embeds the archive and engine SHA-256 digests. Existing checksum manifests and `bundle.json` are no longer used.
+- Linux selects an archive matching the detected libc, with an explicit static fallback.
+- Publishers opt into additional languages. Pending machine translations carry a visible notice.
+- Commands send results to stdout and diagnostics to stderr. Exit status 3 identifies an operation that committed with cleanup still incomplete.
+
+### Fixed
+
+- The Windows version probe contains helper processes from creation through exit or timeout.
+- Published bundle files have explicit permissions and are synced before the directory is published atomically.
+
+### Contributors
+
+- Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.
+- The owner adopted the engine and publisher commands and the GitHub Action on 2026-12-22.
+
 ## [0.3.0] - 2026-12-22
 
 ### Action required

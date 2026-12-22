@@ -1,22 +1,18 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Ervins Strauhmanis
-
 set -eu
 original_umask=$(umask)
 umask 077
 had_lc_all=${LC_ALL+x}
 original_lc_all=${LC_ALL-}
-LC_ALL=C
-export LC_ALL
+export LC_ALL=C
 @@PLAN@@
 @@MESSAGES@@
-
 fail() {
     printf '%s\n' "$1" >&2
     exit 1
 }
-
 kernel=$(uname -s) || fail "$unsupported"
 machine=$(uname -m) || fail "$unsupported"
 if [ "$kernel" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || :)" = 1 ]; then
@@ -26,7 +22,6 @@ case "$kernel/$machine" in
 @@ASSETS@@
     *) fail "$unsupported" ;;
 esac
-
 base=${@@DOWNLOAD_VARIABLE@@:-@@RELEASE_URL@@}
 case "$base" in
     /*) source=local ;;
@@ -40,46 +35,49 @@ case "$base" in
         ;;
     *) fail "$download_failed" ;;
 esac
-
 while [ "${base%/}" != "$base" ]; do base=${base%/}; done
-
 work=
+transfer=
+cancelled=
 cleanup() {
-    if [ -n "$work" ]; then
-        rm -f -- "$work/check" "$work/engine" "$work/plan" || :
-        rmdir -- "$work" 2>/dev/null || :
+    if [ -n "$transfer" ]; then
+        jobs -l %1 >"$work/job" 2>/dev/null || :
+        IFS= read -r job <"$work/job" || :
+        case "${job#*" $transfer "}" in
+            Running\ * | Stopped\ * | Suspended\ *) kill -KILL %1 2>/dev/null || kill -KILL "$transfer" 2>/dev/null || : ;;
+        esac
+        wait "$transfer" 2>/dev/null || :
     fi
+    [ -n "$work" ] || return 0
+    rm -f -- "$work/check" "$work/engine" "$work/plan" "$work/job" || :
+    rmdir -- "$work" 2>/dev/null || :
 }
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
+interrupt() {
+    [ "$transfer" = starting ] || exit "$1"
+    cancelled=${cancelled:-$1}
+}
+trap 'status=$?; trap "" HUP INT TERM; cleanup; exit "$status"' EXIT
+trap 'interrupt 129' HUP
+trap 'interrupt 130' INT
+trap 'interrupt 143' TERM
 cr=$(printf '\r')
 private_stage() {
     case "$1" in
         *"
 "* | *"$cr"*) return 1 ;;
-        /*) ;;
+        /*) work=$(mktemp -d "${1%/}/tectrun-XXXXXXXXXX") ;;
         *) return 1 ;;
     esac
-    work=$(mktemp -d "${1%/}/tectrun-XXXXXXXXXX")
 }
 executable_stage() {
     printf '%s\n' '#!/bin/sh' 'exit 0' >"$work/check" &&
         chmod 700 "$work/check" && [ -x "$work/check" ] && "$work/check" 2>/dev/null
 }
-
 scratch=${TMPDIR:-/tmp}
-case "$scratch" in
-    /*) ;;
-    *) scratch=$(pwd -P)/$scratch ;;
-esac
-if private_stage "$scratch"; then
-    if ! executable_stage; then
-        cleanup
-        work=
-    fi
+[ "${scratch#/}" != "$scratch" ] || scratch=$(pwd -P)/$scratch
+if private_stage "$scratch" && ! executable_stage; then
+    cleanup
+    work=
 fi
 if [ -z "$work" ]; then
     case "${HOME:-}" in
@@ -95,16 +93,21 @@ if [ -z "$work" ]; then
     executable_stage || fail "$cannot_execute"
 fi
 rm -f -- "$work/check"
-
 engine=$work/engine
-case "$source" in
-    local) cp -- "${base%/}/$asset" "$engine" || fail "$download_failed" ;;
-    https)
-        curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent \
-            --connect-timeout 20 --max-time 180 --location --max-redirs 10 --output "$engine" \
-            -- "${base%/}/$asset" || fail "$download_failed"
-        ;;
-esac
+if [ "$source" = local ]; then
+    cp -- "${base%/}/$asset" "$engine" || fail "$download_failed"
+else
+    transfer=starting
+    curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent \
+        --connect-timeout 20 --max-time 180 --location --max-redirs 10 --output "$engine" \
+        -- "${base%/}/$asset" &
+    transfer=$!
+    [ -z "$cancelled" ] || exit "$cancelled"
+    status=0
+    wait "$transfer" || status=$?
+    transfer=
+    [ "$status" -eq 0 ] || fail "$download_failed"
+fi
 if command -v sha256sum >/dev/null 2>&1; then
     hash=$(sha256sum <"$engine") || fail "$digest_failed"
 elif command -v shasum >/dev/null 2>&1; then
@@ -122,7 +125,6 @@ printf '%s\n' "$tectrun_plan" >"$plan_file" || fail "$temp_failed"
 if @@QUICK@@; then set -- --quick "$@"; fi
 if [ "$had_lc_all" = x ]; then LC_ALL=$original_lc_all; else unset LC_ALL; fi
 umask "$original_umask"
-TECTRUN_BOOTSTRAP_DIR=$work
-export TECTRUN_BOOTSTRAP_DIR
+export TECTRUN_BOOTSTRAP_DIR="$work"
 trap - EXIT
 exec "$engine" --plan-file "$plan_file" "$@"

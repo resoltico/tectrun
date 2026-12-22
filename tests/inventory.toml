@@ -89,6 +89,8 @@ unix = [
 all = [
     "tests.bootstrap.test_sh.BootstrapTests.test_install_local",
     "tests.bootstrap.test_sh.BootstrapTests.test_quick_local",
+    "tests.bootstrap.test_sh.BootstrapTests.test_install_cancelled_during_transfer",
+    "tests.bootstrap.test_sh.BootstrapTests.test_quick_cancelled_during_transfer",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_corrupt",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_truncated",
     "tests.bootstrap.test_sh.BootstrapTests.test_engine_html",

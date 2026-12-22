@@ -36,6 +36,7 @@ Scenario = Literal[
     "relative-temp",
     "newline-temp",
     "native-bytes",
+    "transfer-cancelled",
 ]
 ROOT = Path(__file__).resolve().parents[2]
 CASE_TABLE = ROOT / "tests/cases/bootstrap.toml"
@@ -308,7 +309,7 @@ class BootstrapTests(unittest.TestCase):
             result = _invoke_powershell(self.command, script, arguments, environment, scenario)
         else:
             _sh_platform_fixture(work, environment, scenario)
-            result = fixture.run_argv([*self.command, script, *arguments], env=environment, cwd=work)
+            result = self._invoke_sh(case, script, arguments, environment)
         self.assertEqual(result.returncode, case["exit"], (result.stdout, result.stderr))
         if (diagnostic := case.get("diagnostic")) is not None:
             self.assertIn(diagnostic.encode(), result.stderr)
@@ -328,6 +329,15 @@ class BootstrapTests(unittest.TestCase):
             self._check_spy(case, arguments, observed, plan, home)
         if scenario == "constrained":
             self.assertTrue(script.with_name("host-survived").is_file())
+
+    def _invoke_sh(
+        self,
+        _case: Case,
+        script: Path,
+        arguments: Sequence[str],
+        environment: dict[str, str],
+    ) -> CompletedProcess[bytes]:
+        return fixture.run_argv([*self.command, script, *arguments], env=environment, cwd=script.parent)
 
     def _check_spy(
         self, case: Case, arguments: Sequence[str], observed: Path, plan: Path, home: Path

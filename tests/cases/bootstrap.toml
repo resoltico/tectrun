@@ -18,6 +18,19 @@ quick = true
 exit = 0
 
 [[cases]]
+id = "install_cancelled_during_transfer"
+lanes = ["sh"]
+scenario = "transfer-cancelled"
+exit = 143
+
+[[cases]]
+id = "quick_cancelled_during_transfer"
+lanes = ["sh"]
+scenario = "transfer-cancelled"
+quick = true
+exit = 143
+
+[[cases]]
 id = "engine_corrupt"
 lanes = ["sh", "powershell"]
 scenario = "corrupt"

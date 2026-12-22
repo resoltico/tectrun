@@ -62,8 +62,23 @@ pub struct PathLock {
 /// # Errors
 /// Refuses invalid commands, a busy lock, and other open/acquisition errors.
 pub fn acquire_product_lock(install_dir: &Path, command: &str) -> Result<ProductLock, LockError> {
+    lock_product(install_dir, command, true)
+}
+
+/// Acquire a product lock for inspection without creating or writing the entry.
+///
+/// # Errors
+/// Refuses a missing or busy lock and other validation or acquisition errors.
+pub fn acquire_existing_product_lock(
+    install_dir: &Path,
+    command: &str,
+) -> Result<ProductLock, LockError> {
+    lock_product(install_dir, command, false)
+}
+
+fn lock_product(install_dir: &Path, command: &str, create: bool) -> Result<ProductLock, LockError> {
     validate_command(command).map_err(|_| LockError::InvalidCommand)?;
-    let file = platform::lock_file(&product_lock_path(install_dir, command))?;
+    let file = platform::lock_file(&product_lock_path(install_dir, command), create)?;
     Ok(ProductLock { file })
 }
 

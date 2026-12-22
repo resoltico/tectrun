@@ -127,6 +127,8 @@ impl Presentation {
                         Message::NoReleaseTargetFor { system: &detail }
                     }
                     Refusal::InstallationBusy => Message::OperationLocked,
+                    Refusal::InstallationLockMissing => Message::OperationLockMissing,
+                    Refusal::InstallationNeedsRecovery => Message::OperationNeedsRecovery,
                     Refusal::PathBusy => Message::PathEditBusy,
                     Refusal::InvalidDownloadBase => Message::TheReleaseMirrorMustBeHttps,
                     Refusal::InvalidInstallDirectory => Message::CouldNotResolveInstallDirectory {

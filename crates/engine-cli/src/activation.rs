@@ -46,12 +46,7 @@ impl Locked {
         presentation: &Presentation,
     ) -> Result<Self, Failure> {
         let product = locks::acquire_product_lock(location.install_dir(), location.command())
-            .map_err(|error| match error {
-                LockError::Busy => Failure::from(Refusal::InstallationBusy),
-                LockError::InvalidCommand | LockError::UserStateUnavailable | LockError::Io(_) => {
-                    Failure::unexpected(error)
-                }
-            })?;
+            .map_err(product_lock_error)?;
         let mut locked = Self {
             _product: product,
             path: None,
@@ -89,6 +84,27 @@ impl Locked {
             );
         }
         Ok(())
+    }
+}
+
+pub(crate) fn inspect_lock(location: &Location) -> Result<ProductLock, Failure> {
+    locks::acquire_existing_product_lock(location.install_dir(), location.command()).map_err(
+        |error| {
+            if matches!(&error, LockError::Io(cause) if cause.kind() == io::ErrorKind::NotFound) {
+                Failure::from(Refusal::InstallationLockMissing)
+            } else {
+                product_lock_error(error)
+            }
+        },
+    )
+}
+
+fn product_lock_error(error: LockError) -> Failure {
+    match error {
+        LockError::Busy => Failure::from(Refusal::InstallationBusy),
+        LockError::InvalidCommand | LockError::UserStateUnavailable | LockError::Io(_) => {
+            Failure::unexpected(error)
+        }
     }
 }
 

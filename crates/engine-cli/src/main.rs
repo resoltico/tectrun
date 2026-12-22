@@ -10,7 +10,8 @@ mod update;
 
 use crate::{
     activation::{
-        Install, Locked, check_owner, engine_name, present, read_installed, resolve_directory,
+        Install, Locked, check_owner, engine_name, inspect_lock, present, read_installed,
+        resolve_directory,
     },
     cli::{Action, Arguments, Grammar},
     exit::Status,
@@ -34,7 +35,6 @@ use tectrun_os::{
     session::{self, ChildExit},
     transaction::Location,
 };
-#[cfg(windows)]
 use tectrun_record::record::Record;
 
 fn main() -> ExitCode {
@@ -101,12 +101,6 @@ fn run(
     presentation: &mut Presentation,
     #[cfg(unix)] retain_bootstrap: &mut bool,
 ) -> Result<Outcome, Failure> {
-    if args.help && args.plan_file.is_none() && args.action == Action::Install {
-        presentation.result(Message::InstallerHelp {
-            product_name: "Tectrun",
-        })?;
-        return Ok(Outcome::Completed);
-    }
     let platform = host::platform()?;
     let executable = session::executable()?;
     if let Some(path) = &args.plan_file {
@@ -136,11 +130,40 @@ fn run(
         }
         return result;
     }
-    if args.action == Action::Install {
+    if args.action == Action::Install && !args.help {
         return Err(Failure::Usage(Grammar::PlanRequired));
     }
+    let location = match installed_location(args, &executable, platform.os) {
+        Err(Failure::Usage(Grammar::PlanRequired))
+            if args.help && args.action == Action::Install =>
+        {
+            presentation.result(Message::InstallerHelp {
+                product_name: "Tectrun",
+            })?;
+            return Ok(Outcome::Completed);
+        }
+        result => result?,
+    };
+    if args.help {
+        let _lock = inspect_lock(&location)?;
+        if location.transaction_exists().map_err(Failure::unexpected)? {
+            return Err(Refusal::InstallationNeedsRecovery.into());
+        }
+        let record = verified_installation(&location, &executable, args, presentation)?;
+        presentation.result(Message::InstallerHelp {
+            product_name: &record.product.name,
+        })?;
+        return Ok(Outcome::Completed);
+    }
     let cancellation = Cancellation::install()?;
-    from_installed(args, platform, &executable, &cancellation, presentation)
+    from_installed(
+        args,
+        platform,
+        &executable,
+        location,
+        &cancellation,
+        presentation,
+    )
 }
 
 fn load_plan(path: &Path) -> Result<Plan, Failure> {
@@ -353,17 +376,14 @@ fn not_installed(location: &Location) -> Failure {
     )
 }
 
-fn from_installed(
-    args: &Arguments,
-    platform: Platform,
+fn verified_installation(
+    location: &Location,
     executable: &Path,
-    cancellation: &Cancellation,
+    args: &Arguments,
     presentation: &mut Presentation,
-) -> Result<Outcome, Failure> {
-    let location = installed_location(args, executable, platform.os)?;
-    let locked = Locked::acquire(&location, presentation)?;
-    let record = read_installed(&location)?.ok_or_else(|| not_installed(&location))?;
-    check_owner(&location, &record, None)?;
+) -> Result<Record, Failure> {
+    let record = read_installed(location)?.ok_or_else(|| not_installed(location))?;
+    check_owner(location, &record, None)?;
     if download::hash_file(executable)?.as_str() != record.engine.sha256 {
         return Err(Failure::refusal(
             Refusal::DigestMismatch,
@@ -377,12 +397,19 @@ fn from_installed(
         .filter_map(|tag| Language::from_tag(tag))
         .collect();
     presentation.select(args.language.as_deref(), &languages)?;
-    if args.help {
-        presentation.result(Message::InstallerHelp {
-            product_name: &record.product.name,
-        })?;
-        return Ok(Outcome::Completed);
-    }
+    Ok(record)
+}
+
+fn from_installed(
+    args: &Arguments,
+    platform: Platform,
+    executable: &Path,
+    location: Location,
+    cancellation: &Cancellation,
+    presentation: &mut Presentation,
+) -> Result<Outcome, Failure> {
+    let locked = Locked::acquire(&location, presentation)?;
+    let record = verified_installation(&location, executable, args, presentation)?;
     let options = installation_options(args, &record.product.environment_prefix, None)?;
     if let Some(requested) = &options.install_dir {
         if resolve_directory(requested)? != location.install_dir() {

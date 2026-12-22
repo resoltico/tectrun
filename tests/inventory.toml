@@ -48,6 +48,7 @@ all = [
     "tests.e2e.test_engine.Portable.test_j_saved_bootstrap_excludes_installed_update",
     "tests.e2e.test_engine.Portable.test_j_update_and_uninstall_serialize_with_a_kernel_lock",
     "tests.e2e.test_engine.Portable.test_m_japanese_help_and_machine_notice_use_distinct_streams",
+    "tests.e2e.test_engine.Portable.test_m_bare_installed_help_uses_recorded_product_and_languages",
     "tests.e2e.test_engine.Portable.test_n_admission_refuses_without_mutating_the_active_release",
 ]
 unix = [

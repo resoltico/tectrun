@@ -112,6 +112,8 @@ English is always available. Publishers can opt into Latvian (`lv`), Arabic (`ar
 
 Use `--language TAG` to override `TECTRUN_LANG` and the system language preferences. An unsupported or unenabled override selects English. Empty `TECTRUN_LANG` uses automatic selection.
 
+The installed engine uses the product name and enabled languages from its verified record for `--help`. Installed help checks the record without running recovery. If another operation holds the installation lock, wait for it to finish. If recovery is pending or the lock is missing, run an installation operation before requesting installed help.
+
 ```sh
 sh ./install.sh --help --language ja
 ```

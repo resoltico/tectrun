@@ -463,6 +463,16 @@
     "english_fallback": true,
     "text": "Another Tectrun operation holds the installation lock. Try again when it finishes."
   },
+  "operation-lock-missing": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The installation lock is missing. Run an install, update or uninstall operation to restore it."
+  },
+  "operation-needs-recovery": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "An unfinished installation operation needs recovery. Run a verified installer or an installed engine operation to recover it."
+  },
   "path-edit-busy": {
     "arguments": {},
     "english_fallback": true,

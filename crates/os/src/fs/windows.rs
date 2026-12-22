@@ -240,13 +240,13 @@ pub(super) fn open_regular(path: &Path, append: bool) -> io::Result<File> {
     )
 }
 
-pub(crate) fn open_lock_file(path: &Path) -> io::Result<File> {
+pub(crate) fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
     // OpenOptions uses CreateFileW. Share mode zero rejects other opens until the handle closes.
     ensure_regular(
         OpenOptions::new()
             .read(true)
-            .write(true)
-            .create(true)
+            .write(create)
+            .create(create)
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(native_path(path)?)?,

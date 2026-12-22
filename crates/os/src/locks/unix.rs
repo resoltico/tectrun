@@ -9,8 +9,8 @@ use super::LockError;
 
 pub(super) type PathGuard = File;
 
-pub(super) fn lock_file(path: &Path) -> Result<File, LockError> {
-    let file = open_lock_file(path)?;
+pub(super) fn lock_file(path: &Path, create: bool) -> Result<File, LockError> {
+    let file = open_lock_file(path, create)?;
     // SAFETY: file owns the live descriptor. The exclusive lock is released on close.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
         let error = io::Error::last_os_error();
@@ -35,5 +35,5 @@ pub(super) fn path_lock(
     let parent = resolve_install_dir(&state.join("tectrun"))
         .map_err(|error| io::Error::other(format!("{error:?}")))?;
     create_dirs(&parent, 0o700)?;
-    lock_file(&parent.join("path.lock"))
+    lock_file(&parent.join("path.lock"), true)
 }

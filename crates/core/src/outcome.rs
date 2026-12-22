@@ -23,6 +23,8 @@ pub enum Refusal {
     NonlocalInstallDirectory,
     ReparsePointAncestor,
     InstallationBusy,
+    InstallationLockMissing,
+    InstallationNeedsRecovery,
     PathBusy,
     LegacyRecord,
     UnsupportedRecordFormat,

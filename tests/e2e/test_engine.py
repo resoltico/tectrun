@@ -359,6 +359,9 @@ class Portable(_Checks):
                     wait_marker(start, child)
                     losing = installed.run(install, home, "uninstall", installed=True)
                     self.refusal(losing, b"holds the installation lock")
+                    for action in ((), ("update",)):
+                        help_result = installed.run(install, home, *action, "--help", installed=True)
+                        self.refusal(help_result, b"holds the installation lock")
                     self.active(installed, install)
                     gate.touch()
                     output, error = child.communicate(timeout=timeout(25))
@@ -429,6 +432,54 @@ class Portable(_Checks):
             self.assertIn("機械翻訳", result.stderr.decode("utf-8"))
             self.assertNotIn("機械翻訳", rendered)
             self.assertFalse(install.exists())
+
+    def test_m_bare_installed_help_uses_recorded_product_and_languages(self) -> None:
+        with workspace() as root:
+            release = prepare(root / "release")
+            home, install = root / "home", root / "bin"
+            help_args = ("--help", "--language", "ja")
+            standalone = run_argv([release.engine, *help_args], env=release.environment(home))
+            require(standalone)
+            self.assertIn(b"Install, update or uninstall", standalone.stdout)
+            self.assertIn(b"Tectrun", standalone.stdout)
+            self.assertEqual(standalone.stderr, b"")
+            self.assertFalse(install.exists())
+
+            require(release.run(install, home, "--no-modify-path"))
+            before = observe_product_paths(install)
+            update = release.run(install, home, "update", *help_args, installed=True)
+            bare = release.run(install, home, *help_args, installed=True)
+            require(update)
+            require(bare)
+            self.assertIn(release.command.encode(), bare.stdout)
+            self.assertIn("現在のユーザー用に", bare.stdout.decode("utf-8"))
+            self.assertIn("機械翻訳", bare.stderr.decode("utf-8"))
+            self.assertEqual((bare.stdout, bare.stderr), (update.stdout, update.stderr))
+            self.assertEqual(observe_product_paths(install), before)
+
+            # An interrupted preparation can leave an empty stage beside the
+            # intact record. Help should report pending recovery and leave it alone.
+            stage = install / f".{release.command}-transaction"
+            stage.mkdir()
+            before = observe_product_paths(install)
+            for action in ((), ("update",)):
+                pending = release.run(install, home, *action, *help_args, installed=True)
+                self.refusal(pending, b"needs recovery")
+                self.assertEqual(observe_product_paths(install), before)
+            stage.rmdir()
+
+            (install / release.exe).write_bytes(b"modified installed executable")
+            before = observe_product_paths(install)
+            refused = release.run(install, home, *help_args, installed=True)
+            require(refused, 1)
+            self.assertEqual(refused.stdout, b"")
+            self.assertEqual(observe_product_paths(install), before)
+
+            (install / f".{release.command}-install.lock").unlink()
+            before = observe_product_paths(install)
+            missing = release.run(install, home, *help_args, installed=True)
+            self.refusal(missing, b"The installation lock is missing")
+            self.assertEqual(observe_product_paths(install), before)
 
     def test_n_admission_refuses_without_mutating_the_active_release(self) -> None:
         with workspace() as root:

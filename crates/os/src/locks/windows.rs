@@ -32,8 +32,8 @@ impl Drop for PathGuard {
     }
 }
 
-pub(super) fn lock_file(path: &Path) -> Result<File, LockError> {
-    open_lock_file(path).map_err(|error| {
+pub(super) fn lock_file(path: &Path, create: bool) -> Result<File, LockError> {
+    open_lock_file(path, create).map_err(|error| {
         if error
             .raw_os_error()
             .and_then(|code| u32::try_from(code).ok())

@@ -126,12 +126,12 @@ pub(super) fn open_regular(path: &Path, append: bool) -> io::Result<File> {
     )
 }
 
-pub(crate) fn open_lock_file(path: &Path) -> io::Result<File> {
+pub(crate) fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
     ensure_regular(
         OpenOptions::new()
             .read(true)
-            .write(true)
-            .create(true)
+            .write(create)
+            .create(create)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?,

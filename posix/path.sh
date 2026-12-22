@@ -146,7 +146,7 @@ rollback_paths() {
         dd if="${stage}/rollback-current.${record_index}" bs=1 skip="${end}" conv=notrunc 2>/dev/null >>"${stage}/rollback-updated.${record_index}" || {
             rollback_failed=1; continue
         }
-        profile_rewrite "${file}" "${stage}/rollback-current.${record_index}" "${stage}/rollback-updated.${record_index}"
+        profile_rewrite "${file}" "${stage}/rollback-current.${record_index}" "${stage}/rollback-updated.${record_index}" "${expected_identity}"
         if [ "${profile_rewrite_status}" != 0 ]; then
             rollback_failed=1; continue
         fi
@@ -154,7 +154,9 @@ rollback_paths() {
         # to undo if another profile requires manual recovery.
         : >"${rw_dir}/restored"
         rewrite_owned=0
-        if [ "${path_created}" = 1 ] && [ ! -s "${file}" ]; then rm -f "${file}" || rollback_failed=1; fi
+        if [ "${path_created}" = 1 ] && [ ! -s "${rw_dir}/postimage" ]; then
+            warn startup-file-preserved-after-removal "${file}"
+        fi
     done <"${stage}/applied-paths"
 }
 append_owned_paths() {
@@ -240,87 +242,135 @@ report_retained_startup_paths() {
     path_left_for_review=1
 }
 
-remove_owned_paths() {
-    : >"${tmp}/path-removals"
+report_startup_removals() {
     record_index=0
-    # Prepare all reads first. An unreadable later startup file must not turn
-    # into partial PATH cleanup followed by a falsely successful uninstall.
+    while [ "${record_index}" -lt "${record_count}" ]; do
+        file=$(cat "${stage}/previous-state/paths/${record_index}.file")
+        disposition=$(cat "${stage}/path-disposition.${record_index}")
+        case "${disposition}" in
+            removed) say removed-this-installation-s-exact-entry "${file}" ;;
+            removed-created)
+                say removed-this-installation-s-exact-entry "${file}"
+                say startup-file-preserved-after-removal "${file}"
+                ;;
+            replaced | unmatched | duplicate)
+                path_left_for_review=1
+                case "${disposition}" in
+                    replaced) say startup-file-identity-changed-left-alone "${file}" ;;
+                    unmatched) say startup-entry-no-longer-matches "${file}" "${install_dir}" "${marker}" ;;
+                    duplicate) say multiple-identical-startup-entries-were-left "${file}" ;;
+                esac
+                say recorded-startup-path "$(command_quote "${file}")" "${marker}"
+                ;;
+            absent | already-removed) : ;;
+        esac
+        record_index=$((record_index + 1))
+    done
+}
+
+remove_owned_paths() {
+    mkdir "${stage}/removed-paths"
+    record_index=0
+    # Preflight reads before changing any files. Recheck under the transaction
+    # lock and use fresh bytes when two records name the same file.
     while [ "${record_index}" -lt "${record_count}" ]; do
         file=$(cat "${state}/paths/${record_index}.file")
         line=$(cat "${state}/paths/${record_index}.line")
+        disposition=absent
         if [ -e "${file}" ] || [ -h "${file}" ]; then
             if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die could-not-read-startup-file "${file}"; fi
             current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
             expected_identity=$(cat "${state}/paths/${record_index}.identity")
             if [ "${current_identity}" != "${expected_identity}" ]; then
-                path_left_for_review=1
-                say startup-file-identity-changed-left-alone "${file}"
-                record_index=$((record_index + 1))
-                continue
+                disposition=replaced
+            else
+                match_status=0
+                count=$(LC_ALL=C grep -acFx -- "${line}" "${file}") || match_status=$?
+                case "${match_status}:${count}" in
+                    0:1) disposition=eligible ;;
+                    0:*) disposition=duplicate ;;
+                    1:0) disposition=unmatched ;;
+                    *) die could-not-read-startup-file "${file}" ;;
+                esac
             fi
-            cat "${file}" >"${tmp}/path-original.${record_index}" || die could-not-read-startup-file "${file}"
-            match_status=0
-            grep -Fxq -- "${line}" "${tmp}/path-original.${record_index}" || match_status=$?
-            case "${match_status}" in
-                0)
-                    printf '%s\n' "${record_index}" >>"${tmp}/path-removals"
-                    ;;
-                1) : ;;
-                *) die could-not-read-startup-file "${file}" ;;
-            esac
         fi
+        printf '%s\n' "${disposition}" >"${stage}/path-disposition.${record_index}"
         record_index=$((record_index + 1))
     done
-    while IFS= read -r record_index; do
-        file=$(cat "${state}/paths/${record_index}.file")
-        line=$(cat "${state}/paths/${record_index}.line")
-        path_created=$(cat "${state}/paths/${record_index}.created")
-        # Earlier entries can alias this same physical file. Read current bytes
-        # rather than restoring a stale prepared image or reintroducing lines.
-        if [ ! -e "${file}" ] && [ ! -h "${file}" ]; then continue; fi
-        if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die could-not-read-startup-file "${file}"; fi
-        current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
-        [ "${current_identity}" = "$(cat "${state}/paths/${record_index}.identity")" ] || die startup-file-was-replaced-before-removal "${file}"
-        cat "${file}" >"${stage}/path-current.${record_index}" || die could-not-read-startup-file "${file}"
-        before="${stage}/path-current.${record_index}"
-        after="${stage}/path-updated.${record_index}"
-        match_status=0
-        matches=$(LC_ALL=C grep -anFx -- "${line}" "${before}") || match_status=$?
-        case "${match_status}" in 0) : ;; 1) continue ;; *) die could-not-read-startup-file "${file}" ;; esac
-        case "${matches}" in
-            *'
+    record_index=0
+    while [ "${record_index}" -lt "${record_count}" ]; do
+        remove_owned_path "${record_index}"
+        record_index=$((record_index + 1))
+    done
+}
+
+remove_owned_path() {
+    disposition_file=${stage}/path-disposition.$1
+    file=$(cat "${state}/paths/$1.file")
+    if [ ! -e "${file}" ] && [ ! -h "${file}" ]; then
+        printf 'absent\n' >"${disposition_file}"; return
+    fi
+    if [ -f "${file}" ] && [ -r "${file}" ]; then :; else die could-not-read-startup-file "${file}"; fi
+    current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
+    if [ "${current_identity}" != "$(cat "${state}/paths/$1.identity")" ]; then
+        printf 'replaced\n' >"${disposition_file}"; return
+    fi
+    line=$(cat "${state}/paths/$1.line")
+    before="${stage}/path-current.$1"
+    after="${stage}/path-updated.$1"
+    cat "${file}" >"${before}" || die could-not-read-startup-file "${file}"
+    line_key=$(sha256_of "${state}/paths/$1.line")
+    removed="${stage}/removed-paths/${current_identity}.${line_key}"
+    match_status=0
+    matches=$(LC_ALL=C grep -anFx -- "${line}" "${before}") || match_status=$?
+    case "${match_status}" in
+        0) : ;;
+        1)
+            if [ -f "${removed}" ]; then printf 'already-removed\n'; else printf 'unmatched\n'; fi >"${disposition_file}"
+            return
+            ;;
+        *) die could-not-read-startup-file "${file}" ;;
+    esac
+    case "${matches}" in
+        *'
 '*)
-                path_left_for_review=1
-                say multiple-identical-startup-entries-were-left "${file}"; continue
-                ;;
-            *) ;;
-        esac
-        line_number=${matches%%:*}
-        : >"${after}"
-        if [ "${line_number}" -gt 1 ]; then
-            head -n "$((line_number - 1))" "${before}" >"${after}" || die could-not-prepare-startup-file "${file}"
-        fi
-        tail -n "+$((line_number + 1))" "${before}" >"${stage}/path-suffix" || die could-not-prepare-startup-file "${file}"
-        case "${path_created}" in
-            0:*)
-                if [ -s "${after}" ] && [ ! -s "${stage}/path-suffix" ]; then
-                    prefix_bytes=$(wc -c <"${after}")
-                    head -c "$((prefix_bytes - 1))" "${after}" >"${stage}/path-without-separator" || die could-not-prepare-startup-file "${file}"
-                    preimage_digest=$(sha256_of "${stage}/path-without-separator")
-                    if [ "${preimage_digest}" = "${path_created#0:}" ]; then
-                        cat "${stage}/path-without-separator" >"${after}" || die could-not-prepare-startup-file "${file}"
-                    fi
+            printf 'duplicate\n' >"${disposition_file}"; return
+            ;;
+        *) : ;;
+    esac
+    if [ "$(cat "${disposition_file}")" != eligible ]; then
+        printf 'unmatched\n' >"${disposition_file}"; return
+    fi
+    path_created=$(cat "${state}/paths/$1.created")
+    line_number=${matches%%:*}
+    : >"${after}"
+    if [ "${line_number}" -gt 1 ]; then
+        head -n "$((line_number - 1))" "${before}" >"${after}" || die could-not-prepare-startup-file "${file}"
+    fi
+    tail -n "+$((line_number + 1))" "${before}" >"${stage}/path-suffix" || die could-not-prepare-startup-file "${file}"
+    case "${path_created}" in
+        0:*)
+            if [ -s "${after}" ] && [ ! -s "${stage}/path-suffix" ]; then
+                prefix_bytes=$(wc -c <"${after}")
+                head -c "$((prefix_bytes - 1))" "${after}" >"${stage}/path-without-separator" || die could-not-prepare-startup-file "${file}"
+                preimage_digest=$(sha256_of "${stage}/path-without-separator")
+                if [ "${preimage_digest}" = "${path_created#0:}" ]; then
+                    cat "${stage}/path-without-separator" >"${after}" || die could-not-prepare-startup-file "${file}"
                 fi
-                ;;
-            0 | 1) ;;
-            *) owned_error ;;
-        esac
-        cat "${stage}/path-suffix" >>"${after}" || die could-not-prepare-startup-file "${file}"
-        cmp -s "${file}" "${before}" || die startup-file-changed-or-became-unreadable "${file}"
-        say remove-the-owned-path-entry-from "${file}"
-        profile_rewrite "${file}" "${before}" "${after}"
-        [ "${profile_rewrite_status}" = 0 ] || die could-not-remove-owned-path-entry "${file}"
-        printf '%s\n' "${path_created}" >"${rw_dir}/created"
-        say removed-this-installation-s-exact-entry "${file}"
-    done <"${tmp}/path-removals"
+            fi
+            ;;
+        0 | 1) ;;
+        *) owned_error ;;
+    esac
+    cat "${stage}/path-suffix" >>"${after}" || die could-not-prepare-startup-file "${file}"
+    cmp -s "${file}" "${before}" || die startup-file-changed-or-became-unreadable "${file}"
+    say remove-the-owned-path-entry-from "${file}"
+    profile_rewrite "${file}" "${before}" "${after}" "${current_identity}"
+    [ "${profile_rewrite_status}" = 0 ] || die could-not-remove-owned-path-entry "${file}"
+    : >"${removed}"
+    # A user can replace or edit the file between a pathname check and unlink.
+    # This transaction never has exclusive ownership of the startup pathname.
+    if [ "${path_created}" = 1 ] && [ ! -s "${after}" ]; then
+        printf 'removed-created\n'
+    else printf 'removed\n'; fi >"${disposition_file}"
 }

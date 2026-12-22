@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from shutil import which
 
@@ -19,6 +20,7 @@ from .protocol import (
     VERSION_DIAGNOSTIC_LIMIT,
     VERSION_PATTERN,
     VERSION_PROBE_SECONDS,
+    WINDOWS_DEVICE_PATTERN,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -211,6 +213,7 @@ def _protocol_settings(*, windows: bool, quick: bool) -> str:
             )
         else:
             values.update(
+                windowsDevicePattern=powershell_literal(r"\A" + WINDOWS_DEVICE_PATTERN + r"\z"),
                 versionProbeSeconds=str(VERSION_PROBE_SECONDS),
                 versionDiagnosticLimit=str(VERSION_DIAGNOSTIC_LIMIT),
             )
@@ -312,8 +315,23 @@ def bundle(profile: Path, tag: str, product_revision: str, tectrun_revision: str
     return files
 
 
+def bundle_directory_path(output: Path) -> Path:
+    """Address a published bundle and its children through the host filesystem."""
+    if sys.platform != "win32":
+        return output
+    # The published directory can be reachable through the ordinary Win32
+    # pathname even when appending an artifact basename exceeds MAX_PATH.
+    resolved = str(output.resolve(strict=True))
+    if resolved.startswith("\\\\?\\"):
+        return Path(resolved)
+    if resolved.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + resolved[2:])
+    return Path("\\\\?\\" + resolved)
+
+
 def verify(output: Path, files: dict[str, bytes]) -> None:
     """Verify exact artifact names and bytes without writing to the destination."""
+    output = bundle_directory_path(output)
     disk = {path.name for path in output.iterdir()}
     if disk != files.keys():
         msg = "bundle inventory differs from the reviewed inputs"

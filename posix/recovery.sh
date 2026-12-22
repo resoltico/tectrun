@@ -46,10 +46,11 @@ profile_rewrite() {
     rw_file=$1
     rw_before=$2
     rw_after=$3
+    rw_expected_identity=$4
     rw_dir=${stage}/rewrite.${rewrite_count}
     "${exclusive_mkdir}" "${rw_dir}" || return 0
     printf '%s\n' "${rw_file}" >"${rw_dir}/file" || return 0
-    stat -L "${identity_option}" '%d:%i' "${rw_file}" >"${rw_dir}/identity" || return 0
+    printf '%s\n' "${rw_expected_identity}" >"${rw_dir}/identity" || return 0
     cp "${rw_before}" "${rw_dir}/preimage" || return 0
     cp "${rw_after}" "${rw_dir}/postimage" || return 0
     rw_identity=$(stat -L "${identity_option}" '%d:%i' "${rw_file}") || return 0
@@ -213,8 +214,27 @@ rollback() {
         stage=''
     fi
 }
+destination_removal_resolved() {
+    # The pathname can go away or be replaced while cleanup is running.
+    # A failed identity lookup alone does not establish either outcome.
+    if remaining_identity=$(stat "${identity_option}" '%d:%i' "${install_dir}" 2>/dev/null); then
+        [ "${remaining_identity}" = "${locked_directory_identity}" ] || return 0
+        for remaining_entry in "${install_dir}"/* "${install_dir}"/.[!.]* "${install_dir}"/..?*; do
+            if [ -e "${remaining_entry}" ] || [ -h "${remaining_entry}" ]; then return 0; fi
+        done
+        # A failed rmdir on a still-owned directory needs inspection unless
+        # we positively observed an entry to retain.
+        return 1
+    fi
+    remaining_parent=${install_dir%/*}
+    remaining_parent=${remaining_parent:-/}
+    [ -x "${remaining_parent}" ] &&
+        find "${remaining_parent%/}/." ! -name . -prune >/dev/null 2>&1 &&
+        [ ! -e "${install_dir}" ] && [ ! -h "${install_dir}" ]
+}
 cleanup() {
     cleanup_status=$1
+    cleanup_failed=0
     cleaning=1
     trap '' INT TERM HUP PIPE USR1 USR2
     trap - 0
@@ -238,24 +258,38 @@ cleanup() {
         stage=''
     fi
     if [ -n "${stage}" ] && ! rm -rf "${stage}"; then
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-transaction-cleanup-files "${stage}"
     fi
     if [ "${path_locked}" = 1 ]; then rmdir "${path_lock}" || {
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-path-lock "${path_lock}"
     }; fi
     if [ "${locked}" = 1 ] && [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then rmdir "${lock}" || {
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn could-not-remove-installer-lock "${lock}"
     }; fi
     if [ -n "${tmp}" ] && ! rm -rf "${tmp}"; then
-        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        cleanup_failed=1
         warn temporary-files-retained "${tmp}"
     fi
-    if [ "${remove_created_dir:-0}" = 1 ] &&
-        [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ]; then
-        rmdir "${install_dir}" 2>/dev/null || :
+    if [ "${remove_created_dir:-0}" = 1 ]; then
+        if [ ! -h "${install_dir}" ] &&
+            [ "$(directory_identity "${install_dir}" 2>/dev/null)" = "${locked_directory_identity}" ] &&
+            rmdir "${install_dir}" 2>/dev/null; then
+            :
+        elif ! destination_removal_resolved; then
+            cleanup_failed=1
+            warn could-not-remove-owned-directory "${install_dir}"
+        fi
+    fi
+    if [ "${cleanup_failed}" = 1 ]; then
+        [ "${cleanup_status}" != 0 ] || cleanup_status=1
+        case "${committed_action}" in
+            install) warn install-active-cleanup-incomplete "${binary}" ;;
+            uninstall) warn uninstall-committed-cleanup-incomplete "${binary}" ;;
+            *) : ;;
+        esac
     fi
     if [ "$installer_message_failed" = 1 ] && [ "${cleanup_status}" = 0 ]; then cleanup_status=1; fi
     trap 'exit 130' INT

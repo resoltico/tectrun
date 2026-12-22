@@ -24,6 +24,10 @@ function Get-UnmanagedRefusal([string]$Program, [string]$SavedScriptPath, [hasht
     return [InvalidOperationException]::new($text)
 }
 
+function Test-WindowsDeviceComponent([string]$Component) {
+    return [regex]::IsMatch($Component, $windowsDevicePattern, 'IgnoreCase, CultureInvariant')
+}
+
 function Get-AbsoluteDirectory([string]$Directory) {
     if ($Directory -notmatch '\A[A-Za-z]:[\\/]' -or $Directory -match '[\x00-\x1f"<>|*?]' -or
         $Directory.Substring(2).Contains(':') -or $Directory -match '[. ](?:[\\/]|\z)') {
@@ -31,6 +35,9 @@ function Get-AbsoluteDirectory([string]$Directory) {
     }
     # Validate components before Desktop .NET applies its own path-length limit.
     foreach ($component in $Directory.Substring(3).Split([char[]]@('\', '/'))) {
+        if (Test-WindowsDeviceComponent $component) {
+            Exit-Installer windows-reserved-component $component
+        }
         if ($component.Length -gt 255) {
             Exit-Installer a-component-of-the-install-directory
         }

@@ -53,7 +53,10 @@ def publish(output: Path, files: dict[str, bytes]) -> None:
     if os.path.lexists(output):
         message = f"Output already exists: {output}"
         raise FileExistsError(message)
-    with tempfile.TemporaryDirectory(prefix=f".{output.name}.", dir=output.parent) as stage_dir:
+    # A same-path rename can succeed without publishing anything. Keep the
+    # temporary name outside the requested basename's staging namespace.
+    prefix = ".stage-" if output.name.casefold().startswith(".tectrun-") else ".tectrun-"
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=output.parent) as stage_dir:
         stage = Path(stage_dir)
         for name, body in files.items():
             (stage / name).write_bytes(body)

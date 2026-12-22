@@ -59,7 +59,7 @@ function Read-Receipt([bool]$AllowMissing, [string]$Directory = $stateDir, [stri
         if ([string]$r.BinaryHash -notmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-binary-digest) }
         $known = @('receipt.json', 'receipt.sha256')
         foreach ($legal in @($r.Legal)) {
-            if ($legal.Name -isnot [string] -or $legal.Name -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\z' -or $legal.Name.EndsWith('.') -or $expected -contains $legal.Name -or [string]$legal.Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-or-duplicate-owned-legal-file) }
+            if ($legal.Name -isnot [string] -or $legal.Name -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\z' -or $legal.Name.EndsWith('.') -or (Test-WindowsDeviceComponent $legal.Name) -or $expected -contains $legal.Name -or [string]$legal.Hash -cnotmatch '\A[0-9a-f]{64}\z') { throw (Get-Message invalid-or-duplicate-owned-legal-file) }
             $expected += $legal.Name
             $known += Join-Path 'legal' $legal.Name
         }
@@ -144,30 +144,41 @@ function Get-UninstallCleanup {
     }
 }
 
-function Complete-UninstallCleanup([string]$Directory) {
-    $directoryItem = Get-ItemOrNull $Directory
-    if (-not $directoryItem.PSIsContainer -or ($directoryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        Exit-Installer uninstall-cleanup-path-is-not-an $Directory
-    }
-    $receiptPath = Join-Path $Directory 'receipt.json'
-    $sealPath = Join-Path $Directory 'receipt.sha256'
-    if (Get-ItemOrNull $receiptPath) {
-        $verified = Read-Receipt $true $Directory -FinishingUninstall
-        Invoke-StateRemoval $Directory $verified.Legal
-        return
-    }
-    # The receipt is removed only after all hashed files. The only possible
-    # remaining file is its seal, which grants no authority over other paths.
-    $remaining = @(Get-ChildItem -LiteralPath $Directory -Force)
-    if ($remaining.Count) {
-        if ($remaining.Count -ne 1 -or $remaining[0].Name -cne 'receipt.sha256') {
-            Exit-Installer unexpected-files-remain-in-uninstall-cleanup $Directory
+function Complete-UninstallCleanup([string]$Directory, [switch]$KnownCommit) {
+    $cleanupVerified = [bool]$KnownCommit
+    try {
+        $directoryItem = Get-ItemOrNull $Directory
+        if (-not $directoryItem.PSIsContainer -or ($directoryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Exit-Installer uninstall-cleanup-path-is-not-an $Directory
         }
-        [void](Assert-Regular $sealPath)
-        if ([IO.File]::ReadAllText($sealPath) -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z') {
-            Exit-Installer invalid-receipt-seal-in-uninstall-cleanup $Directory
+        $receiptPath = Join-Path $Directory 'receipt.json'
+        $sealPath = Join-Path $Directory 'receipt.sha256'
+        if (Get-ItemOrNull $receiptPath) {
+            $verified = Read-Receipt $true $Directory -FinishingUninstall
+            $cleanupVerified = $true
+            Invoke-StateRemoval $Directory $verified.Legal
+            return
         }
-        Remove-Item -LiteralPath $sealPath -Force
+        # The receipt is removed only after all hashed files. The only possible
+        # remaining file is its seal, which grants no authority over other paths.
+        $remaining = @(Get-ChildItem -LiteralPath $Directory -Force)
+        if ($remaining.Count) {
+            if ($remaining.Count -ne 1 -or $remaining[0].Name -cne 'receipt.sha256') {
+                Exit-Installer unexpected-files-remain-in-uninstall-cleanup $Directory
+            }
+            [void](Assert-Regular $sealPath)
+            if ([IO.File]::ReadAllText($sealPath) -cnotmatch '\A[0-9a-f]{64}(?:\r?\n)?\z') {
+                Exit-Installer invalid-receipt-seal-in-uninstall-cleanup $Directory
+            }
+            $cleanupVerified = $true
+            Remove-Item -LiteralPath $sealPath -Force
+        }
+        $cleanupVerified = $true
+        Remove-Item -LiteralPath $Directory -Force
+    } catch {
+        if (-not $cleanupVerified) { throw }
+        $detail = (Get-Message uninstall-committed-cleanup-incomplete $exe) + "`n" +
+            (Get-Message cleanup-path-detail $Directory ($_.Exception.Message))
+        throw [InvalidOperationException]::new($detail, $_.Exception)
     }
-    Remove-Item -LiteralPath $Directory -Force
 }

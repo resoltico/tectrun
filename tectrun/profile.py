@@ -8,7 +8,7 @@ import unicodedata
 from dataclasses import dataclass
 lazy from pathlib import Path
 
-from .protocol import TAG_PATTERN
+from .protocol import TAG_PATTERN, is_windows_device
 
 SCHEMA_VERSION = 1
 MAX_PROFILE_BYTES = 65536
@@ -18,7 +18,6 @@ MAX_LEGAL_FILES = 16
 PLATFORMS = frozenset(
     (system, arch) for system in ("macos", "linux", "windows") for arch in ("x86_64", "aarch64")
 )
-DOS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -102,19 +101,22 @@ def _token(value: object, pattern: str, field: str) -> str:
 
 
 def _display(value: object, field: str) -> str:
+    if type(value) is not str:
+        msg = f"{field} must be display text"
+        raise ValueError(msg)
+    value = unicodedata.normalize("NFC", value)
     if (
-        type(value) is not str
-        or not 1 <= len(value) <= MAX_NAME_LENGTH
+        not 1 <= len(value) <= MAX_NAME_LENGTH
         or value != value.strip()
         or any(unicodedata.category(char).startswith("C") or char in "\u2028\u2029" for char in value)
     ):
         msg = f"{field} must be bounded display text without control characters"
         raise ValueError(msg)
-    return unicodedata.normalize("NFC", value)
+    return value
 
 
 def _windows_component(value: str, field: str) -> str:
-    if value.endswith((".", " ")) or DOS_DEVICE.fullmatch(value.split(".", maxsplit=1)[0].rstrip()):
+    if value.endswith((".", " ")) or is_windows_device(value):
         msg = f"{field} is reserved on Windows"
         raise ValueError(msg)
     return value

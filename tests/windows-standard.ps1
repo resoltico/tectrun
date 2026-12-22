@@ -21,6 +21,20 @@ if ($Worker) {
     $run = 'import runpy,sys; root,*args=sys.argv[1:]; sys.path.insert(0,root); sys.argv=["tests.qualify",*args]; runpy.run_module("tests.qualify",run_name="__main__")'
     $status = 1
     try {
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        if ($sid -cne $request.AccountSid) { throw 'Worker account does not match the disposable identity.' }
+        $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($sid)
+        if (-not $hive) { throw 'The disposable account registry hive was not loaded.' }
+        $hive.Dispose()
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        if (-not $key) { throw 'The disposable account Environment key is unavailable.' }
+        try {
+            $probe = 'TectrunCheck-' + [guid]::NewGuid().ToString('N')
+            $key.SetValue($probe, 'worker')
+            try {
+                if ($key.GetValue($probe) -cne 'worker') { throw 'The disposable registry probe could not be read.' }
+            } finally { $key.DeleteValue($probe, $false) }
+        } finally { $key.Dispose() }
         $result = Join-Path $work "stdout-$($request.Index).txt"
         $errors = Join-Path $work "stderr-$($request.Index).txt"
         # Quotes are for Windows CreateProcess argument decoding. Quote each path.
@@ -64,7 +78,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not grant access to the disposable test directory.' }
 
     $source = Split-Path $PSScriptRoot
-    foreach ($item in @('.python-version', 'VERSION', 'tectrun', 'posix', 'powershell', 'tests', 'examples')) {
+    foreach ($item in @('.python-version', 'VERSION', 'RELEASE.md', 'tectrun', 'posix', 'powershell', 'tests', 'examples')) {
         Copy-Item -LiteralPath (Join-Path $source $item) -Destination $repo -Recurse
     }
     $workerPath = Join-Path $repo 'tests\windows-standard.ps1'
@@ -77,6 +91,7 @@ try {
         $manifest = Join-Path $work "request-$index.json"
         @{
             Python = $Python; Edition = $hostPath; Repo = $repo; SourceRevision = $SourceRevision; Index = $index
+            AccountSid = $account.SID.Value
         } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
         $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $workerPath + '" -Worker "' + $manifest + '"'
         Write-Host "Standard-user qualification for $hostPath at $SourceRevision"
@@ -101,7 +116,11 @@ try {
         Get-Content -LiteralPath $errorLog -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors | Write-Host
     }
     $password.Dispose()
-    if ($account) { Remove-LocalUser -SID $account.SID -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors }
+    if ($account) {
+        $accountProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$($account.SID.Value)'" -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors
+        if ($accountProfile) { $accountProfile | Remove-CimInstance -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors }
+        Remove-LocalUser -SID $account.SID -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors
+    }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors
     foreach ($problem in $cleanupErrors) { Write-Warning $problem.Exception.Message }
     if ($cleanupErrors.Count -and -not $failure) { throw 'Standard-user qualification cleanup failed.' }

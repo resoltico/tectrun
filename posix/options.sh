@@ -7,6 +7,7 @@ docs_url=${repo_url}/releases
 marker="# Tectrun: ${product_id} (${command_name})"
 tmp='' stage='' locked=0 transition=0 binary_switched=0 state_moved=0 state_switched=0 path_locked=0 recovery='' path_preparation=''
 rewrite_count=0 rewrite_owned=0 rewrite_recovery=0 cleaning=0
+committed_action=''
 uninstall_transition=0 uninstall_binary_moved=0 uninstall_state_moved=0
 
 fish_quote() {
@@ -48,7 +49,8 @@ parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --version)
-                if [ "$#" -ge 2 ] && [ -n "$2" ]; then :; else die version-needs-a-nonempty-value; fi
+                [ "$#" -ge 2 ] || die version-needs-a-nonempty-value
+                case "$2" in '' | -*) die version-needs-a-nonempty-value ;; esac
                 version=$2
                 version_requested=1; shift
                 ;;
@@ -58,7 +60,8 @@ parse_args() {
                 version_requested=1
                 ;;
             --install-dir)
-                if [ "$#" -ge 2 ] && [ -n "$2" ]; then :; else die install-dir-needs-a-nonempty-directory; fi
+                [ "$#" -ge 2 ] || die install-dir-needs-a-nonempty-directory
+                case "$2" in '' | -*) die install-dir-needs-a-nonempty-directory ;; esac
                 install_dir=$2; shift
                 ;;
             --install-dir=*)
@@ -89,6 +92,7 @@ parse_args() {
         version=${version%.}
         [ -z "${version}" ] || version_requested=1
     fi
+    if [ "${action}" = uninstall ] && [ "${version_requested}" = 1 ]; then die version-is-install-only; fi
     version=${version#v}
     if [ "${action}" = install ]; then
         if [ "${version_requested}" = 1 ] && [ "${version}" != "${release_version}" ]; then

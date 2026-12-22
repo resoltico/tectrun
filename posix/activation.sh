@@ -21,7 +21,11 @@ install() {
     if [ "${unmanaged}" = 1 ]; then
         say plan-replace "${product_name}" "${new_version}" "${binary}"
     elif [ "${managed}" = 1 ]; then
-        say plan-update "${product_name}" "${new_version}" "${binary}"
+        if [ "${old_version}" = "${new_version}" ]; then
+            say plan-reinstall "${product_name}" "${new_version}" "${binary}"
+        else
+            say plan-version-change "${product_name}" "${old_version}" "${new_version}" "${binary}"
+        fi
     else
         say plan-install "${product_name}" "${new_version}" "${binary}"
     fi
@@ -82,13 +86,12 @@ install() {
     if [ "${managed}" = 1 ]; then activation_move previous-state could-not-stage-previous-installer-state "${state}" "${state}" "${stage}/previous-state"; fi
     activation_move binary could-not-activate-the-program "${binary}" -f "${stage}/new-binary" "${binary}"
     activation_move ownership could-not-activate-installer-ownership "${state}" "${new_state}" "${state}"
-    transition=0
-    remove_created_dir=0
+    transition=0 committed_action=install remove_created_dir=0
     cleanup 0
     if [ -n "${old_version}" ] && [ "${old_version}" = "${new_version}" ]; then
         say reinstalled "${binary}" "${new_version}"
     elif [ -n "${old_version}" ]; then
-        say updated-from "${binary}" "${old_version}"
+        say version-changed "${product_name}" "${old_version}" "${new_version}" "${binary}"
     else say installed-at "${binary}"; fi
     if [ "${modify_path}" = 0 ]; then
         say persistent-and-current-session-path-left
@@ -103,11 +106,13 @@ install() {
 uninstall() {
     inventory
     if [ "${destination_present}" = 0 ]; then
+        cleanup 0
         say no-managed-install "${product_name}" "${install_dir}"; return
     fi
     acquire
     acquire_path_lock
     if [ "${managed}" = 0 ]; then
+        cleanup 0
         say no-managed-install "${product_name}" "${install_dir}"; return
     fi
     install_dir=${location}
@@ -129,29 +134,13 @@ uninstall() {
     if [ "${binary_present}" = 1 ]; then activation_move uninstall-binary could-not-stage-the-owned-executable "${binary}" "${binary}" "${stage}/previous-binary"; fi
     activation_move uninstall-state could-not-stage-installer-ownership-for "${state}" "${state}" "${stage}/previous-state"
     # One assignment command is the commit point for files and PATH together.
-    uninstall_transition=0 rewrite_owned=0
+    remove_destination=0
+    if [ "${shared}" = 0 ]; then remove_destination=${created_dir}; fi
+    uninstall_transition=0 rewrite_owned=0 committed_action=uninstall remove_created_dir=${remove_destination}
     if [ "${modify_path}" = 0 ] || [ "${shared}" = 1 ]; then
         report_retained_startup_paths "${stage}/previous-state"
     fi
-    # Empty installer-created fish fragments are removed only after PATH commits.
-    record_index=0
-    while [ "${record_index}" -lt "${rewrite_count}" ]; do
-        rw_remove=${stage}/rewrite.${record_index}
-        file=$(cat "${rw_remove}/file")
-        path_created=$(cat "${rw_remove}/created")
-        case "${file}" in
-            */fish/conf.d/"${command_name}".fish)
-                if [ "${path_created}" = 1 ] && [ -f "${file}" ] && [ ! -h "${file}" ] && [ ! -s "${file}" ]; then
-                    current_identity=$(stat -L "${identity_option}" '%d:%i' "${file}")
-                    removal_identity=$(cat "${rw_remove}/identity")
-                    if [ "${current_identity}" = "${removal_identity}" ]; then rm -f "${file}"; fi
-                fi
-                ;;
-            *) : ;;
-        esac
-        record_index=$((record_index + 1))
-    done
-    remove_created_dir=${created_dir}
+    if [ "${modify_path}" = 1 ] && [ "${shared}" = 0 ]; then report_startup_removals; fi
     cleanup 0
     if [ "${path_left_for_review}" = 1 ]; then say retained-path-after-uninstall; fi
     say has-been-uninstalled "${product_name}"

@@ -39,6 +39,18 @@ def version_cases(version: str) -> tuple[tuple[str, bytes, bool, bool], ...]:
     )
 
 
+# Independent observable states for native cleanup and recovery cases.
+# Each value gives the expected success status and the final installation state.
+OPERATION_OUTCOMES = {
+    "completed install": (True, "active"),
+    "completed uninstall": (True, "removed"),
+    "install cleanup failed": (False, "active"),
+    "uninstall cleanup failed": (False, "removed"),
+    "refused or restored": (False, "previous"),
+    "activation unconfirmed": (False, "unknown"),
+}
+
+
 # Symbols are mapped to native syntax by each harness. A missing action means install.
 ADMISSION_CASES = (
     ("default install", (), {"DOWNLOAD_BASE": "local"}, True),
@@ -58,6 +70,8 @@ ADMISSION_CASES = (
     ),
     ("ambient removal", (), {"UNINSTALL": "1", "VERSION": "1.2.4"}, False),
     ("ambient removal with explicit removal", ("uninstall",), {"UNINSTALL": "1"}, False),
+    ("explicit version during removal", ("uninstall", "version"), {}, False),
+    ("public without version during removal", ("uninstall", "public"), {}, False),
     ("explicit replacement during removal", ("uninstall", "replace"), {}, False),
     ("public with version", ("public", "version"), {}, True),
     ("public version from environment", ("public",), {"VERSION": "1.2.3"}, False),

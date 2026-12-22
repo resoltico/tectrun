@@ -20,7 +20,7 @@ lazy from collections.abc import Iterator
 
 from tectrun.publish import publish
 from tectrun.render import bundle, verify
-from tests.installer_contract import ADMISSION_CASES, manifest_cases, version_cases
+from tests.installer_contract import ADMISSION_CASES, OPERATION_OUTCOMES, manifest_cases, version_cases
 from tests.product_observation import ProductSnapshot, observe_product_paths, seed_product_roots
 from tests.test_localization import VECTORS, reordered_help_bundle
 
@@ -431,6 +431,11 @@ exit 7
         self.assertFalse((self.home / "unexpected-download").exists())
         self.assertEqual(self.startup.read_bytes(), self.original)
 
+    def assert_version_change(self, previous: str, version: str) -> None:
+        result = self.invoke(version)
+        self.assertIn(f"changed from {previous} to {version} at {self.program}.", result.stdout)
+        self.assertEqual(result.stderr, "")
+
     def test_lifecycle_preserves_product_state_and_retains_shared_path(self) -> None:
         app, data = seed_product_roots(self.home)
         settings = app / "settings.toml"
@@ -472,8 +477,8 @@ exit 7
         manifest.write_bytes(digest_list)
         self.assertEqual(self.snapshot(), before)
         assert_product_state()
-        for version in (TAGS[1], TAGS[0]):
-            self.invoke(version)
+        for previous, version in ((TAGS[0], TAGS[1]), (TAGS[1], TAGS[0])):
+            self.assert_version_change(previous, version)
             self.assertEqual(
                 subprocess.check_output([self.program, "--version"]), f"sample {version}\n".encode()
             )
@@ -609,6 +614,67 @@ exit 7
                     self.assertEqual(sibling.read_bytes(), b"unowned sibling")
                     sibling.unlink()
 
+    def test_retained_startup_notice_distinguishes_edited_and_absent_files(self) -> None:
+        self.invoke()
+        inode = self.startup.stat().st_ino
+        changed = self.startup.read_bytes().replace(b"# Tectrun:", b"# retained by user:")
+        self.startup.write_bytes(changed)
+        self.assertEqual(self.startup.stat().st_ino, inode)
+        found = subprocess.check_output(
+            [SHELL, "-c", '. "$HOME/.profile"; command -v sample'],
+            env=self.env,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(found.strip(), str(self.program))
+        result = self.invoke(TAGS[0], "--uninstall")
+        self.assertIn("recorded PATH line could not be matched uniquely", result.stdout)
+        self.assertIn(str(self.bin), result.stdout)
+        self.assertIn("discarded the installation record", result.stdout)
+        self.assertEqual(self.startup.read_bytes(), changed)
+        self.assertFalse(self.receipt.exists())
+        self.startup.write_bytes(self.original)
+        self.invoke()
+        self.startup.unlink()
+        result = self.invoke(TAGS[0], "--uninstall")
+        self.assertNotIn("Review the file", result.stdout)
+        self.assertNotIn("discarded the installation record", result.stdout)
+        self.assertFalse(self.startup.exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_preserves_installer_created_and_preexisting_empty_startup_files(self) -> None:
+        fish = self.home / ".config/fish/conf.d/sample.fish"
+        for startup, shell in ((self.startup, "/bin/sh"), (fish, "/usr/local/bin/fish")):
+            for initially_present in (True, False):
+                with self.subTest(startup=startup, initially_present=initially_present):
+                    startup.unlink(missing_ok=True)
+                    if initially_present:
+                        startup.parent.mkdir(parents=True, exist_ok=True)
+                        startup.touch()
+                    self.invoke(SHELL=shell)
+                    self.assertIn(b"# Tectrun:", startup.read_bytes())
+                    result = self.invoke(TAGS[0], "--uninstall", SHELL=shell)
+                    self.assertEqual(startup.read_bytes(), b"")
+                    self.assertEqual(
+                        "Kept installer-created startup file" in result.stdout, not initially_present
+                    )
+
+    def test_uninstall_preserves_user_bytes_added_after_startup_rewrite(self) -> None:
+        self.startup.unlink()
+        self.invoke()
+        self.fixture_tool(
+            "mv",
+            """
+            /bin/mv "$@" || exit
+            for item do last=$item; done
+            case "$last" in */previous-state) printf '# user edit\n' >>"$HOME/.profile" ;; esac
+            """,
+        )
+        result = self.invoke(TAGS[0], "--uninstall")
+        self.assertIn("Kept installer-created startup file", result.stdout)
+        self.assertEqual(self.startup.read_bytes(), b"# user edit\n")
+        self.assertFalse(self.receipt.exists())
+
     def test_retained_startup_notice_waits_for_receipt_cleanup(self) -> None:
         self.invoke()
         profile = self.startup.read_bytes()
@@ -620,13 +686,139 @@ exit 7
             exec /bin/rm "$@"
             """,
         )
-        result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path", success=False)
+        success, _ = OPERATION_OUTCOMES["uninstall cleanup failed"]
+        result = self.invoke(TAGS[0], "--uninstall", "--no-modify-path", success=success)
+        state = "removed" if not self.program.exists() and not self.receipt.exists() else "present"
+        self.assertEqual((result.returncode == 0, state), OPERATION_OUTCOMES["uninstall cleanup failed"])
+        self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
         self.assertIn("Could not remove transaction cleanup files", result.stderr)
         self.assertNotIn("discarded the installation record", result.stdout)
         self.assertNotIn("has been uninstalled", result.stdout)
         [stage] = self.bin.glob(".sample-stage.*")
         self.assertTrue((stage / "previous-state" / "state.sha256").is_file())
         self.assertEqual(self.startup.read_bytes(), profile)
+
+    def test_uninstall_reports_denial_removing_owned_empty_destination(self) -> None:
+        modes = ("injected", "0755", "0111") if os.geteuid() != 0 else ("injected",)
+        for mode in modes:
+            with self.subTest(mode=mode):
+                self.invoke()
+                marker = self.home / "rmdir-status"
+                marker.unlink(missing_ok=True)
+                self.fixture_tool(
+                    "rmdir",
+                    """
+                    if [ "$1" != "$SAMPLE_INSTALL_DIR" ]; then exec /bin/rmdir "$@"; fi
+                    if [ "$FIXTURE_MODE" = injected ]; then exit 91; fi
+                    /bin/chmod "$FIXTURE_MODE" "$SAMPLE_INSTALL_DIR"
+                    /bin/chmod u-w "$FIXTURE_PARENT"
+                    /bin/rmdir "$@"
+                    status=$?
+                    printf '%s\n' "$status" >"$FIXTURE_MARKER"
+                    exit "$status"
+                    """,
+                )
+                try:
+                    result = self.invoke(
+                        TAGS[0],
+                        "--uninstall",
+                        success=False,
+                        FIXTURE_MODE=mode,
+                        FIXTURE_PARENT=str(self.root),
+                        FIXTURE_MARKER=str(marker),
+                    )
+                    if mode != "injected":
+                        self.assertNotEqual(int(marker.read_text()), 0)
+                finally:
+                    self.root.chmod(0o700)
+                    if self.bin.exists():
+                        self.bin.chmod(0o755)
+                self.assertEqual(list(self.bin.iterdir()), [])
+                self.assertIn(
+                    f"Could not verify removal of the installation directory: {self.bin}", result.stderr
+                )
+                self.assertIn("was removed. Cleanup is incomplete.", result.stderr)
+                self.assertNotIn("has been uninstalled", result.stdout)
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+                self.bin.rmdir()
+
+    def test_uninstall_preserves_observed_replacement_and_nonempty_destination(self) -> None:
+        self.fixture_tool(
+            "rmdir",
+            """
+            if [ "$1" != "$SAMPLE_INSTALL_DIR" ]; then exec /bin/rmdir "$@"; fi
+            case "$FIXTURE_CHANGE" in
+                populated) printf '%s' unrelated >"$1/foreign" ;;
+                gone) /bin/rmdir "$1" ;;
+                replaced) /bin/rmdir "$1" && /bin/mv "$FIXTURE_REPLACEMENT" "$1" ;;
+            esac
+            exit 91
+            """,
+        )
+        replacement = self.root / "replacement"
+        for change in ("populated", "gone", "replaced"):
+            with self.subTest(change=change):
+                self.invoke()
+                if change == "replaced":
+                    replacement.mkdir()
+                    (replacement / "foreign").write_bytes(b"unrelated")
+                result = self.invoke(
+                    TAGS[0],
+                    "--uninstall",
+                    FIXTURE_CHANGE=change,
+                    FIXTURE_REPLACEMENT=str(replacement),
+                )
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                if change == "gone":
+                    self.assertFalse(self.bin.exists())
+                else:
+                    self.assertEqual((self.bin / "foreign").read_bytes(), b"unrelated")
+                    (self.bin / "foreign").unlink()
+                    self.bin.rmdir()
+
+    def test_term_after_uninstall_commit_preserves_status_and_finishes_cleanup(self) -> None:
+        scratch = self.root / "uninstall-scratch"
+        scratch.mkdir()
+        pid_file = self.root / "installer-pid"
+        for preexisting in (False, True):
+            with self.subTest(preexisting=preexisting):
+                if preexisting:
+                    self.bin.mkdir()
+                self.invoke()
+                if not (self.tools / "cat").exists():
+                    self.fixture_tool(
+                        "cat",
+                        """
+                        case "$1" in
+                            */previous-state/paths/0.file)
+                                kill -TERM "$(/bin/cat "$FIXTURE_INSTALLER_PID")" ;;
+                        esac
+                        exec /bin/cat "$@"
+                        """,
+                    )
+                env = self.env | {"FIXTURE_INSTALLER_PID": str(pid_file), "TMPDIR": str(scratch)}
+                script = self.root / TAGS[0] / "install.sh"
+                with subprocess.Popen(
+                    [SHELL, script, "--uninstall"],
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as child:
+                    pid_file.write_text(str(child.pid), encoding="ascii")
+                    stdout, stderr = child.communicate(timeout=30)
+                self.assertEqual(child.returncode, 143, stdout + stderr)
+                self.assertNotIn("Cleanup is incomplete", stderr)
+                self.assertEqual(self.bin.exists(), preexisting)
+                if preexisting:
+                    self.assertEqual(list(self.bin.iterdir()), [])
+                self.assertFalse(self.program.exists())
+                self.assertFalse(self.receipt.exists())
+                self.assertEqual(self.startup.read_bytes(), self.original)
+                self.assertFalse((self.home / ".cli-installer-path.lock").exists())
+                self.assertEqual(list(scratch.iterdir()), [])
 
     def test_receipt_inventory_refuses_unexpected_members_and_unsupported_schema(self) -> None:
         self.invoke()
@@ -1812,6 +2004,35 @@ printf 'sample 1.2.3\n'
                     self.assertFalse(self.bin.exists())
                     self.assertFalse((self.home / "requests").exists())
                 self.assertEqual(self.startup.read_bytes(), self.original)
+
+    def test_missing_installer_operands_preserve_the_installed_fixture(self) -> None:
+        self.invoke()
+        before = self.snapshot()
+        for args, diagnostic in (
+            (("--version", "--no-modify-path"), "--version needs a nonempty value"),
+            (("--version=", "--version", TAGS[0]), "--version needs a nonempty value"),
+            (("--version", "--version", TAGS[0]), "--version needs a nonempty value"),
+            (("--version", ""), "--version needs a nonempty value"),
+            (
+                ("--install-dir", "--install-dir", str(self.bin)),
+                "--install-dir needs a nonempty directory",
+            ),
+            (
+                ("--install-dir=", "--install-dir", str(self.bin)),
+                "--install-dir needs a nonempty directory",
+            ),
+            (("--install-dir", ""), "--install-dir needs a nonempty directory"),
+        ):
+            with self.subTest(args=args):
+                result = self.invoke(TAGS[0], "--uninstall", *args, success=False)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(self.snapshot(), before)
+        sibling = self.bin / "unowned"
+        sibling.write_bytes(b"keep")
+        self.invoke(TAGS[0], "--uninstall", "--no-modify-path")
+        self.assertEqual(before[str(self.startup)], self.startup.read_bytes())
+        self.assertEqual(set(self.bin.iterdir()), {sibling})
+        self.assertEqual(sibling.read_bytes(), b"keep")
 
     def test_manifest_and_version_byte_contracts(self) -> None:
         release = self.root / TAGS[0]

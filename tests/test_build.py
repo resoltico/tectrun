@@ -5,6 +5,7 @@
 import errno
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +15,8 @@ from unittest.mock import patch
 
 from tectrun import publish as publishing
 from tectrun import render
-from tectrun.profile import release_version
+from tectrun.profile import load, release_version
+from tectrun.protocol import is_windows_device
 from tests.quick_body import extract_body
 
 
@@ -154,6 +156,60 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             render.bundle(*self.args)
 
+    def test_display_text_is_bounded_after_normalization(self) -> None:
+        template = (render.ROOT / "examples/versioned-rooted.toml").read_text(encoding="utf-8")
+        for field in ("name", "windows_folder"):
+            for name, value, canonical in (
+                ("120 ASCII scalars", "x" * 120, "x" * 120),
+                ("121 ASCII scalars", "x" * 121, None),
+                ("decomposed accent", "e\u0301" * 120, "é" * 120),
+                ("non-BMP", "🐈" * 120, "🐈" * 120),
+                ("canonical expansion at limit", "\U0001d160" * 40, "\U0001d158\U0001d165\U0001d16e" * 40),
+                ("canonical expansion over limit", "\U0001d160" * 41, None),
+                ("non-text", 120, None),
+            ):
+                with self.subTest(field=field, case=name):
+                    self.profile.write_text(
+                        "\n".join(
+                            f"{field} = {json.dumps(value, ensure_ascii=False)}"
+                            if line.startswith(f"{field} = ")
+                            else line
+                            for line in template.splitlines()
+                        ),
+                        encoding="utf-8",
+                    )
+                    if canonical is None:
+                        output = self.root / "invalid"
+                        with self.assertRaisesRegex(ValueError, rf"product\.{field}"):
+                            publishing.publish(output, render.bundle(*self.args))
+                        self.assertFalse(output.exists())
+                    else:
+                        profile, _ = load(self.profile, "1.2.3")
+                        self.assertEqual(getattr(profile.product, field), canonical)
+                        render.bundle(*self.args)
+
+    def test_windows_device_component_rule(self) -> None:
+        for component, reserved in (
+            ("CON", True),
+            ("pRn.txt", True),
+            ("aux .tar.gz", True),
+            ("NUL", True),
+            ("COM1", True),
+            ("com¹.log", True),
+            ("LPT²", True),
+            ("lpt³.bin", True),
+            ("COM0", False),
+            ("COM10", False),
+            ("COM⁴", False),
+            ("LPT0", False),
+            ("AUXiliary.txt", False),
+            (".nul", False),
+            ("COM\uff11", False),
+            ("", False),
+        ):
+            with self.subTest(component=component):
+                self.assertEqual(is_windows_device(component), reserved)
+
     def test_release_identity_refusals(self) -> None:
         for tag in (
             "1.2.3",
@@ -276,6 +332,46 @@ executable = "test-tile"
         self.assertTrue(os.path.samestat(output.stat(), created[0]))
         self.assertEqual(list(output.iterdir()), [])
         self.assertEqual(set(self.root.iterdir()), {output, self.profile})
+
+    def test_publication_stage_cannot_use_the_requested_output_name(self) -> None:
+        output = self.root / ".tectrun-review00"
+        files = render.bundle(*self.args)
+        with patch.object(tempfile, "_get_candidate_names", return_value=iter(["review00"])):
+            publishing.publish(output, files)
+        render.verify(output, files)
+        self.assertEqual(set(self.root.iterdir()), {output, self.profile})
+
+    def test_publication_accepts_a_native_boundary_basename(self) -> None:
+        native_name_too_long = 206  # ERROR_FILENAME_EXCED_RANGE
+        with tempfile.TemporaryDirectory(prefix="tr-") as directory:
+            parent = Path(directory)
+            # Probe the boundary that this host can create through the same
+            # pathname API. Windows may impose an aggregate limit as well.
+            for length in range(255, 0, -1):
+                output = parent / ("x" * length)
+                try:
+                    output.mkdir()
+                except OSError as error:
+                    if (
+                        error.errno in (errno.ENAMETOOLONG, errno.ENOENT)
+                        or getattr(error, "winerror", None) == native_name_too_long
+                    ):
+                        continue
+                    raise
+                break
+            else:
+                self.fail("Could not establish a writable native basename boundary")
+            output.rmdir()
+            files = render.bundle(*self.args)
+            publishing.publish(output, files)
+            try:
+                render.verify(output, files)
+                with self.assertRaises(FileExistsError):
+                    publishing.publish(output, {"conflict": b"other"})
+                render.verify(output, files)
+                self.assertEqual(set(parent.iterdir()), {output})
+            finally:
+                shutil.rmtree(render.bundle_directory_path(output))
 
     def test_linux_publication_reports_the_rejected_operation_and_preserves_errno(self) -> None:
         output = self.root / "new"

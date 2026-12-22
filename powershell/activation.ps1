@@ -7,7 +7,6 @@ function Invoke-CliInstaller {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
-    if ($Uninstall -and $ReplaceUnmanaged) { Exit-Installer replaceunmanaged-is-install-only-it-cannot }
     if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { Exit-Installer this-installer-is-for-windows-use }
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA ('Programs\' + $Product.WindowsFolder) }
     $InstallDir = Get-AbsoluteDirectory $InstallDir
@@ -56,6 +55,8 @@ function Invoke-CliInstaller {
     $preserveStage = $false
     $pathMutex = $null
     $operationFailed = $false
+    $uninstallCommitted = $false
+    $uninstallResult = $null
     try {
         if (-not $Uninstall) {
             $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
@@ -78,11 +79,15 @@ function Invoke-CliInstaller {
         if ($Uninstall) {
             if ($pendingCleanup) {
                 Complete-UninstallCleanup $pendingCleanup
+                $uninstallCommitted = $true
                 $created = $pendingCleanup -ceq $cleanupPaths[1]
-                Show-Message finished-uninstall-cleanup-in $InstallDir
+                $uninstallResult = 'finished-uninstall-cleanup-in'
                 return
             }
-            if (-not $receipt) { Show-Message is-not-managed-here-nothing-was ($Product.Name); return }
+            if (-not $receipt) {
+                $uninstallResult = 'is-not-managed-here-nothing-was'
+                return
+            }
             Show-Message uninstall-at ($Product.Name) ($receipt.Version) $exe
             if ($ModifyPath -and $receipt.PathEntry) { $pathMutex = Enter-PathLock }
             # Determine sharing while ownership is intact; only validated owned
@@ -98,13 +103,14 @@ function Invoke-CliInstaller {
                 $pathChange = Get-OwnedPathRemoval $receipt.PathEntry $receipt.PathWasAbsent
             }
             Invoke-ManagedUninstall $receipt $pathChange
+            $uninstallCommitted = $true
             $created = $receipt.DirectoryCreated
             if ($leavePath) {
                 if ($receipt.PathEntry) { Show-Message recorded-user-path-entry ($receipt.PathEntry) }
                 else { Show-Message no-recorded-path-edit }
             }
             if ($receipt.PathEntry -and -not $pathChange) { Show-Message retained-path-after-uninstall }
-            Show-Message has-been-uninstalled ($Product.Name)
+            $uninstallResult = 'has-been-uninstalled'
             return
         }
         $stage = Join-Path $InstallDir ('.' + $Product.Command + '-stage-' + [guid]::NewGuid().ToString('N'))
@@ -124,7 +130,10 @@ function Invoke-CliInstaller {
         $receipt = Read-Receipt $true
         if ((Get-InstallationFingerprint) -cne $preflight) { Exit-Installer installation-changed-after-preflight-at-or $exe $stateDir }
         if ($unmanaged) { Show-Message plan-replace $Product.Name $newVersion $exe }
-        elseif ($receipt) { Show-Message plan-update $Product.Name $newVersion $exe }
+        elseif ($receipt) {
+            if ($receipt.Version -ceq $newVersion) { Show-Message plan-reinstall $Product.Name $newVersion $exe }
+            else { Show-Message plan-version-change $Product.Name ($receipt.Version) $newVersion $exe }
+        }
         else { Show-Message plan-install $Product.Name $newVersion $exe }
         Invoke-RetiredRemoval $receipt
         $newReceipt = @{ Schema = 'tectrun-windows-1'; Owner = $Product.Id; Directory = $InstallDir; Command = $Product.Command; Version = $newVersion; BinaryHash = Get-Digest $candidate; Legal = @(); DirectoryCreated = $created; PathEntry = $null; PathWasAbsent = $false; Retired = $null }
@@ -187,19 +196,26 @@ function Invoke-CliInstaller {
             if ($activation) { $activation.Failure = $_.Exception.Message }
             throw
         }
+        $retiredFailure = $null
         if ($retired) {
             try { Invoke-RetiredRemoval $newReceipt }
-            catch { Show-Message prior-cleanup-failed $_.Exception.Message }
+            catch { $retiredFailure = Get-Message cleanup-path-detail $retired ($_.Exception.Message) }
         }
         if ($receipt) {
             try { Invoke-StateRemoval $activation.PreviousState $receipt.Legal }
-            catch { $preserveStage = $true; Exit-Installer the-new-version-is-active-but ($activation.PreviousState) ($_.Exception.Message) }
+            catch {
+                $preserveStage = $true
+                $detail = Get-Message cleanup-path-detail ($activation.PreviousState) ($_.Exception.Message)
+                if ($retiredFailure) { $detail = "$retiredFailure`n$detail" }
+                throw [InvalidOperationException]::new($detail, $_.Exception)
+            }
         }
+        if ($retiredFailure) { throw [InvalidOperationException]::new($retiredFailure) }
         if ($unmanaged) { Show-Message original-unmanaged-executable-retained-at-uninstall $backupPath $exe }
         if ($ModifyPath) {
             $onSessionPath = @($env:Path.Split([char]';') | Where-Object { $_ -and (Test-SamePath $_ $InstallDir) }).Count -gt 0
             if (-not $onSessionPath) { $env:Path = $InstallDir + ';' + $env:Path }
-            Show-Message open-a-new-terminal-to-use
+            if ($pathExpected) { Show-Message open-a-new-terminal-to-use }
         } else { Show-Message user-path-left-unchanged }
         $exeName = $Product.Command + '.exe'
         $found = Microsoft.PowerShell.Core\Get-Command -Name $exeName -CommandType Application -ListImported -TotalCount 1 -ErrorAction SilentlyContinue
@@ -210,13 +226,12 @@ function Invoke-CliInstaller {
             $machineConflict = Find-MachinePathConflict ([Environment]::GetEnvironmentVariable('Path', 'Machine')) $exe
             if ($machineConflict) { Show-Message a-new-windows-session-can-find $machineConflict }
         } catch { Show-Message could-not-check-the-machine-path ($_.Exception.Message) }
-        if (-not $receipt) { Show-Message windows-installed $Product.Name $newVersion $exe }
-        elseif ($receipt.Version -ceq $newVersion) { Show-Message windows-reinstalled $Product.Name $newVersion $exe }
-        else { Show-Message windows-updated $Product.Name $newVersion $receipt.Version $exe }
-        Show-Message save-offline-installer install.ps1 "v$newVersion" "$($Product.Repository)/releases/tag/v$newVersion"
-        Write-InstallerLine ('& .\install.ps1 -Uninstall -InstallDir ' + (ConvertTo-QuotedCommand $InstallDir))
     } catch {
         $operationFailed = $true
+        if ($activation -and $activation.Committed) {
+            $detail = (Get-Message install-active-cleanup-incomplete $exe) + "`n" + $_.Exception.Message
+            throw [InvalidOperationException]::new($detail, $_.Exception)
+        }
         throw
     } finally {
         $restoreFailure = ''
@@ -236,21 +251,37 @@ function Invoke-CliInstaller {
             catch { $cleanupFailures.Add($_.Exception.Message) }
         }
         try { if ($stage -and -not $preserveStage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force } }
-        catch { $cleanupFailures.Add($_.Exception.Message) }
+        catch { $cleanupFailures.Add((Get-Message cleanup-path-detail $stage ($_.Exception.Message))) }
         try { if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Recurse -Force } }
-        catch { $cleanupFailures.Add($_.Exception.Message) }
+        catch { $cleanupFailures.Add((Get-Message cleanup-path-detail $tmp ($_.Exception.Message))) }
         try { if ($lock) { $lock.Dispose(); Remove-Item -LiteralPath $lockPath -Force } }
-        catch { $cleanupFailures.Add($_.Exception.Message) }
+        catch { $cleanupFailures.Add((Get-Message cleanup-path-detail $lockPath ($_.Exception.Message))) }
         try { if ($created -and $InstallDir -cne $pathRoot -and (Test-Path -LiteralPath $InstallDir) -and @(Get-ChildItem -LiteralPath $InstallDir -Force).Count -eq 0) { Remove-Item -LiteralPath $InstallDir -Force } }
-        catch { $cleanupFailures.Add($_.Exception.Message) }
+        catch { $cleanupFailures.Add((Get-Message cleanup-path-detail $InstallDir ($_.Exception.Message))) }
         if ($cleanupFailures.Count) {
             $cleanupMessage = Get-Message cleanup-failed ($cleanupFailures -join '; ')
             if ($operationFailed -or $restoreFailure) { Write-InstallerLine $cleanupMessage }
-            else { throw [InvalidOperationException]::new($cleanupMessage) }
+            else {
+                if ($uninstallCommitted) {
+                    $cleanupMessage = (Get-Message uninstall-committed-cleanup-incomplete $exe) + "`n" + $cleanupMessage
+                } elseif ($activation -and $activation.Committed) {
+                    $cleanupMessage = (Get-Message install-active-cleanup-incomplete $exe) + "`n" + $cleanupMessage
+                }
+                throw [InvalidOperationException]::new($cleanupMessage)
+            }
         }
         if ($activation -and -not $activation.Committed -and $activation.Failure) {
             if ($restoreFailure) { Exit-Installer activation-failed-restoration-is-incomplete-preserve ($activation.Failure) $restoreFailure $stage }
             Exit-Installer activation-failed-this-transaction-s-changes ($activation.Failure)
         }
+        if ($uninstallResult) {
+            $subject = if ($uninstallResult -eq 'finished-uninstall-cleanup-in') { $InstallDir } else { $Product.Name }
+            Show-Message $uninstallResult $subject
+        }
     }
+    if (-not $receipt) { Show-Message windows-installed $Product.Name $newVersion $exe }
+    elseif ($receipt.Version -ceq $newVersion) { Show-Message windows-reinstalled $Product.Name $newVersion $exe }
+    else { Show-Message version-changed $Product.Name ($receipt.Version) $newVersion $exe }
+    Show-Message save-offline-installer install.ps1 "v$newVersion" "$($Product.Repository)/releases/tag/v$newVersion"
+    Write-InstallerLine ('& .\install.ps1 -Uninstall -InstallDir ' + (ConvertTo-QuotedCommand $InstallDir))
 }

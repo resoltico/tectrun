@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+install = 'Install Demo 2.0.0 at /tmp/bin.'
+bootstrap_unsupported = 'Tectrun does not support this platform.'
+
+[[probe_timeout]]
+language = 'en'
+seconds = 1
+message = 'The version probe timed out after 1 second.'
+
+[[probe_timeout]]
+language = 'en'
+seconds = 15000
+message = 'The version probe timed out after 15,000 seconds.'
+
+[[probe_timeout]]
+language = 'lv'
+seconds = 11
+message = 'Versijas pārbaudes laiks beidzās pēc 11 sekundēm.'
+
+# CLDR's ar locale uses Latin digits by default.
+[[probe_timeout]]
+language = 'ar'
+seconds = 3
+message = "\u200Fانتهت مهلة التحقق من الإصدار بعد \u20683\u2069 ثوانٍ."

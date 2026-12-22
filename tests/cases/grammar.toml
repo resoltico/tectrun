@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[product_id]
+accept = ["a", "product-1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+reject = ["", "UPPER", "5product", "a_b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+
+[command]
+accept = ["Foo", "a_b-19"]
+reject = ["1command", "two words", "a.b", "CON", "COM9"]
+
+[environment_prefix]
+accept = ["A", "EXAMPLE_10", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
+reject = ["", "Example", "1PREFIX", "A-B", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
+
+[basename]
+accept = ["_file", "LICENSE-1.txt", "foo..bar", "COM0.txt", "LPT0"]
+reject = ["", ".hidden", "../file", "foo/bar", "é.txt", "CONIN$.txt", "foo.", "foo "]
+
+[windows_reserved]
+accept = ["CON", "con.txt", "prn .text", "LPT².log", "cOm³.any", "CONIN$", "CONıN$.txt", "conout$.txt", "foo.", "foo ", "foo:bar", "foo\u0000"]
+reject = [".", "..", "arm64", "COM0", "LPT10", "my.nul", "a b"]
+
+[version]
+accept = ["0.0.0", "999999999.0.123", "10.5.123456789"]
+reject = ["", "1", "1.2", "1.2.3.4", "v1.2.3", "00.2.3", "1.2.3-rc", "1.2.3+build", "1.-1.2", "1.2.1000000000", "1.2.٣"]
+
+[revision]
+accept = ["0123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
+reject = ["0123456", "0123456789abcdef0123456789ABCDEF01234567", "0123456789abcdef0123456789abzdef01234567"]
+
+[display]
+accept = ["Neon ’ $ ` Ω", "déjà", "عربي", "😀"]
+reject = ["", " left", "right ", "a\u2028b", "a\u200fb", "a\u000ab", "a\ue000b"]
+
+[[probe]]
+windows = false
+reply = "tectrun 1.2.3\n"
+valid = true
+
+[[probe]]
+windows = true
+reply = "tectrun 1.2.3\r\n"
+valid = true
+
+[[probe]]
+windows = false
+reply = "tectrun 1.2.3\r\n"
+valid = false
+
+[[probe]]
+windows = false
+reply = "tectrun 1.2.3"
+valid = false
+
+[[probe]]
+windows = false
+reply = "tectrun v1.2.3\n"
+valid = false
+
+[[probe]]
+windows = false
+reply = "Tectrun 1.2.3\n"
+valid = false
+
+[[probe]]
+windows = true
+reply = "tectrun 1.2.3\nother output\n"
+valid = false

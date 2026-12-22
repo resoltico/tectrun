@@ -12,8 +12,14 @@ private = { ignore = true }
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
 
 [bans]
+# unicode-general-category supplies the Unicode categories needed for display-text validation.
+# ICU4X supplies CLDR plural selection and localized decimal formatting for installer messages.
 multiple-versions = "deny"
 multiple-versions-include-dev = true
+skip = [
+    { crate = "windows-link@0.2.1", reason = "The test dependencies' older windows-sys release needs this matching windows-link release." },
+    { crate = "windows-sys@0.61.2", reason = "tempfile and winapi-util in the test graph still require this API generation." },
+]
 deny = [
     { crate = "openssl", reason = "HTTPS is handled by the system curl executable." },
     { crate = "openssl-src", reason = "HTTPS is handled by the system curl executable." },

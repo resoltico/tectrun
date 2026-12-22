@@ -1,0 +1,11 @@
+{
+  "assistance": "machine",
+  "review": "pending",
+  "messages": {
+    "greeting": {
+      "source": "Hello {name}.",
+      "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+      "text": "\u0645\u0631\u062d\u0628\u064b\u0627 {name}."
+    }
+  }
+}

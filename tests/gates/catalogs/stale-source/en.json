@@ -1,0 +1,8 @@
+{
+  "greeting": {
+    "arguments": {
+      "name": "inline"
+    },
+    "text": "Hello {name}."
+  }
+}

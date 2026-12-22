@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[[case]]
+id = "rooted archive may contain unrelated files"
+required = ["sample/bin", "sample/LICENSE"]
+members = [
+    { path = "sample/", kind = "directory" },
+    { path = "sample/LICENSE", bytes = 100, selected = 1 },
+    { path = "sample/changelog", bytes = 20 },
+    { path = "sample/bin", bytes = 2048, selected = 0 },
+]
+
+[[case]]
+id = "reject absolute path"
+required = ["sample"]
+members = [{ path = "/elsewhere", error = "unsafe-path" }]
+
+[[case]]
+id = "reject parent traversal before selection"
+required = ["sample"]
+members = [{ path = "outer/../sample", error = "unsafe-path" }]
+
+[[case]]
+id = "reject Windows drives"
+windows = true
+required = ["sample.exe"]
+members = [{ path = "D:/sample.exe", error = "unsafe-path" }]
+
+[[case]]
+id = "reject unrelated links"
+required = ["sample"]
+members = [{ path = "link", kind = "link", error = "unsupported-kind" }]
+
+[[case]]
+id = "reject duplicate members including directories"
+required = ["sample"]
+members = [
+    { path = "parent/", kind = "directory" },
+    { path = "parent", kind = "directory", error = "duplicate" },
+]
+
+[[case]]
+id = "reject Windows reserved component"
+windows = true
+required = ["sample.exe"]
+members = [{ path = "parent/CONIN$.txt", error = "unsafe-path" }]
+
+[[case]]
+id = "reject case colliding members on insensitive filesystems"
+case_insensitive = true
+required = ["sample"]
+members = [
+    { path = "Sample", bytes = 3 },
+    { path = "sample", bytes = 3, error = "duplicate" },
+]
+
+[[case]]
+id = "keep distinct case on a sensitive filesystem"
+required = ["sample"]
+members = [
+    { path = "Sample", bytes = 3 },
+    { path = "sample", bytes = 3, selected = 0 },
+]
+
+[[case]]
+id = "reject empty required member"
+required = ["sample"]
+members = [{ path = "sample", error = "empty-required" }]
+
+[[case]]
+id = "reject a directory in place of a required member"
+required = ["sample"]
+members = [{ path = "sample/", kind = "directory", error = "unsupported-kind" }]
+
+[[case]]
+id = "reject a missing required file"
+required = ["sample", "NOTICE"]
+members = [{ path = "sample", bytes = 3, selected = 0 }]
+finish = "missing-required"

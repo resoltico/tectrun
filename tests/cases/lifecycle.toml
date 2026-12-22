@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[[classification]]
+state = "absent"
+request = "newer"
+result = "install"
+
+[[classification]]
+state = "absent"
+request = "uninstall"
+result = "not-installed"
+
+[[classification]]
+state = "unmanaged"
+request = "newer"
+result = "unmanaged"
+
+[[classification]]
+state = "unmanaged"
+request = "replace"
+result = "replace-unmanaged"
+
+[[classification]]
+state = "unmanaged"
+request = "uninstall"
+result = "unmanaged"
+
+[[classification]]
+state = "tampered"
+request = "replace"
+result = "ownership-changed"
+
+[[classification]]
+state = "tampered"
+request = "uninstall"
+result = "ownership-changed"
+
+[[classification]]
+state = "managed"
+request = "newer"
+result = "update"
+
+[[classification]]
+state = "managed"
+request = "older"
+result = "select-older"
+
+[[classification]]
+state = "managed"
+request = "same"
+result = "reinstall"
+
+[[classification]]
+state = "managed"
+request = "uninstall"
+result = "uninstall"
+
+[[classification]]
+state = "nonregular"
+request = "replace"
+result = "nonregular"
+
+[[classification]]
+state = "unreadable"
+request = "replace"
+result = "unreadable"

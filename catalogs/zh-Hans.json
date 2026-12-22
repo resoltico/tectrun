@@ -1,0 +1,561 @@
+{
+  "assistance": "machine",
+  "messages": {
+    "a-colon-cannot-be-represented-in": {
+      "fingerprint": "fccacbaa80932361904a2206a069ef31bd98995b8f74e14d16f7ac0a2a890ed0",
+      "source": "A colon cannot be represented in PATH; startup files left unchanged.",
+      "text": "包含冒号 (:) 的路径无法加入 PATH，启动文件保持原样。"
+    },
+    "a-fully-qualified-ordinary-local-drive": {
+      "fingerprint": "b9ce4f4c6e42406978cfdba54cc07b768c5635c49575b03731fc517cc5da4ecc",
+      "source": "A fully qualified ordinary local drive path is required.",
+      "text": "需要一个充分合格的普通地方驱动路线。"
+    },
+    "add-a-path-entry-to": {
+      "fingerprint": "90e24064f40a00f1423428ade3c82a9b4f8b6dc9ca984c9b7566fcba07e385aa",
+      "source": "Add a PATH entry to {planned_file}.",
+      "text": "将 PATH 插入到 {planned_file}。"
+    },
+    "added-an-owned-startup-entry-in": {
+      "fingerprint": "f51e44fe9254ca490c990878440936e9abe841884d4095393ed5ed9b5633fac0",
+      "source": "Added an owned PATH entry in the startup file {file}.",
+      "text": "已在启动文件 {file} 中添加受管理的 PATH 条目。"
+    },
+    "already-includes": {
+      "fingerprint": "9bc9251b5d937e93fff74d013000990c4ec530476e074587b761d2b2f20e1006",
+      "source": "PATH already includes {install_dir}.",
+      "text": "PATH 已包含 {install_dir}。"
+    },
+    "another-installer-is-changing-user-path": {
+      "fingerprint": "81e8522390d9961d174c22856fe27b34cb6717db51039deb9617c501510ad126",
+      "source": "Another installer is changing user PATH. Nothing was changed; run this command after it finishes.",
+      "text": "另一个安装程序正在修改用户 PATH。未进行任何更改。请在其结束后运行此命令。"
+    },
+    "archive-member-is-empty-or-nonregular": {
+      "fingerprint": "63fedd6b6a7c1b565a90ef41677f929c8ef6df52da2358520565252f8d3997ad",
+      "source": "Archive member is empty or nonregular: {member}",
+      "text": "档案会员是空的或不规则:{member}"
+    },
+    "archive-member-is-not-a-unique": {
+      "fingerprint": "276cf3a3086497c5761540fee243b246c6a512da6e5800f3b8c2b7d554aa1fc3",
+      "source": "Archive member is not a unique regular file: {member}.",
+      "text": "档案会员不是一个独特的常规文件:{member}。"
+    },
+    "archive-must-contain-exactly-one": {
+      "fingerprint": "8e3deaf6d95ee6c78dd56b901149ba49d670c0ac61bd42d8badb4e645ee25297",
+      "source": "Archive must contain exactly one {member}.",
+      "text": "档案必须包含一个{member}。"
+    },
+    "cannot-read-tar-gz-archive": {
+      "fingerprint": "76da37d9f652a76f878e6c29d92f1743df3e2ea0cd181603ef8b8b3821510f41",
+      "source": "Cannot read tar.gz archive.",
+      "text": "无法阅读 tar.gz 档案。"
+    },
+    "choose-a-user-install-directory-below": {
+      "fingerprint": "aac12f6d9780f12e4e2145efa1c3a5b2bc79bc50d227bf97bb6537553a52e902",
+      "source": "Choose a user install directory below the filesystem root.",
+      "text": "选择用户安装目录在文件系统根底下。"
+    },
+    "cleanup-path-detail": {
+      "fingerprint": "a80b430feee53178c4ea7c955a6d460e0adddec41f7c7f7c327aaeb84afea874",
+      "source": "Cleanup at {path} failed: {detail}",
+      "text": "清理 {path} 失败：{detail}"
+    },
+    "could-not-activate-the-program": {
+      "fingerprint": "32082b3bb33f22a57db94ad8eb742b0a7542ec1194729d3948f991f02c1cf996",
+      "source": "Could not activate the program: {binary}",
+      "text": "无法启用程序:{binary}"
+    },
+    "could-not-copy": {
+      "fingerprint": "7285c4ee088f6a950feecfd88a65a57c9578b9c4df28c5870ec870108d5c44cb",
+      "source": "Could not copy {item}.",
+      "text": "我不能复制{item}。"
+    },
+    "could-not-create-a-temporary-directory": {
+      "fingerprint": "851bf8c5db1e23ff7d61d27fbe7671c2060dba23e4335a5375d35cdf56732d67",
+      "source": "Could not create a temporary directory.",
+      "text": "无法创建临时目录。"
+    },
+    "could-not-create-fish-configuration-directory": {
+      "fingerprint": "25f63c25e877fcb033c740eaf27722c6b71a0f5275b5c6ca368b5f5f2c09dbf8",
+      "source": "Could not create Fish configuration directory: {file_parent}",
+      "text": "不能创建鱼配置目录:{file_parent}"
+    },
+    "could-not-create-private-staging-beside": {
+      "fingerprint": "ae9c3078e7f18a85418d245c85b0f058a2aa4726fba674e9537c64978371ebd5",
+      "source": "Could not create private staging beside the destination.",
+      "text": "不能在目的地旁边创建私人滑板。"
+    },
+    "could-not-create-the-install-directory": {
+      "fingerprint": "2a1fb1a3d3e35f78d099030397a0ae05e25503ee3f9d4b33532de0264d889840",
+      "source": "Could not create the install directory.",
+      "text": "无法创建安装目录。"
+    },
+    "could-not-download": {
+      "fingerprint": "4138acd8aa07a2cbe887c1cb03900a4d94dc3e3c413621a5c03666b1f5ea34a0",
+      "source": "Could not download {item}.",
+      "text": "不能下载{item}。"
+    },
+    "could-not-extract": {
+      "fingerprint": "e261ecc2db204411250f386600fbe80fb85b78d5672ecd28a2d02f38466aaf01",
+      "source": "Could not extract {member}.",
+      "text": "不能抽出{member}。"
+    },
+    "could-not-identify-install-directory": {
+      "fingerprint": "eb8ba464bbcb5725b24cb56cb938d4759c4d1c75676d87cdc05146e75df2994b",
+      "source": "Could not identify install directory: {install_dir}",
+      "text": "无法识别安装目录:{install_dir}"
+    },
+    "could-not-inspect": {
+      "fingerprint": "a73e74efa9ebaad670d7d0ebe9ede39b9e8404876e9554d1d3e639e8d9cfaa60",
+      "source": "Could not inspect {member}.",
+      "text": "我不能检查{member}。"
+    },
+    "could-not-prepare-program-version-probe": {
+      "fingerprint": "0410542364ed822209abc5cd9e03d6b23c35cc64e808a850ffb58963c53419fb",
+      "source": "Could not prepare the downloaded program’s version check.",
+      "text": "无法准备下载程序的版本检查。"
+    },
+    "could-not-prepare-startup-file": {
+      "fingerprint": "31f1d2d66c929767b8043a12d5b2f17f4544c757f5deadb9581e475a083ef314",
+      "source": "Could not prepare startup file: {file}",
+      "text": "不能准备初创文件:{file}"
+    },
+    "could-not-preserve-the-unmanaged-executable": {
+      "fingerprint": "06c17aba60cb87976648f34c75fe4181fc796e58c05b3e46bc4343ed4276dd85",
+      "source": "Could not preserve the unmanaged executable: {binary}",
+      "text": "无法保留不受管理的可执行文件：{binary}"
+    },
+    "could-not-read-startup-file": {
+      "fingerprint": "e147669c00c9d5998341005e7f49dc7739fa6799a9eeddbc70800d1bf595ffd6",
+      "source": "Could not read startup file: {file}",
+      "text": "无法阅读初创文件:{file}"
+    },
+    "could-not-remove-owned-path-entry": {
+      "fingerprint": "e5df63a6a184beb2dc57b60e331160bd329d66db61808f2ffbba87b296ace2cc",
+      "source": "Could not remove owned PATH entry: {file}",
+      "text": "无法从 {file} 中移除此安装添加的 PATH 条目。"
+    },
+    "could-not-resolve-install-directory": {
+      "fingerprint": "141d601df12c516d6cba295c486ccf1fa3db35c02d84cf8670cb9007ede57f21",
+      "source": "Could not resolve install directory: {install_dir}",
+      "text": "无法解决安装目录:{install_dir}"
+    },
+    "could-not-select-the-latest-stable": {
+      "fingerprint": "5dd407fd32efa1f51824a8382219c7a714103f7b4c5ae1cbb2987c6b4ab1609e",
+      "source": "Could not select the latest stable release.",
+      "text": "无法选择最新的稳定发布。"
+    },
+    "duplicate-archive-member": {
+      "fingerprint": "c2690e29112ae88e171ceb210a572c041bf40de2bda414d66765d4401fee6480",
+      "source": "Duplicate archive member: {member}",
+      "text": "复制档案会员:{member}"
+    },
+    "error-help": {
+      "fingerprint": "5946c293c8605b95605eedfaa47283d7458495e8e4d55c110a3300649607c9b8",
+      "source": "Help: {url}",
+      "text": "助理:{url}"
+    },
+    "expected-the-downloaded-program-to-report": {
+      "fingerprint": "72dc79883ff8ee404a3540281f7de27648d5566b230969c32bf0fd96fa8be776",
+      "source": "Expected the downloaded program to report {command_name} {version}.",
+      "text": "预计下载的程序将报告{command_name} {version}。"
+    },
+    "explicit-replacement-selected-for-the-original": {
+      "fingerprint": "3e09e5e7b02abe73293263f2f2866a053e27a96a23453c1ab665bf1793de4cc5",
+      "source": "Explicit replacement selected for {binary}; the original will be retained outside the install directory.",
+      "text": "{binary} 所选择的明确替代;原始将保留在安装目录外。"
+    },
+    "explorer-notification-failed": {
+      "fingerprint": "71b2b55a362d5e340d14cf61574010aa1720dadcb1775699e0eba92af6f4195d",
+      "source": "PATH was saved, but Explorer notification failed: {detail}",
+      "text": "PATH 被保存,但 Explorer 通知失败: {detail}"
+    },
+    "has-been-uninstalled": {
+      "fingerprint": "17a2fff8aa063fca7f3df8e1d734bb5d1f9398523a278a39b19e4cf0e2b4f463",
+      "source": "{name} has been uninstalled.",
+      "text": "已卸载 {name}。"
+    },
+    "home-is-not-set": {
+      "fingerprint": "82711a2c2036fe950c8943aee1622285094873538755b77c7608628022618d30",
+      "source": "HOME is not set.",
+      "text": "HOME 没有设置。"
+    },
+    "install-active-cleanup-incomplete": {
+      "fingerprint": "95dc98a02107b90050ed810b18770c26d05fbb396053bdcbbd7b703d48ebc359",
+      "source": "The installation is active at {path}. Cleanup is incomplete.",
+      "text": "{path} 中的安装已生效。清理尚未完成。"
+    },
+    "install-dir-needs-a-nonempty-directory": {
+      "fingerprint": "25a3ae1f3556cdb1190f663a7a3473976bbebca2169558f5939c5ef83e85fe47",
+      "source": "--install-dir needs a nonempty directory.",
+      "text": "请为 --install-dir 指定非空目录。"
+    },
+    "installed-at": {
+      "fingerprint": "7d978fb16ff40417a679999e17a12d5ba78e993f50feb645b83477be9ec45b07",
+      "source": "Installed at {binary}.",
+      "text": "已安装到 {binary}。"
+    },
+    "installer-failed": {
+      "fingerprint": "236068de850a635f5a4e7581d8ea47579a7ba8050ffd52d3a7a97d81eb7420c9",
+      "source": "Installer failed: {detail}",
+      "text": "安装程序执行失败：{detail}"
+    },
+    "installer-owned-file-is-missing-nonregular": {
+      "fingerprint": "af57e44f3b2760ebeb1a26cca9636aa0e78f49c52d73f5a65c00f424b193758b",
+      "source": "Installer-owned file is missing, nonregular or unreadable: {item}",
+      "text": "安装程序管理的文件不存在、不是普通文件或无法读取：{item}"
+    },
+    "installer-system": {
+      "fingerprint": "67339ecf96ab9127574ed02654043ad7e35d76ed57ddc2c89dc8cdd45ee30225",
+      "source": "System: {system}",
+      "text": "系统:{system}"
+    },
+    "installer-title": {
+      "fingerprint": "cd1a946989af207d17877f348b44b041fa28f051381ae3916fe3c6d882f33fec",
+      "source": "{product_name} installer",
+      "text": "{product_name} 安装"
+    },
+    "invalid-https-release-mirror-authority": {
+      "fingerprint": "1b4f730cb9c98204bd5420c5a48ef30198a46b1a6adbeab42228c9182da1155e",
+      "source": "Invalid HTTPS release mirror authority.",
+      "text": "Invalid HTTPS 释放镜子权威。"
+    },
+    "invalid-https-release-mirror-url": {
+      "fingerprint": "93f509b2051e627ea4eb0274cf3871b07c05580f688c41e2385e78dcf06d49ea",
+      "source": "Invalid HTTPS release mirror URL.",
+      "text": "Invalid HTTPS 释放镜子 URL。"
+    },
+    "keep-backup": {
+      "fingerprint": "27d8644aae4ef442281c859b9383ea3719732b76d7b0f3a84db02ccc9cb7b34c",
+      "source": "The installer prints the backup location. Keep it until you have verified the replacement.",
+      "text": "安装程序会显示备份位置。验证替换后的文件之前，请保留备份。"
+    },
+    "keep-the-existing-shell-startup-configuration": {
+      "fingerprint": "122fdbd5c44cc277592c02680abc4936baa72c6424053f72f6c8d1d33def1747",
+      "source": "Keep the existing shell startup configuration.",
+      "text": "保持现有 Shell Startup 配置。"
+    },
+    "keep-the-original-executable-at": {
+      "fingerprint": "502845b1ca29029e9e74a3cbb6168321646b1e0411e324c4c2324a5b1b7d843b",
+      "source": "Keep the original executable at {recovery}/{command_name}.",
+      "text": "保持原始在 {recovery}/{command_name} 中可执行。"
+    },
+    "keep-user-path-the-owned-entry": {
+      "fingerprint": "a0bbef4a392a9c4f512228a70a7fb966b939d02fdd6264971c554fe8de699387",
+      "source": "The exact entry from the installation record was not found in user PATH: {entry}",
+      "text": "在用户 PATH 中未找到与安装记录完全匹配的条目：{entry}"
+    },
+    "left-unchanged-because-other-files-share": {
+      "fingerprint": "9ccf1f56aa7c1d3f0a5aa574c1c9f099a0828d97c9c25ac50572b5523030f909",
+      "source": "PATH was left unchanged because other files share this directory.",
+      "text": "此目录中还有其他文件，因此未更改 PATH。"
+    },
+    "left-unchanged-by-no-modify-path": {
+      "fingerprint": "023f58fe1bf7fa8c984fdc1a0d482f294ba282cde9894785a36619bf9e474202",
+      "source": "PATH was left unchanged by request (--no-modify-path or its environment equivalent).",
+      "text": "已按请求保持 PATH 不变（--no-modify-path 或对应的环境设置）。"
+    },
+    "machine-translation-notice": {
+      "fingerprint": "7a70183a8f332d5dbaaa559503e92f539f8265764a148abd590250468370c967",
+      "source": "This translation is machine-assisted and has not been reviewed.",
+      "text": "此译文借助机器翻译生成，尚未经审核。"
+    },
+    "managed-executable-was-modified": {
+      "fingerprint": "10a3bf78623341f599c031e430a5765cead6401e6b8da66618524c29bebcae8a",
+      "source": "Managed executable was modified: {binary}",
+      "text": "受管理的可执行文件已被修改：{binary}"
+    },
+    "managed-legal-file-has-changed": {
+      "fingerprint": "9116171ef3dbc8ee27fd5728441fe8c5600b219a1d8f80957ade486b647ba932",
+      "source": "A managed legal file has changed: {path}",
+      "text": "受管理的法律文件已更改：{path}"
+    },
+    "multiple-identical-startup-entries-were-left": {
+      "fingerprint": "70c30a87ef545182c2e94dd919c9c587dd0668183c810693fa5c2853a72758c9",
+      "source": "Multiple identical startup entries were left in {file}; inspect them before removing any.",
+      "text": "多个相同的初创输入留在{file};检查它们之前删除任何。"
+    },
+    "no-managed-install": {
+      "fingerprint": "1e073ec9b95598c9068537b8450ee24355c29061e59c41de21625c39da056e2c",
+      "source": "{product_name} is not installed in {install_dir}. Nothing was changed.",
+      "text": "{product_name} 没有安装在 {install_dir}. 没有任何变化。"
+    },
+    "no-recorded-path-edit": {
+      "fingerprint": "0c2f88b1a4cddfdb49d08da64470c61c61c5ceef2246f6215ec15b0caf9ef397",
+      "source": "The installation record listed no PATH edit.",
+      "text": "安装记录中没有 PATH 修改记录。"
+    },
+    "no-release-target-for": {
+      "fingerprint": "56962bee2319d79c40d6308948ce3c56e750e671cea425311a9946ffb1072c7e",
+      "source": "No release target for {system}.",
+      "text": "没有发布目标为{system}。"
+    },
+    "no-startup-entry-was-added-use": {
+      "fingerprint": "3c8540454f9476bd601d2919fde24c25a53e0113eeae397df254e491d5f2afa8",
+      "source": "No startup entry was added; use the full path or configure PATH manually.",
+      "text": "没有启动输入被添加;使用完整路径或手动设置 PATH。"
+    },
+    "open-a-new-terminal-after-path-change": {
+      "fingerprint": "950c0e8e833fef86e72714e05ef80e3dd3879e8d70da5c47b869c661d4ce7cd5",
+      "source": "Open a new terminal to use the updated PATH.",
+      "text": "打开新终端以使用更新后的 PATH。"
+    },
+    "path-was-saved-explorer-notification-did": {
+      "fingerprint": "0b2b405770a6d1436bd3870b31577d9d20f6c936a7ffc12c4eb72e7f3434d9db",
+      "source": "PATH was saved; Explorer notification did not complete. Open a new terminal.",
+      "text": "PATH 已保存; Explorer 通知未完成. 打开新终端。"
+    },
+    "paths-containing-newline-or-carriage-return": {
+      "fingerprint": "9f78998c9e673d23aadd384fbfd4c492728f59fb002acb07be96c1ab278010ba",
+      "source": "Paths containing newline or carriage return cannot be managed.",
+      "text": "无法管理包含换行符 (LF) 或回车符 (CR) 的路径。"
+    },
+    "plan-install": {
+      "fingerprint": "3a2a5259bc9234af930af24e32a22798e4e3253d3b70b3fdea75df59148cabf1",
+      "source": "Install {product_name} {version} at {path}.",
+      "text": "安装 {product_name} {version} 在 {path} 上。"
+    },
+    "plan-reinstall": {
+      "fingerprint": "cbab70e1457005d74cce85089de6de5d9da8c73c207cd71abab71c44c3353e9b",
+      "source": "Reinstall {product_name} {version} at {path}.",
+      "text": "在 {path} 重新安装 {product_name} {version}。"
+    },
+    "plan-replace": {
+      "fingerprint": "0c3640751d5ef93640513249dc5e92eef1c5ddc3f392fcadc188395e6775aa88",
+      "source": "Replace with {product_name} {version} at {path}.",
+      "text": "用 {product_name} {version} 在 {path} 替换。"
+    },
+    "plan-version-change": {
+      "fingerprint": "7b6ad3126d1ab3bb98e31cb529c1ab86a8adc46964429aeddd63ffb669cddcb8",
+      "source": "Change {product_name} from {old_version} to {version} at {path}.",
+      "text": "将 {path} 中的 {product_name} 从 {old_version} 切换到 {version}。"
+    },
+    "probe-timed-out": {
+      "fingerprint": "c5767a6ffd2ef77bbfa69c38f81191dc02614636afe4f3fa94c80a33b2bc00bf",
+      "source": {
+        "one": "The version probe timed out after {seconds} second.",
+        "other": "The version probe timed out after {seconds} seconds."
+      },
+      "text": {
+        "other": "版本检查在 {seconds} 秒后超时。"
+      }
+    },
+    "receipt-location": {
+      "fingerprint": "68eb848038996938d4dd2faa451a1c75ae2b4459d47e7a71a74a9d930508022f",
+      "source": "Installation record location differs from requested physical directory: {path}. Run the installer with the option below.",
+      "text": "安装记录中的目录 {path} 与请求路径指向的实际目录不同。请用下方选项运行安装程序。"
+    },
+    "receiptless-target-is-not-a-readable": {
+      "fingerprint": "dd8eb26226787a5fd4f546b4d4c33b186594d007cbd2b317ce5b8b8ec2467511",
+      "source": "The target has no installation record and is not a readable executable: {binary}",
+      "text": "此文件没有安装记录，也不是可读取的可执行文件：{binary}"
+    },
+    "recorded-startup-entry-was-edited-or": {
+      "fingerprint": "61dfdc44056032870e22d8108df9517ba8165a16c314f082ca81694631156e6a",
+      "source": "Recorded startup entry was edited or removed; left alone: {file}",
+      "text": "记录的初创登录已编辑或删除; 单独留下: {file}"
+    },
+    "recorded-startup-path": {
+      "fingerprint": "22af4735a6b36ee9de84de590622ec1118ebfb80dd7589548b9f760f317981fa",
+      "source": "The installation record listed a PATH edit in {file} with marker {marker}. Check the current file. Remove the line only if it is an exact, unique match you can attribute to this installation and no other command needs it. Leave duplicate, edited or ambiguous entries in place.",
+      "text": "安装记录显示，曾在 {file} 中修改 PATH，标记为 {marker}。请检查当前文件。只有在完全匹配的行仅有一处、可以确认该行由本次安装添加且其他命令都不需要时，才删除该行。请保留重复、已编辑或归属不明的条目。"
+    },
+    "recorded-user-path-entry": {
+      "fingerprint": "a78c42e2f371acbfd52d1a0c9026743b5d6a21f49d3d276919df5fc4b87b1987",
+      "source": "The installation record listed this user PATH entry: {entry}. Check the current user PATH and remove the exact segment only if it is still unique and no other command needs it.",
+      "text": "安装记录列出了此用户 PATH 条目：{entry}。请检查当前用户 PATH，仅在准确匹配的条目唯一且其他命令均不需要时才删除该条目。"
+    },
+    "reinstalled": {
+      "fingerprint": "570b0fb1068cd4683d9a338e4b1d69e0533186cc2032618a9f9721d840b243be",
+      "source": "{binary} (reinstalled {new_version})",
+      "text": "{binary}(重新安装{new_version})"
+    },
+    "remove-the-owned-path-entry-from": {
+      "fingerprint": "95a35107bd09477c8aa4213175b545ce53f029abe90b9c2ccc3497dd352f3400",
+      "source": "Remove the owned PATH entry from {file}.",
+      "text": "从 {file} 中移除此安装添加的 PATH 条目。"
+    },
+    "removed-this-installation-s-exact-entry": {
+      "fingerprint": "c72de90659267d896c12906b8b6c827c80a109ee4b0540f8a81ee82dc8c0f0ee",
+      "source": "Removed this installation's exact PATH entry from {file}.",
+      "text": "已从 {file} 中移除此安装添加的确切 PATH 条目。"
+    },
+    "reparse-point-in-installer-state": {
+      "fingerprint": "7da2a17215e18abcc40c1e92bdfb651f5a392f4ed548c0b0edde6cc43de2f138",
+      "source": "The installation state contains a reparse point.",
+      "text": "安装状态中存在重解析点"
+    },
+    "replace-unmanaged-is-install-only": {
+      "fingerprint": "2f7cbdcde32373929c178a53dc194e7d00b42eb16b85d183517055e00e57acd4",
+      "source": "--replace-unmanaged is install-only.",
+      "text": "--replace-unmanaged 仅可在安装时使用。"
+    },
+    "replacement-command": {
+      "fingerprint": "24bd41714da0de73606a88a67ea37c6bd34bdd5e24f628295765bc08c6daa064",
+      "source": "To replace only this executable and preserve its original bytes in a recovery backup, run:",
+      "text": "若只替换此可执行文件并在恢复备份中保留原始内容，请运行："
+    },
+    "required-archive-member-is-empty": {
+      "fingerprint": "db130de6bdad2e0f5266601c5c380b70282bea0ec6ffe0799844763f50da1833",
+      "source": "Required archive member is empty: {member}.",
+      "text": "所需档案会员是空的:{member}。"
+    },
+    "required-archive-member-missing": {
+      "fingerprint": "a6b5ae7b9c3812723a5ca5ca9103cb398a83bd7720cda65d34551fc45c82aaab",
+      "source": "Required archive member missing: {member}",
+      "text": "需要的档案会员失踪:{member}"
+    },
+    "required-command-is-missing": {
+      "fingerprint": "f6b342edfdef0223f76a6c9c18c8a45aa1af2d7a2f4ba2da036be961dd4e081d",
+      "source": "Required command is missing: {required_command}.",
+      "text": "缺少必需的命令：{required_command}。"
+    },
+    "required-managed-file-is-missing": {
+      "fingerprint": "f7044ccf02b70fd8332bc2468b21022e47050a0708c3a041a7c1c45dc4689346",
+      "source": "Required managed file is missing: {path}",
+      "text": "缺少必需的受管理文件：{path}"
+    },
+    "retained-path-after-uninstall": {
+      "fingerprint": "02a0f7e68061420247bfd72f1d3f65ae609cf57546493510d077177a2f53f42f",
+      "source": "Uninstall discarded the installation record. A later uninstall cannot clean up any PATH entry left in place.",
+      "text": "卸载已删除安装记录。以后再运行卸载也无法清理保留的 PATH 条目。"
+    },
+    "run-with-help-for-options": {
+      "fingerprint": "5e39afff03ffdc741fb71e8e5691a6dc59e4f8ab99af00eb2c36da0d6172b969",
+      "source": "Run with --help for options.",
+      "text": "使用 --help 进行选项。"
+    },
+    "runs-on-this-system": {
+      "fingerprint": "9d9590383ec275601e8c1550652cc131d0772216687c6d1fbcd9db14879f83a2",
+      "source": "{command_name} {new_version} runs on this system.",
+      "text": "{command_name} {new_version} 在此系统上运行。"
+    },
+    "startup-directory-is-not-writable": {
+      "fingerprint": "c91a59ebe1bdfb9762038d01a8c85795b92640c52c304b300fb8593289503a9b",
+      "source": "Startup directory is not writable: {file_parent}",
+      "text": "无法写入启动文件所在的目录：{file_parent}"
+    },
+    "startup-entry-no-longer-matches": {
+      "fingerprint": "3624ac5842e42aac9eef5c02652ce6c12cd6f9b7f6ecfe892c15fb849cb9858f",
+      "source": "Left {file} unchanged because the recorded PATH line could not be matched uniquely. Review the file if it still adds {directory} ({marker}).",
+      "text": "无法唯一确定记录中的 PATH 行，因此保留了 {file}。如果该文件仍添加 {directory}（{marker}），请检查它。"
+    },
+    "startup-file-changed-or-became-unreadable": {
+      "fingerprint": "6139fb90a42c4457ce6d2c97ffe4d60c831c9cc03289dc9072e6ab8a17e3b046",
+      "source": "Startup file changed or became unreadable: {file}",
+      "text": "启动文件变更或变成不可读的: {file}"
+    },
+    "startup-file-preserved-after-removal": {
+      "fingerprint": "db6f22529b064bd238ecec0d6ec4687601bce82710f2cdcab4bc0dda7180470f",
+      "source": "Kept installer-created startup file {file} after removing the PATH entry. It may now be empty.",
+      "text": "移除 PATH 条目后保留了安装程序创建的启动文件 {file}。该文件现在可能为空。"
+    },
+    "startup-path-is-not-a-regular": {
+      "fingerprint": "3ebcb329d61f353bc9623b3d0e47ab805c173c14db8fd19ee965d97c9ff0012f",
+      "source": "Startup path is not a regular file: {file}",
+      "text": "启动路径不是常规文件:{file}"
+    },
+    "startup-paths-must-be-absolute-use": {
+      "fingerprint": "a354b8effebecfb963f1388512fec0888a64b2f6938721783d8d0de4f6730532",
+      "source": "Startup paths must be absolute; use --no-modify-path.",
+      "text": "启动路径必须是绝对的;使用--no-modify-path。"
+    },
+    "target-is-not-an-ordinary-file": {
+      "fingerprint": "2d5de6fc9336947ec257a91c4c1c78870352cc2bdca646d79695775f1b372863",
+      "source": "Target is not an ordinary file: {binary}",
+      "text": "目标不是普通文件:{binary}"
+    },
+    "temporary-files-retained": {
+      "fingerprint": "1e8e1eb90d9d390e69bdd3ad24c2ddb5296a3569dfedd35b6a659caa29683943",
+      "source": "Could not remove temporary installer files in {path}.",
+      "text": "无法删除 {path} 中的安装程序临时文件。"
+    },
+    "the-install-directory-must-be-absolute": {
+      "fingerprint": "6a458f1414b5ae8404d124f95a88d2219a48aede60e69fee1645026fb0a254ec",
+      "source": "The install directory must be absolute.",
+      "text": "安装目录必须是绝对的。"
+    },
+    "the-installer-session-finds-another": {
+      "fingerprint": "b44b880afe43e06065aa914bc656d1783744c2d702c368c8e1af5b74d17cf445",
+      "source": "The installer session finds another {command_name}: {found}",
+      "text": "安装程序会找到另一个{command_name}:{found}"
+    },
+    "the-release-mirror-must-be-https": {
+      "fingerprint": "0773a3ff67c60c4862954aee8802f65c2646e6026ef401519dede0aba0722632",
+      "source": "The release mirror must be HTTPS or an absolute local directory.",
+      "text": "释放镜头必须是HTTPS或绝对的本地目录。"
+    },
+    "the-sha-256-digest-differs-for": {
+      "fingerprint": "cb565104003823b4524724586e92708d793a0b4ffd4090580d5a23e4762a0895",
+      "source": "The SHA-256 digest differs for {item}.",
+      "text": "SHA-256 消化器与 {item} 不同。"
+    },
+    "the-verified-program-could-not-run": {
+      "fingerprint": "2de7726892668376a36064a451acc8aac10ff24765ad75edbee9b088f50dde51",
+      "source": "The verified program could not run (exit {status}).",
+      "text": "已验证的程序无法运行({status}输出)。"
+    },
+    "this-installer-is-for-v-obtain": {
+      "fingerprint": "8088aefc994d370411db11e4cf201988d8e8d811232f6cddc0dae10dca9c46e0",
+      "source": "This installer is for v{release_version}. Obtain the installer from the requested release.",
+      "text": "此安装程序适用于 v{release_version}。请从所请求的版本获取安装程序。"
+    },
+    "unexpected-receipt-member": {
+      "fingerprint": "e027b50bb8e2ced787bada2e04dd691ff00947e84918018d41e2a6b28f0726aa",
+      "source": "Unexpected installation record entry: {name}",
+      "text": "安装记录中有意外条目：{name}"
+    },
+    "uninstall-at": {
+      "fingerprint": "fe15a3eeffc2765f69fdaf794c6d251933472cfd35819eb2bdbe093cb5f68593",
+      "source": "Uninstall {product_name} {old_version} at {binary}.",
+      "text": "在 {binary} 中删除 {product_name} {old_version}。"
+    },
+    "uninstall-committed-cleanup-incomplete": {
+      "fingerprint": "ba506ceb3c35b7fdb8730b56d2a7c9affa24dfbdbcd5e6aa688342655a5ab86d",
+      "source": "The installation at {path} was removed. Cleanup is incomplete.",
+      "text": "已移除 {path} 中的安装。清理尚未完成。"
+    },
+    "unknown-option": {
+      "fingerprint": "dce9fdc2488259ee31555a491510dd7f3d323d75caeda180696f7a80609bfd9a",
+      "source": "Unknown option: {item}",
+      "text": "未知选项：{item}"
+    },
+    "unmanaged-replace": {
+      "fingerprint": "4d3d0b6fc17d603edf87c69f622dc5a1362bc9d9154f296f72907604252e4ffd",
+      "source": "Replacement requires your explicit choice. No program or PATH entry was changed.",
+      "text": "替换需要您明确选择。未更改任何程序或 PATH 条目。"
+    },
+    "unmanaged-target": {
+      "fingerprint": "82fc18a0a98bc85af8a95d926fe3e56b3fe7383b74fd7676eb229b8765f45731",
+      "source": "Existing executable has no installation record: {path}",
+      "text": "现有可执行文件没有安装记录：{path}"
+    },
+    "unmanaged-uninstall": {
+      "fingerprint": "b57577afdf949039fbdbcd88ef5bda2704d8179d79892179df3ebe67381b771c",
+      "source": "Use the method that installed this executable to remove it. If its origin is unknown, preserve and inspect it. No program or PATH entry was changed.",
+      "text": "请使用原安装方式移除此可执行文件。如果来源不明，请保留并检查该文件。未更改任何程序或 PATH 条目。"
+    },
+    "user-path-is-not-a-string": {
+      "fingerprint": "3f2f2c1003ff8eaaa975e2d480ffa4017586d09620ad81bfa241798aeac44f0a",
+      "source": "User PATH is not a string value; it was left untouched.",
+      "text": "用户 PATH 不是一个字符串值;它已被遗弃。"
+    },
+    "version-changed": {
+      "fingerprint": "c74322428d572768b43eefce5349c8fa51eef3aa59226bc1e6e014ae4d8f8197",
+      "source": "{product_name} changed from {old_version} to {version} at {path}.",
+      "text": "{path} 中的 {product_name} 已从 {old_version} 切换到 {version}。"
+    },
+    "version-needs-a-nonempty-value": {
+      "fingerprint": "dd6275a315ff2c20e5601488928da8172d863862bbc8946497c79f96509aa32c",
+      "source": "--version needs a nonempty value.",
+      "text": "请为 --version 指定非空值。"
+    },
+    "windows-reserved-component": {
+      "fingerprint": "efabdba798edaa1b6204ee4d623b264d1f8899fe63a26b34f617bec3dcc1258d",
+      "source": "Windows reserves this path component: {component}.",
+      "text": "Windows 保留了此路径组成部分：{component}。"
+    }
+  },
+  "review": "pending"
+}

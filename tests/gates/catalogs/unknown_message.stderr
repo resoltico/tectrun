@@ -1,0 +1,5 @@
+error[E0599]: no variant, associated function, or constant named `UncataloguedMessage` found for enum `Message<'a>` in the current scope
+ --> $WORKSPACE/tests/gates/catalogs/unknown_message.rs
+  |
+  |     let _ = Message::UncataloguedMessage;
+  |                      ^^^^^^^^^^^^^^^^^^^ variant, associated function, or constant not found in `Message<'_>`

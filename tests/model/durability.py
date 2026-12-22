@@ -44,7 +44,7 @@ def _run(*arguments: str | Path) -> None:
     require(run_argv(arguments, seconds=30))
 
 
-def _require_unused_device(device: Path) -> None:
+def _device_state(device: Path) -> Path:
     # Only the disposable qualification device is eligible. mkfs takes a
     # private regular file, so it can never format the supplied device.
     if not re.fullmatch(r"/dev/nbd[0-9]+", str(device)):
@@ -60,9 +60,29 @@ def _require_unused_device(device: Path) -> None:
     if actual != expected:
         msg = f"The qualification device {device} has device number {actual}; sysfs reports {expected}."
         raise ValueError(msg)
-    if (state / "pid").exists() or (state / "size").read_text(encoding="ascii").strip() != "0":
+    return state
+
+
+def _attached(state: Path) -> bool:
+    return (state / "pid").exists() or (state / "size").read_text(encoding="ascii").strip() != "0"
+
+
+def _require_unused_device(device: Path) -> None:
+    if _attached(_device_state(device)):
         msg = f"The qualification device is already attached: {device}."
         raise ValueError(msg)
+
+
+def _detach(device: Path) -> None:
+    _run("nbd-client", "-d", device)
+    # This harness owns the attachment. Disconnect starts kernel teardown,
+    # which can outlast the client command after the backing process is killed.
+    deadline = time.monotonic() + timeout(10)
+    while _attached(_device_state(device)):
+        if time.monotonic() >= deadline:
+            msg = f"The qualification device did not become idle after disconnect: {device}."
+            raise TimeoutError(msg)
+        time.sleep(0.02)
 
 
 def _attach(device: Path, socket: Path, server: subprocess.Popen[bytes]) -> None:
@@ -124,7 +144,7 @@ def _mounted(device: Path, image: Path, mount: Path, *, crash: bool) -> Generato
                     else:
                         _run("umount", mount)
             finally:
-                _run("nbd-client", "-d", device)
+                _detach(device)
         finally:
             if server.poll() is None:
                 server.terminate()

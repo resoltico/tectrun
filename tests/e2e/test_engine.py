@@ -1174,13 +1174,27 @@ class Windows(_Checks):
                 stderr=subprocess.PIPE,
             ) as child:
                 try:
-                    wait_marker(marker, child)
+                    # The outer wait includes PowerShell startup, engine verification
+                    # and staging. The engine's probe deadline is separate.
+                    wait_marker(marker, child, seconds=60)
                     (directory,) = staged.iterdir()
                     foreign = directory / "unrelated"
                     foreign.write_bytes(b"belongs to someone else")
                 finally:
+                    active_error = sys.exception()
                     gate.touch()
-                    stdout, stderr = child.communicate(timeout=timeout(25))
+                    try:
+                        stdout, stderr = child.communicate(timeout=timeout(25))
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        stdout, stderr = child.communicate(timeout=timeout(5))
+                        if active_error is None:
+                            raise
+                    if isinstance(active_error, TimeoutError):
+                        active_error.add_note(
+                            f"After releasing the probe: exit={child.returncode}, "
+                            f"stdout={stdout!r}, stderr={stderr!r}"
+                        )
             require(subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr), 3)
             self.assertIn(b"Could not remove the private launcher directory.", stderr)
             # Windows PowerShell wraps Write-Error output at the console width.

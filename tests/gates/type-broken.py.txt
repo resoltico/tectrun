@@ -1,0 +1,8 @@
+from typing import TypedDict
+
+
+class Observation(TypedDict, closed=True):
+    version: str
+
+
+unsupported: Observation = {"version": "1.2.3", "extra": True}

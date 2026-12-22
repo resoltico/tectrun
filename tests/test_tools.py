@@ -5,6 +5,7 @@
 import json
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -15,6 +16,40 @@ _PINS = json.loads(Path(__file__).with_name("toolchains.json").read_text(encodin
 
 
 class ToolSetupTests(unittest.TestCase):
+    def test_digest_refusal_preserves_the_previously_verified_tool(self) -> None:
+        class Reply(BytesIO):
+            url = "https://example.test/tool"
+
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory) / "shfmt"
+            tool.write_bytes(b"previous")
+            with (
+                patch.object(tools, "urlopen", return_value=Reply(b"changed")),
+                self.assertRaisesRegex(ValueError, "tool checksum mismatch"),
+            ):
+                tools.fetch_verified_tool(Reply.url, "a" * 64, tool)
+            self.assertEqual(tool.read_bytes(), b"previous")
+            self.assertEqual(list(Path(directory).iterdir()), [tool])
+
+    def test_refuses_unencrypted_initial_or_redirected_tool_urls(self) -> None:
+        class Reply(BytesIO):
+            url = "http://example.test/tool"
+
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory) / "shfmt"
+            with (
+                patch.object(tools, "urlopen") as download,
+                self.assertRaisesRegex(ValueError, "non-HTTPS"),
+            ):
+                tools.fetch_verified_tool(Reply.url, "a" * 64, tool)
+            download.assert_not_called()
+            with (
+                patch.object(tools, "urlopen", return_value=Reply(b"untrusted")),
+                self.assertRaisesRegex(ValueError, "non-HTTPS"),
+            ):
+                tools.fetch_verified_tool("https://example.test/tool", "a" * 64, tool)
+            self.assertFalse(tool.exists())
+
     def test_both_windows_architectures_have_distinct_verified_engine_destinations(self) -> None:
         for machine, architecture, upstream in (("ARM64", "aarch64", "arm64"), ("AMD64", "x86_64", "x64")):
             with self.subTest(machine=machine), tempfile.TemporaryDirectory() as directory:
@@ -25,7 +60,7 @@ class ToolSetupTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.object(tools.platform, "system", return_value="Windows"),
             patch.object(tools.platform, "machine", return_value="AMD64"),
-            patch.object(tools, "_fetch", side_effect=self._fixture_zip) as download,
+            patch.object(tools, "fetch_verified_tool", side_effect=self._fixture_zip) as download,
         ):
             output = Path(directory)
             tools.install(output, engine="desktop")
@@ -36,7 +71,7 @@ class ToolSetupTests(unittest.TestCase):
         with (
             patch.object(tools.platform, "system", return_value="Windows"),
             patch.object(tools.platform, "machine", return_value=machine),
-            patch.object(tools, "_fetch", side_effect=self._fixture_zip) as download,
+            patch.object(tools, "fetch_verified_tool", side_effect=self._fixture_zip) as download,
         ):
             tools.install(output)
             fetched = {call.args[:2] for call in download.call_args_list}

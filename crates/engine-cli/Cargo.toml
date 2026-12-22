@@ -11,6 +11,7 @@ publish.workspace = true
 
 [features]
 fault-injection = ["tectrun-os/fault-injection"]
+mutant-skip-path-rollback = ["tectrun-core/mutant-skip-path-rollback"]
 
 [dependencies]
 tectrun-core = { path = "../core" }

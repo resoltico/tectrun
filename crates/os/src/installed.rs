@@ -3,7 +3,7 @@
 
 //! Observes owned installations without following record or payload aliases.
 
-use std::{ffi::OsStr, io, path::Path};
+use std::{io, path::Path};
 
 use tectrun_core::lifecycle::Installation;
 use tectrun_record::record::{
@@ -179,14 +179,13 @@ pub fn unmanaged(location: &Location) -> io::Result<Installation> {
 /// # Errors
 ///
 /// Propagates failures to inspect entries in the installation directory.
-pub fn shared(location: &Location, transient: Option<&OsStr>) -> io::Result<bool> {
+pub fn shared(location: &Location) -> io::Result<bool> {
     let lock = location.lock_path();
     for entry in fs::read_dir(location.install_dir())? {
         let name = entry?.file_name();
         if [location.record_dir(), location.executable(), lock.as_path()]
             .into_iter()
             .any(|path| path.file_name() == Some(&name))
-            || transient == Some(&name)
         {
             continue;
         }

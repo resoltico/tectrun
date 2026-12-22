@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+# `sh-noexec` is a separate mount test, never a skipped case in a normal shell lane.
+arguments = ["--install-dir", "spaces and '$`", "", '''C:\path with spaces\''', 'quote"inside', "line\nfeed", "NFD e\u0301 / 日本語"]
+
+[[cases]]
+id = "install_local"
+lanes = ["sh", "powershell"]
+scenario = "exact"
+exit = 0
+
+[[cases]]
+id = "quick_local"
+lanes = ["sh", "powershell"]
+scenario = "exact"
+quick = true
+exit = 0
+
+[[cases]]
+id = "engine_corrupt"
+lanes = ["sh", "powershell"]
+scenario = "corrupt"
+exit = 1
+diagnostic = "The SHA-256 digest differs for the Tectrun engine."
+
+[[cases]]
+id = "engine_truncated"
+lanes = ["sh", "powershell"]
+scenario = "truncated"
+exit = 1
+diagnostic = "The SHA-256 digest differs for the Tectrun engine."
+
+[[cases]]
+id = "engine_html"
+lanes = ["sh", "powershell"]
+scenario = "html"
+exit = 1
+diagnostic = "The SHA-256 digest differs for the Tectrun engine."
+
+[[cases]]
+id = "engine_missing"
+lanes = ["sh", "powershell"]
+scenario = "missing"
+exit = 1
+diagnostic = "Could not download the Tectrun engine."
+
+[[cases]]
+id = "http_refused"
+lanes = ["sh", "powershell"]
+scenario = "http"
+exit = 1
+diagnostic = "Could not download the Tectrun engine."
+
+[[cases]]
+id = "unsupported_platform"
+lanes = ["sh", "powershell"]
+scenario = "unsupported"
+exit = 1
+diagnostic = "Tectrun does not support this platform."
+
+[[cases]]
+id = "unconfirmed_retained"
+lanes = ["sh", "powershell"]
+scenario = "retain"
+quick = true
+exit = 7
+
+[[cases]]
+id = "broken_argv"
+lanes = ["sh", "powershell"]
+scenario = "broken"
+exit = 0
+
+[[cases]]
+id = "rosetta_prefers_arm64"
+lanes = ["sh"]
+scenario = "rosetta"
+exit = 0
+
+[[cases]]
+id = "constrained_evaluation"
+lanes = ["powershell"]
+scenario = "constrained"
+exit = 0
+# Invoke-Expression evaluates the launcher text without a native argument vector.
+arguments = []
+
+[[cases]]
+id = "saved_allsigned"
+lanes = ["powershell"]
+scenario = "allsigned"
+exit = 1
+
+[[cases]]
+id = "fallback_cache"
+lanes = ["sh-noexec"]
+scenario = "fallback"
+exit = 0
+
+[[cases]]
+id = "noexec_both_roots"
+lanes = ["sh-noexec"]
+scenario = "fallback-refused"
+exit = 1
+diagnostic = "Could not run the Tectrun engine. Choose an executable temporary directory."
+
+[[cases]]
+id = "relative_tmpdir"
+lanes = ["sh"]
+scenario = "relative-temp"
+exit = 0
+
+[[cases]]
+id = "newline_tmpdir"
+lanes = ["sh"]
+scenario = "newline-temp"
+exit = 0
+
+[[cases]]
+id = "latin1_tmpdir"
+lanes = ["sh-noexec"]
+scenario = "native-bytes"
+exit = 0

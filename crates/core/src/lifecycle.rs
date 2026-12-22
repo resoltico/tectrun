@@ -235,8 +235,9 @@ impl Plan {
             return (!progress.pending && attempted == self.steps.len())
                 .then_some(Recovery::RollForward);
         }
-        Some(Recovery::RollBack(
-            prefix.iter().rev().map(|step| step.undo).collect(),
-        ))
+        let inverse = prefix.iter().rev().map(|step| step.undo);
+        #[cfg(feature = "mutant-skip-path-rollback")]
+        let inverse = inverse.filter(|effect| !matches!(effect, Effect::RestorePath(_)));
+        Some(Recovery::RollBack(inverse.collect()))
     }
 }

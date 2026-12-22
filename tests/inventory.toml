@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[portable]
+all = [
+    "tests.test_inventory.InventoryTests.test_inventory_rejects_an_early_return",
+    "tests.test_inventory.InventoryTests.test_inventory_rejects_missing_extra_and_duplicate_cases",
+    "tests.test_inventory.InventoryTests.test_result_rejects_empty_and_skipped_runs",
+    "tests.test_qualification_checks.QualificationChecksTests.test_changelog_refuses_out_of_order_headings",
+    "tests.test_qualification_checks.QualificationChecksTests.test_dependency_boundary_refuses_an_adapter_in_core",
+    "tests.test_qualification_checks.QualificationChecksTests.test_pin_consistency_refuses_a_mismatched_rust_pin",
+    "tests.test_tools.ToolSetupTests.test_both_windows_architectures_have_distinct_verified_engine_destinations",
+    "tests.test_tools.ToolSetupTests.test_desktop_setup_installs_modules_without_a_core_engine",
+    "tests.test_tools.ToolSetupTests.test_digest_refusal_preserves_the_previously_verified_tool",
+    "tests.test_tools.ToolSetupTests.test_refuses_unencrypted_initial_or_redirected_tool_urls",
+]
+
+[e2e]
+all = [
+    "tests.e2e.test_engine.Portable.test_a_local_install_and_offline_uninstall",
+    "tests.e2e.test_engine.Portable.test_b_bad_probe_preserves_previous_release",
+    "tests.e2e.test_engine.Portable.test_c_install_reinstall_update_select_older_and_remove",
+    "tests.e2e.test_engine.Portable.test_c_two_distinct_products_share_one_directory",
+    "tests.e2e.test_engine.Portable.test_e_uninstall_refuses_a_modified_executable",
+    "tests.e2e.test_engine.Portable.test_f_legacy_formats_are_refused_before_mutation",
+    "tests.e2e.test_engine.Portable.test_f_unowned_record_inventory_and_engine_tampering_are_refused",
+    "tests.e2e.test_engine.Portable.test_g_bad_digest_and_archive_members_leave_installed_bytes_intact",
+    "tests.e2e.test_engine.Portable.test_h_unmanaged_refusal_and_opt_in_preserve_a_backup",
+    "tests.e2e.test_engine.Portable.test_i_line_break_and_relative_destinations_are_refused",
+    "tests.e2e.test_engine.Portable.test_i_long_native_install_directory",
+    "tests.e2e.test_engine.Portable.test_j_update_and_uninstall_serialize_with_a_kernel_lock",
+    "tests.e2e.test_engine.Portable.test_m_japanese_help_and_machine_notice_use_distinct_streams",
+    "tests.e2e.test_engine.Portable.test_n_admission_refuses_without_mutating_the_active_release",
+]
+unix = [
+    "tests.e2e.test_engine.Unix.test_d_startup_edit_preserves_non_utf8_user_bytes_and_exact_line",
+    "tests.e2e.test_engine.Unix.test_d_shared_destination_keeps_startup_file_byte_exact",
+    "tests.e2e.test_engine.Unix.test_i_symlinked_home_and_install_bind_to_physical_paths",
+    "tests.e2e.test_engine.Unix.test_k_sigterm_during_probe_preserves_previous_installation",
+    "tests.e2e.test_engine.Unix.test_k_closed_stdout_does_not_restore_the_previous_release",
+    "tests.e2e.test_engine.Unix.test_l_latest_update_hands_off_to_verified_engine",
+    "tests.e2e.test_engine.Unix.test_l_unconfirmed_quick_install_retains_verified_retry",
+]
+linux = [
+    "tests.e2e.test_engine.Linux.test_g_libc_selection_precedes_archive_acquisition",
+    "tests.e2e.test_engine.Linux.test_i_non_utf8_install_directory_stays_byte_exact",
+]
+windows = [
+    "tests.e2e.test_engine.Windows.test_c_live_image_survives_installed_update",
+    "tests.e2e.test_engine.Windows.test_i_junction_destination_is_refused_before_mutation",
+]
+
+[model]
+all = [
+    "tests.model.test_shared_directory.SharedDirectoryTests.test_two_products_share_one_directory",
+    "tests.model.test_lifecycle.LifecycleModelTests.test_seeded_lifecycles",
+    "tests.model.test_lifecycle.LifecycleModelTests.test_exhaustive_journal_faults",
+    "tests.model.test_lifecycle.LifecycleModelTests.test_concurrent_update_and_uninstall",
+    "tests.model.test_lifecycle.LifecycleModelTests.test_forced_process_death_before_activation",
+]
+unix = [
+    "tests.model.test_handoff.HandoffTests.test_installed_latest_and_explicit_version",
+]
+
+[boot-sh]
+all = [
+    "tests.bootstrap.test_sh.BootstrapTests.test_install_local",
+    "tests.bootstrap.test_sh.BootstrapTests.test_quick_local",
+    "tests.bootstrap.test_sh.BootstrapTests.test_engine_corrupt",
+    "tests.bootstrap.test_sh.BootstrapTests.test_engine_truncated",
+    "tests.bootstrap.test_sh.BootstrapTests.test_engine_html",
+    "tests.bootstrap.test_sh.BootstrapTests.test_engine_missing",
+    "tests.bootstrap.test_sh.BootstrapTests.test_http_refused",
+    "tests.bootstrap.test_sh.BootstrapTests.test_unsupported_platform",
+    "tests.bootstrap.test_sh.BootstrapTests.test_unconfirmed_retained",
+    "tests.bootstrap.test_sh.BootstrapTests.test_broken_argv",
+    "tests.bootstrap.test_sh.BootstrapTests.test_rosetta_prefers_arm64",
+    "tests.bootstrap.test_sh.BootstrapTests.test_relative_tmpdir",
+    "tests.bootstrap.test_sh.BootstrapTests.test_newline_tmpdir",
+]
+
+[boot-sh-noexec]
+all = [
+    "tests.bootstrap.test_sh_noexec.BootstrapTests.test_fallback_cache",
+    "tests.bootstrap.test_sh_noexec.BootstrapTests.test_noexec_both_roots",
+    "tests.bootstrap.test_sh_noexec.BootstrapTests.test_latin1_tmpdir",
+]
+
+[boot-powershell]
+all = [
+    "tests.bootstrap.test_powershell.BootstrapTests.test_install_local",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_quick_local",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_engine_corrupt",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_engine_truncated",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_engine_html",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_engine_missing",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_http_refused",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_unsupported_platform",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_unconfirmed_retained",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_broken_argv",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_constrained_evaluation",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_saved_allsigned",
+]
+
+[model-filesystems]
+linux = [
+    "tests.model.test_filesystems.FilesystemTests.test_full_filesystem_preserves_active_installation",
+    "tests.model.test_filesystems.FilesystemTests.test_readonly_filesystem_refuses_without_mutation",
+]

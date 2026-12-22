@@ -109,12 +109,12 @@ fn installation_options(
     version: Option<tectrun_core::grammar::Version>,
 ) -> Result<Options, Failure> {
     options::resolve(args, prefix, version, session::variable).map_err(|kind| {
-        let detail = match kind {
-            Refusal::AmbientUninstall => format!("{prefix}_UNINSTALL"),
-            Refusal::RequestedReleaseMismatch => {
-                version.map_or_else(String::new, |version| version.to_string())
-            }
-            other => return Failure::from(other),
+        let detail = if kind == Refusal::AmbientUninstall {
+            format!("{prefix}_UNINSTALL")
+        } else if kind == Refusal::RequestedReleaseMismatch {
+            version.map_or_else(String::new, |version| version.to_string())
+        } else {
+            return Failure::from(kind);
         };
         Failure::refusal(kind, detail)
     })

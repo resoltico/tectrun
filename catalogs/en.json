@@ -137,7 +137,7 @@
       "command": "block"
     },
     "english_fallback": true,
-    "text": "Installation could not be confirmed. Retry with {command}"
+    "text": "Installation could not be confirmed. Retry with this command.\n{command}"
   },
   "bootstrap-temp-directory-failed": {
     "arguments": {},

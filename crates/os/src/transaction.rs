@@ -16,6 +16,9 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+
+#[cfg(all(test, target_os = "linux", feature = "lazyfs-qualification"))]
+mod lazyfs_tests;
 use tectrun_core::{
     grammar::validate_command,
     lifecycle::{Asset, Effect, Operation, Plan, Recovery, Refusal, Slot},

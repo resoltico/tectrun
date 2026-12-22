@@ -42,7 +42,7 @@ pub(crate) struct Locked {
 
 impl Locked {
     pub(crate) fn acquire(location: &Location) -> Result<Self, Failure> {
-        let _product = locks::acquire_product_lock(location.install_dir(), location.command())
+        let product = locks::acquire_product_lock(location.install_dir(), location.command())
             .map_err(|error| match error {
                 LockError::Busy => Failure::from(Refusal::InstallationBusy),
                 LockError::InvalidCommand | LockError::UserStateUnavailable | LockError::Io(_) => {
@@ -50,7 +50,7 @@ impl Locked {
                 }
             })?;
         let mut locked = Self {
-            _product,
+            _product: product,
             path: None,
         };
         let recovery = match transaction::recover(location, None) {
@@ -201,11 +201,12 @@ fn acquire_payload<'a>(
         &target.archive_sha256,
         0o600,
     )
-    .map_err(|error| match error {
-        download::DownloadError::DigestMismatch => {
+    .map_err(|error| {
+        if matches!(error, download::DownloadError::DigestMismatch) {
             Failure::refusal(Refusal::DigestMismatch, target.target.asset.clone())
+        } else {
+            Failure::unexpected(error)
         }
-        other => Failure::unexpected(other),
     })?;
     let extraction = scratch.path().join("members");
     fs::create_dir(&extraction, 0o700)?;
@@ -379,7 +380,18 @@ pub(crate) fn install(
         let current = read_installed(&location)?;
         admit(&request, &location, current.as_ref())?;
     }
-    let scratch = Scratch::near(location.install_dir())?;
+    // Keep an acquisition interrupted before the journal outside the install
+    // directory, so an orphan cannot affect future PATH sharing decisions.
+    let parent = location
+        .install_dir()
+        .parent()
+        .ok_or(Refusal::InvalidInstallDirectory)?;
+    let scratch = match Scratch::near(parent) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Scratch::near(&session::temporary_directory())?
+        }
+        result => result?,
+    };
     let payload = acquire_payload(
         plan,
         request.options,
@@ -402,10 +414,7 @@ pub(crate) fn install(
     let mut locked = locked.ok_or_else(|| Failure::unexpected("Missing product lock."))?;
     let current = read_installed(&location)?;
     let operation = admit(&request, &location, current.as_ref())?;
-    let transient = (scratch.path().parent() == Some(location.install_dir()))
-        .then(|| scratch.path().file_name())
-        .flatten();
-    let shared = installed::shared(&location, transient)?;
+    let shared = installed::shared(&location)?;
     let modify = path_request(request.options.modify_path);
     if request.options.modify_path && !shared && current.is_none() {
         locked.lock_path()?;
@@ -506,7 +515,7 @@ pub(crate) fn uninstall(
     cancellation: &Cancellation,
     presentation: &Presentation,
 ) -> Result<Outcome, Failure> {
-    let shared = installed::shared(location, None)?;
+    let shared = installed::shared(location)?;
     if modify && !shared && !record.path_edits.is_empty() {
         locked.lock_path()?;
     }
@@ -553,7 +562,7 @@ fn execute(
 ) -> Result<transaction::Commit, Failure> {
     let (work, _, notices) = prepared.into_parts();
     let mut fault = |sequence, phase| {
-        tectrun_os::session::inject_fault(sequence, phase == transaction::FaultPhase::After)
+        tectrun_os::session::inject_fault(sequence, phase == transaction::FaultPhase::After);
     };
     let hooks = transaction::Hooks {
         fault: &mut fault,
@@ -561,10 +570,10 @@ fn execute(
         path_lock: locked.path.as_ref(),
     };
     let commit = transaction::execute(stage, operation, work, hooks).map_err(|error| {
-        if matches!(error, transaction::Error::Cancelled) {
-            if let Some(signal) = cancellation.signal() {
-                return Failure::Interrupted(signal);
-            }
+        if matches!(error, transaction::Error::Cancelled)
+            && let Some(signal) = cancellation.signal()
+        {
+            return Failure::Interrupted(signal);
         }
         Failure::unexpected(error)
     })?;

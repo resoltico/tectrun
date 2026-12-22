@@ -1,0 +1,361 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+"""Run each shared launcher case against an actual publisher bundle."""
+
+from __future__ import annotations
+
+import base64
+import os
+import shutil
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from typing import Literal, NotRequired, TypedDict, cast, override
+lazy from collections.abc import Callable, Sequence
+lazy from subprocess import CompletedProcess
+
+from tests import tectrun_fixture as fixture
+
+Lane = Literal["sh", "powershell", "sh-noexec"]
+Scenario = Literal[
+    "exact",
+    "corrupt",
+    "truncated",
+    "html",
+    "missing",
+    "http",
+    "unsupported",
+    "retain",
+    "broken",
+    "rosetta",
+    "constrained",
+    "allsigned",
+    "fallback",
+    "fallback-refused",
+    "relative-temp",
+    "newline-temp",
+    "native-bytes",
+]
+ROOT = Path(__file__).resolve().parents[2]
+CASE_TABLE = ROOT / "tests/cases/bootstrap.toml"
+ARGUMENT_WIDTH_BYTES = 4
+SCRATCH_NAME = "temp with spaces"
+LATIN1_SCRATCH = b"latin1-\xff"
+PLATFORMS = (
+    ("macos", "x86_64"),
+    ("macos", "aarch64"),
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
+    ("windows", "x86_64"),
+    ("windows", "aarch64"),
+)
+
+
+class Case(TypedDict, closed=True):
+    """One independent bootstrap expectation shared by the applicable lanes."""
+
+    id: str
+    lanes: list[Lane]
+    scenario: Scenario
+    exit: int
+    quick: NotRequired[bool]
+    diagnostic: NotRequired[str]
+    arguments: NotRequired[list[str]]
+
+
+class Table(TypedDict, closed=True):
+    """The version-controlled argv vector and BOOT cases."""
+
+    arguments: list[str]
+    cases: list[Case]
+
+
+def load_table() -> Table:
+    """Load the checked-in table used by all launcher tests."""
+    with CASE_TABLE.open("rb") as source:
+        return cast("Table", tomllib.load(source))
+
+
+def _executable(command: str) -> str:
+    located = shutil.which(command)
+    if located is None:
+        message = f"Bootstrap lane needs {command!r}."
+        raise FileNotFoundError(message)
+    return located
+
+
+def _shell_command() -> tuple[str, ...]:
+    selected = os.environ.get("TECTRUN_TEST_BOOT_SH", "sh")
+    match selected:
+        case "sh" | "dash" | "mksh":
+            flags: tuple[str, ...] = ()
+        case "busybox":
+            flags = ("ash",)
+        case "bash":
+            flags = ("--posix",)
+        case _:
+            message = f"Unknown POSIX shell lane {selected!r}."
+            raise ValueError(message)
+    path = os.environ.get("TECTRUN_TEST_BOOT_SHELL", selected if selected != "sh" else "/bin/sh")
+    return (_executable(path), *flags)
+
+
+def _powershell_command() -> tuple[str, ...]:
+    path = os.environ.get("TECTRUN_TEST_BOOT_PS", "pwsh")
+    return (_executable(path), "-NoProfile", "-NonInteractive", "-NoLogo")
+
+
+def _decode_arguments(path: Path) -> list[str]:
+    arguments = []
+    with path.open("rb") as stream:
+        while width := stream.read(ARGUMENT_WIDTH_BYTES):
+            if len(width) != ARGUMENT_WIDTH_BYTES:
+                message = "The argv fixture wrote an incomplete length."
+                raise ValueError(message)
+            length = int.from_bytes(width, byteorder="little")
+            data = stream.read(length)
+            if len(data) != length:
+                message = "The argv fixture wrote an incomplete argument."
+                raise ValueError(message)
+            decoded = (
+                data.decode("utf-16-le", errors="surrogatepass") if os.name == "nt" else os.fsdecode(data)
+            )
+            arguments.append(decoded)
+    return arguments
+
+
+def _literal_arguments(arguments: Sequence[str]) -> str:
+    """Encode fixture arguments without applying PowerShell native splatting in the harness."""
+    return ", ".join(
+        f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{base64.b64encode(value.encode()).decode()}'))"
+        for value in arguments
+    )
+
+
+def _invoke_powershell(
+    command: Sequence[str],
+    script: Path,
+    arguments: Sequence[str],
+    environment: dict[str, str],
+    scenario: Scenario,
+) -> CompletedProcess[bytes]:
+    if scenario == "allsigned":
+        return fixture.run_argv([*command, "-ExecutionPolicy", "AllSigned", "-File", script], env=environment)
+    wrapper = script.with_name("run-fixture.ps1")
+    invoke = "& $env:TECTRUN_BOOT_SCRIPT @values"
+    if scenario == "constrained":
+        invoke = """
+& {
+    $text = Get-Content -LiteralPath $env:TECTRUN_BOOT_SCRIPT -Raw
+    $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
+    Invoke-Expression $text
+    $savedStatus = $LASTEXITCODE
+    Set-Content -LiteralPath $env:TECTRUN_BOOT_HOST_MARKER -Value host-survived -Encoding Ascii
+    $global:LASTEXITCODE = $savedStatus
+} @values
+"""
+    elif os.environ.get("TECTRUN_TEST_BOOT_PS_MODE") == "constrained":
+        invoke = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n" + invoke
+    wrapper.write_text(
+        f"$values = @({_literal_arguments(arguments)})\n{invoke}\nexit $LASTEXITCODE\n", encoding="ascii"
+    )
+    environment["TECTRUN_BOOT_SCRIPT"] = str(script)
+    environment["TECTRUN_BOOT_HOST_MARKER"] = str(script.with_name("host-survived"))
+    return fixture.run_argv([*command, "-ExecutionPolicy", "Bypass", "-File", wrapper], env=environment)
+
+
+def _sh_platform_fixture(work: Path, environment: dict[str, str], scenario: Scenario) -> None:
+    if scenario not in {"unsupported", "rosetta"}:
+        return
+    tools = work / "platform tools"
+    tools.mkdir()
+    uname = tools / "uname"
+    os_value, architecture = ("Darwin", "x86_64") if scenario == "rosetta" else ("TectrunUnknown", "x86_64")
+    uname.write_text(
+        f"#!/bin/sh\ncase $1 in -s) echo {os_value} ;; -m) echo {architecture} ;; esac\n", encoding="ascii"
+    )
+    uname.chmod(0o700)
+    sysctl = tools / "sysctl"
+    sysctl.write_text("#!/bin/sh\nprintf '%s\\n' 1\n", encoding="ascii")
+    sysctl.chmod(0o700)
+    environment["PATH"] = str(tools) + os.pathsep + environment.get("PATH", os.defpath)
+
+
+class BootstrapTests(unittest.TestCase):
+    """Base qualification shared by separately selected native lanes."""
+
+    lane: Lane
+    release: fixture.Release
+    command: tuple[str, ...]
+
+    @classmethod
+    @override
+    def setUpClass(cls) -> None:
+        """Compile an observing engine stand-in and build all launchers once."""
+        super().setUpClass()
+        cls.command = _powershell_command() if cls.lane == "powershell" else _shell_command()
+        root = cls.enterClassContext(fixture.workspace())
+        compiler = _executable(os.environ.get("RUSTC", "rustc"))
+        spy = root / ("argv-spy.exe" if os.name == "nt" else "argv-spy")
+        result = fixture.run_argv(
+            [compiler, "--edition=2024", Path(__file__).with_name("argv_spy.rs"), "-o", spy]
+        )
+        fixture.require(result)
+        cls.release = fixture.prepare(root, standins=dict.fromkeys(PLATFORMS, spy))
+
+    def _engine(self, scenario: Scenario) -> Path:
+        os_key, arch = ("macos", "aarch64") if scenario == "rosetta" else fixture.host_platform()
+        suffix = ".exe" if os_key == "windows" else ""
+        candidates = sorted(self.release.bundle.glob(f"tectrun-engine-*-{os_key}-{arch}{suffix}"))
+        self.assertEqual(len(candidates), 1, f"Expected one release engine for {os_key}/{arch}")
+        return candidates[0]
+
+    def _populate_mirror(self, mirror: Path, scenario: Scenario) -> None:
+        candidate = self._engine(scenario)
+        if scenario != "missing":
+            target = mirror / candidate.name
+            data = candidate.read_bytes()
+            match scenario:
+                case "corrupt":
+                    data += b"controlled corruption"
+                case "truncated":
+                    data = data[: len(data) // 2]
+                case "html":
+                    data = b"<html><title>Proxy placeholder</title></html>\n"
+                case _:
+                    pass
+            target.write_bytes(data)
+
+    def _script(self, case: Case, work: Path) -> Path:
+        extension = "ps1" if self.lane == "powershell" else "sh"
+        source = (
+            self.release.bundle / f"{'quick-install' if case.get('quick', False) else 'install'}.{extension}"
+        )
+        script = work / source.name
+        if case["scenario"] != "broken":
+            shutil.copyfile(source, script)
+        elif self.lane == "powershell":
+            text = source.read_text(encoding="ascii")
+            broken = text.replace("$forward += $args", "$forward += ($args -join ' ')", 1)
+            self.assertNotEqual(broken, text)
+            script.write_text(broken, encoding="ascii")
+        else:
+            text = source.read_text(encoding="ascii")
+            faulty = (ROOT / "tests/gates/bootstrap-broken.sh").read_text(encoding="ascii").splitlines()[-1]
+            broken = text.replace('exec "$engine" --plan-file "$plan_file" "$@"', faulty, 1)
+            self.assertNotEqual(broken, text)
+            script.write_text(broken, encoding="ascii")
+        return script
+
+    def check_case(self, case: Case, arguments: Sequence[str]) -> None:
+        """Run the selected case, then check observed native argv and retained files."""
+        with fixture.workspace() as work:
+            self._check(case, arguments, work)
+
+    def _temporary_paths(self, work: Path, scenario: Scenario) -> tuple[Path, Path]:
+        home = work / "home Ω"
+        scratch = work / SCRATCH_NAME
+        for path in (home, scratch, home / "Temp"):
+            path.mkdir()
+        if scenario == "native-bytes":
+            scratch = work / os.fsdecode(LATIN1_SCRATCH)
+            scratch.mkdir()
+        elif self.lane == "sh-noexec":
+            base = Path(os.environ["TECTRUN_TEST_BOOT_NOEXEC_DIR"])
+            noexec = self.enterContext(tempfile.TemporaryDirectory(dir=base))
+            scratch = Path(noexec)
+            if scenario == "fallback-refused":
+                home = scratch
+        elif scenario == "relative-temp":
+            scratch = Path(SCRATCH_NAME)
+        elif scenario == "newline-temp":
+            scratch = work / "temp\nfilename"
+        return home, scratch
+
+    def _check(self, case: Case, arguments: Sequence[str], work: Path) -> None:
+        scenario = case["scenario"]
+        home, scratch = self._temporary_paths(work, scenario)
+        mirror = work / "mirror with spaces"
+        mirror.mkdir()
+        observed = work / "observed-arguments"
+        plan = work / "observed-plan"
+        environment = self.release.environment(
+            home,
+            TMPDIR=str(scratch),
+            LOCALAPPDATA=str(home),
+            TECTRUN_BOOT_WITNESS=str(observed),
+            TECTRUN_BOOT_WITNESS_PLAN=str(plan),
+            TECTRUN_BOOT_WITNESS_EXIT="7" if scenario == "retain" else "0",
+        )
+        if scenario == "native-bytes":
+            environment["LC_ALL"] = "C.UTF-8"
+        mirror_env = f"{self.release.prefix}_DOWNLOAD_BASE"
+        environment[mirror_env] = "http://127.0.0.1/" if scenario == "http" else str(mirror)
+        self._populate_mirror(mirror, scenario)
+        script = self._script(case, work)
+        if self.lane == "powershell":
+            if scenario == "unsupported":
+                environment["OS"] = "TectrunUnknown"
+            result = _invoke_powershell(self.command, script, arguments, environment, scenario)
+        else:
+            _sh_platform_fixture(work, environment, scenario)
+            result = fixture.run_argv([*self.command, script, *arguments], env=environment, cwd=work)
+        self.assertEqual(result.returncode, case["exit"], (result.stdout, result.stderr))
+        if (diagnostic := case.get("diagnostic")) is not None:
+            self.assertIn(diagnostic.encode(), result.stderr)
+        invoked = scenario in {
+            "exact",
+            "retain",
+            "broken",
+            "rosetta",
+            "constrained",
+            "fallback",
+            "relative-temp",
+            "newline-temp",
+            "native-bytes",
+        }
+        self.assertEqual(observed.is_file(), invoked, (result.stdout, result.stderr))
+        if invoked:
+            self._check_spy(case, arguments, observed, plan, home)
+        if scenario == "constrained":
+            self.assertTrue(script.with_name("host-survived").is_file())
+
+    def _check_spy(
+        self, case: Case, arguments: Sequence[str], observed: Path, plan: Path, home: Path
+    ) -> None:
+        flag, location, *argv = _decode_arguments(observed)
+        self.assertEqual(flag, "--plan-file")
+        expected = ["--quick", *arguments] if case.get("quick", False) else list(arguments)
+        if case["scenario"] == "broken":
+            self.assertNotEqual(argv, expected)
+        else:
+            self.assertEqual(argv, expected)
+        self.assertEqual(plan.read_bytes(), self.release.plan_file.read_bytes())
+        location_path = Path(location)
+        if case["scenario"] == "retain":
+            self.assertTrue(location_path.is_file())
+            self.assertTrue(
+                location_path.with_name("engine.exe" if self.lane == "powershell" else "engine").is_file()
+            )
+        if case["scenario"] in {"fallback", "newline-temp"}:
+            self.assertEqual(location_path.parent.parent, home / ".cache/tectrun")
+        if case["scenario"] == "relative-temp":
+            self.assertEqual(location_path.parent.parent, home.parent / SCRATCH_NAME)
+        if case["scenario"] == "native-bytes":
+            self.assertEqual(os.fsencode(location_path.parent.parent.name), LATIN1_SCRATCH)
+
+
+def register_cases(tests: type[BootstrapTests]) -> None:
+    """Expose one discoverable unittest ID per case applicable to this lane."""
+    table = load_table()
+
+    def bind(row: Case) -> Callable[[BootstrapTests], None]:
+        def execute(test: BootstrapTests) -> None:
+            test.check_case(row, row.get("arguments", table["arguments"]))
+
+        return execute
+
+    for case in table["cases"]:
+        if tests.lane in case["lanes"]:
+            setattr(tests, f"test_{case['id']}", bind(case))

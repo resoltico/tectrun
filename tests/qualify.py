@@ -3,49 +3,18 @@
 """Run the pinned lint, portable and explicitly selected native qualification lanes."""
 
 import argparse
-import re
 import shutil
 import subprocess
 import sys
-import tokenize
 import tomllib
 import unittest
 from pathlib import Path
 
 from tectrun.profile import revision
 from tests import test_posix, test_windows
+from tests.policy import check_policy, is_python_source
 
 ROOT = Path(__file__).resolve().parents[1]
-_PYTHON_SUFFIXES = frozenset({".py", ".pyi", ".pyw"})
-_BYPASS = re.compile(r"(?:\bnoqa\b|(?:\bruff|\bfmt|\bisort)\s*:|\bnosec\b)", re.IGNORECASE)
-_SHELLCHECK_BYPASS = re.compile(r"^\s*#\s*shellcheck\b.*\bdisable\s*=", re.IGNORECASE | re.MULTILINE)
-_ANALYZER_BYPASS = re.compile(r"\[\s*(?:System\.)?Diagnostics\.CodeAnalysis\.SuppressMessage", re.IGNORECASE)
-
-
-def is_python_source(path: Path) -> bool:
-    """Apply the first-party Python file scope consistently to every lint check."""
-    return path.suffix.casefold() in _PYTHON_SUFFIXES
-
-
-def check_policy(paths: list[Path], root: Path) -> None:
-    """Reject alternate Ruff settings and inline rules or formatter bypasses."""
-    for path in paths:
-        if path.name in {"ruff.toml", ".ruff.toml"} or (
-            path.name == "pyproject.toml" and path.parent != root
-        ):
-            message = f"Ruff policy must stay in the root pyproject.toml: {path}"
-            raise ValueError(message)
-        directive = {".sh": _SHELLCHECK_BYPASS, ".ps1": _ANALYZER_BYPASS}.get(path.suffix)
-        if directive and directive.search(path.read_text(encoding="utf-8-sig")):
-            message = f"Configure lint exceptions in the central analyzer settings: {path}"
-            raise ValueError(message)
-        if not is_python_source(path):
-            continue
-        with path.open("rb") as stream:
-            for token in tokenize.tokenize(stream.readline):
-                if token.type == tokenize.COMMENT and _BYPASS.search(token.string):
-                    message = f"{path}:{token.start[0]}: configure lint exceptions in the root pyproject.toml"
-                    raise ValueError(message)
 
 
 def verify_result(result: unittest.TestResult, expected: int) -> bool:

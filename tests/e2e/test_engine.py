@@ -338,6 +338,45 @@ class Portable(_Checks):
                     if extended_base.exists():
                         shutil.rmtree(extended_base)
 
+    def test_j_first_install_excludes_uninstall(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            install.mkdir()
+            release = prepare(root / "release", probe_mode="blocked")
+            marker, gate = root / "probe-ready", root / "probe-release"
+            env = release.environment(
+                home, TECTRUN_TEST_PROBE_MARKER=str(marker), TECTRUN_TEST_PROBE_RELEASE=str(gate)
+            )
+            with subprocess.Popen(
+                release.invocation(install, "--no-modify-path"),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as child:
+                try:
+                    wait_marker(marker, child)
+                    # Only the held lock exists yet. Windows can prevent reading
+                    # the lock itself while the installer holds it.
+                    before = list(install.iterdir())
+                    self.assertEqual(before, [install / f".{release.command}-install.lock"])
+                    losing = release.run(install, home, "--uninstall", "--no-modify-path")
+                    self.refusal(losing, b"holds the installation lock")
+                    self.assertEqual(list(install.iterdir()), before)
+                finally:
+                    gate.touch()
+                    try:
+                        stdout, stderr = child.communicate(timeout=timeout(25))
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.communicate(timeout=timeout(5))
+                        raise
+            require(subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr))
+            self.active(release, install)
+            release.archive.unlink()
+            require(release.run(install, home, "uninstall", installed=True))
+            self.uninstalled(release, install)
+
     def test_j_update_and_uninstall_serialize_with_a_kernel_lock(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"

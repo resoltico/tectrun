@@ -155,13 +155,36 @@ jobs:
         run: |
           image="$RUNNER_TEMP/tectrun-case-sensitive.dmg"
           mount=$(mktemp -d "$RUNNER_TEMP/tectrun-apfs.XXXXXXXX")
-          hdiutil create -quiet -size 480m -fs 'Case-sensitive APFS' -volname TectrunQualification "$image"
+          hdiutil create -quiet -size 480m -layout GPTSPUD -fs 'Case-sensitive APFS' -volname TectrunQualification "$image"
           hdiutil attach -quiet -nobrowse -mountpoint "$mount" "$image"
+          image_device() {
+            # The APFS mount point can vanish before the backing image ejects.
+            hdiutil info -plist | python -c '
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          expected = Path(sys.argv[1]).resolve()
+          for image in plistlib.loads(sys.stdin.buffer.read())["images"]:
+              if Path(image["image-path"]).resolve() == expected:
+                  (device,) = (
+                      item["dev-entry"] for item in image["system-entities"]
+                      if item.get("content-hint") == "GUID_partition_scheme"
+                  )
+                  print(device)
+          ' "$image"
+          }
           detach_apfs() {
             test_status=$?
             for delay in 0 1 2 4; do
               if [[ "$delay" -ne 0 ]]; then sleep "$delay"; fi
-              if hdiutil detach "$mount"; then
+              if device=$(image_device); then
+                if [[ -z "$device" ]]; then exit "$test_status"; fi
+              else
+                detach_status=$?
+                break
+              fi
+              if hdiutil detach "$device"; then
                 exit "$test_status"
               else
                 detach_status=$?
@@ -169,11 +192,15 @@ jobs:
               # Retry only EBUSY on the disposable image this step mounted.
               if [[ "$detach_status" -ne 16 ]]; then break; fi
             done
-            lsof +f -- "$mount" || true
+            if device=$(image_device) && [[ -z "$device" ]]; then exit "$test_status"; fi
+            lsof +f -- "$mount" 2>/dev/null || true
             if [[ "$test_status" -ne 0 ]]; then exit "$test_status"; fi
             exit "$detach_status"
           }
           trap detach_apfs EXIT
+          touch "$mount/Case"
+          test ! -e "$mount/case"
+          rm "$mount/Case"
           TECTRUN_TEST_FS_ROOT="$mount" python -m tests.engine_qualification --lane e2e
       - name: Run the sh launcher under Rosetta
         if: runner.arch == 'ARM64'

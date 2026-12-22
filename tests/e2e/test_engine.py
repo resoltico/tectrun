@@ -18,6 +18,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+lazy import pty
 
 from tests.product_observation import observe_product_paths, seed_product_roots
 from tests.tectrun_fixture import (
@@ -700,6 +701,56 @@ class Unix(_Checks):
                         child.communicate(timeout=timeout(5))
             self.active(old, install)
             # The next operation must acquire the kernel-released lock immediately.
+            require(old.run(install, home, "uninstall", installed=True))
+            self.uninstalled(old, install)
+
+    def test_k_terminal_hangup_during_probe_preserves_previous_installation(self) -> None:
+        # Give the engine a real controlling terminal. Closing the master then
+        # delivers SIGHUP from the kernel while stdout and stderr stay usable.
+        attach_terminal = (
+            "import fcntl, os, sys, termios; "
+            "os.setsid(); fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+            "os.execv(sys.argv[1], sys.argv[1:])"
+        )
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old")
+            blocked = prepare(root / "blocked", "1.2.4", probe_mode="blocked")
+            require(old.run(install, home, "--no-modify-path"))
+            before = observe_product_paths(install)
+            marker, gate = root / "ready", root / "gate"
+            env = blocked.environment(
+                home, TECTRUN_TEST_PROBE_MARKER=str(marker), TECTRUN_TEST_PROBE_RELEASE=str(gate)
+            )
+            master, slave = pty.openpty()
+            with (
+                io.FileIO(master, "rb") as terminal,
+                io.FileIO(slave, "rb") as input_fd,
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        attach_terminal,
+                        *blocked.invocation(install, "update", "--no-modify-path"),
+                    ],
+                    env=env,
+                    stdin=input_fd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as child,
+            ):
+                input_fd.close()
+                try:
+                    wait_marker(marker, child)
+                    terminal.close()
+                    stdout, stderr = child.communicate(timeout=timeout(10))
+                    self.assertEqual(child.returncode, 143, (stdout, stderr))
+                finally:
+                    if child.poll() is None:
+                        gate.touch()
+                        child.kill()
+                        child.communicate(timeout=timeout(5))
+            self.assertEqual(observe_product_paths(install), before)
             require(old.run(install, home, "uninstall", installed=True))
             self.uninstalled(old, install)
 

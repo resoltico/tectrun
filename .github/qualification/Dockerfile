@@ -11,6 +11,9 @@ FROM amazonlinux:2023@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada34022
 FROM python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS python
 FROM python:3.15.3-slim-trixie@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS python-debian
 
+FROM python AS python-shells
+RUN apk add --no-cache curl=8.24.0-r0 mksh=59c-r4
+
 FROM alpine AS alpine-gcompat
 RUN apk add --no-cache gcompat=1.1.0-r5 \
     && test -e "/lib/ld-musl-$(uname -m).so.1" \

@@ -107,12 +107,10 @@ jobs:
         run: |
           python -m tests.engine_qualification --lane e2e
           python -m tests.engine_qualification --lane model
-      - name: Bash POSIX mode, dash, mksh, and BusyBox ash
+      - name: Bash POSIX mode and dash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends busybox dash mksh
-          dpkg-query -W bash dash busybox mksh
-          for shell in bash dash mksh busybox; do
+          dpkg-query -W bash dash
+          for shell in bash dash; do
             TECTRUN_TEST_BOOT_SH="$shell" python -m tests.engine_qualification --lane boot-sh
           done
       - name: ENOSPC, read-only bind mount, and noexec TMPDIR
@@ -141,13 +139,20 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/qualification"
           tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
-          docker build --target python -t tectrun-qualification-python -f .github/qualification/Dockerfile .
+          docker build --target python-shells -t tectrun-qualification-shells -f .github/qualification/Dockerfile .
           docker run --rm --network none \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
             --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/artifacts \
+            --env TECTRUN_TEST_BOOT_SPY=/artifacts/argv-spy \
             --env TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault --workdir /source \
-            tectrun-qualification-python sh -ec '
+            tectrun-qualification-shells sh -ec '
+              busybox | head -n 1
+              mksh -c "echo \$KSH_VERSION"
+              curl --version | head -n 1
+              for shell in mksh busybox; do
+                TECTRUN_TEST_BOOT_SH="$shell" python -m tests.engine_qualification --lane boot-sh
+              done
               python -m tests.engine_qualification --lane e2e
               python -m tests.engine_qualification --lane model
             '

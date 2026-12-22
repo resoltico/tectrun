@@ -76,9 +76,11 @@ $bootstrapStatus = & {
             Write-BootstrapError $download_failed
             return 1
         }
-        $failure = $digest_failed
-        $actual = (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash
-        if (!$actual -or $actual.ToLowerInvariant() -cne $expected) { Write-BootstrapError $digest_failed; return 1 }
+        $failure = $hash_unavailable
+        Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -Scope Local
+        $actual = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash
+        if ($actual -isnot [string] -or $actual -cnotmatch '\A[0-9A-Fa-f]{64}\z') { Write-BootstrapError $failure; return 1 }
+        if ($actual.ToLowerInvariant() -cne $expected) { Write-BootstrapError $digest_failed; return 1 }
         $failure = $temp_failed
         Set-Content -LiteralPath $planFile -Value ($tectrunPlan + "`n") -Encoding Ascii -NoNewline
         $verified = $true

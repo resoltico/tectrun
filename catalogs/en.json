@@ -117,6 +117,11 @@
     "english_fallback": true,
     "text": "The SHA-256 digest differs for the Tectrun engine."
   },
+  "bootstrap-hash-unavailable": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not compute the Tectrun engine SHA-256 digest. The launcher requires a working inbox Get-FileHash command."
+  },
   "bootstrap-download-failed": {
     "arguments": {},
     "english_fallback": true,

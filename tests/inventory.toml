@@ -137,6 +137,9 @@ all = [
     "tests.bootstrap.test_powershell.BootstrapTests.test_unconfirmed_retained",
     "tests.bootstrap.test_powershell.BootstrapTests.test_broken_argv",
     "tests.bootstrap.test_powershell.BootstrapTests.test_constrained_evaluation",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_cold_constrained_saved",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_cold_constrained_evaluation",
+    "tests.bootstrap.test_powershell.BootstrapTests.test_hash_provider_unavailable",
     "tests.bootstrap.test_powershell.BootstrapTests.test_saved_allsigned",
 ]
 

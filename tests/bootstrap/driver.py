@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 import tempfile
@@ -34,6 +35,9 @@ Scenario = Literal[
     "intel",
     "missing-utility",
     "constrained",
+    "cold-constrained-saved",
+    "cold-constrained-evaluated",
+    "hash-unavailable",
     "allsigned",
     "fallback",
     "fallback-existing",
@@ -49,6 +53,12 @@ CASE_TABLE = ROOT / "tests/cases/bootstrap.toml"
 ARGUMENT_WIDTH_BYTES = 4
 SCRATCH_NAME = "temp with spaces"
 LATIN1_SCRATCH = b"latin1-\xff"
+COLD_POWER_SHELL = {"cold-constrained-saved", "cold-constrained-evaluated"}
+POWERSHELL_UTILITY_IMPORT = (
+    "Import-Module (Join-Path $PSHOME "
+    "'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')"
+)
+HASH_UNAVAILABLE = "Could not compute the Tectrun engine SHA-256 digest."
 PLATFORMS = (
     ("macos", "x86_64"),
     ("macos", "aarch64"),
@@ -70,6 +80,7 @@ class Case(TypedDict, closed=True):
     diagnostic: NotRequired[str]
     arguments: NotRequired[list[str]]
     utilities: NotRequired[list[str]]
+    expect_engine: NotRequired[bool]
 
 
 class Table(TypedDict, closed=True):
@@ -171,25 +182,69 @@ def _invoke_powershell(
         return fixture.run_argv([*command, "-ExecutionPolicy", "AllSigned", "-File", script], env=environment)
     wrapper = script.with_name("run-fixture.ps1")
     invoke = "& $env:TECTRUN_BOOT_SCRIPT @values"
-    if scenario == "constrained":
+    cold = scenario in COLD_POWER_SHELL
+    evaluated = scenario in {"constrained", "cold-constrained-evaluated"}
+    constrained = cold or evaluated or os.environ.get("TECTRUN_TEST_BOOT_PS_MODE") == "constrained"
+    if evaluated:
         invoke = """
 & {
     $text = Get-Content -LiteralPath $env:TECTRUN_BOOT_SCRIPT -Raw
-    $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
     Invoke-Expression $text
     $savedStatus = $LASTEXITCODE
     Set-Content -LiteralPath $env:TECTRUN_BOOT_HOST_MARKER -Value host-survived -Encoding Ascii
     $global:LASTEXITCODE = $savedStatus
-} @values
+}
 """
-    elif os.environ.get("TECTRUN_TEST_BOOT_PS_MODE") == "constrained":
-        invoke = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n" + invoke
+    if constrained:
+        # Model a policy that trusts the inbox module, independently of whether
+        # a manually constrained runspace can cold-load its script commands.
+        prepare_host = ""
+        if not cold:
+            prepare_host = (
+                f"if ($PSVersionTable.PSEdition -eq 'Desktop') {{\n    {POWERSHELL_UTILITY_IMPORT}\n}}\n"
+            )
+        invoke = (
+            prepare_host
+            + "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n"
+            + "if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') { exit 91 }\n"
+            + invoke
+        )
     wrapper.write_text(
         f"$values = @({_literal_arguments(arguments)})\n{invoke}\nexit $LASTEXITCODE\n", encoding="ascii"
     )
     environment["TECTRUN_BOOT_SCRIPT"] = str(script)
     environment["TECTRUN_BOOT_HOST_MARKER"] = str(script.with_name("host-survived"))
     return fixture.run_argv([*command, "-ExecutionPolicy", "Bypass", "-File", wrapper], env=environment)
+
+
+def _cold_can_hash(command: Sequence[str], environment: dict[str, str], engine: Path) -> bool:
+    """Probe the inbox command in a separate process, leaving the launcher cold."""
+    script = (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n"
+        "try {\n"
+        f"    {POWERSHELL_UTILITY_IMPORT}\n"
+        r"    (Microsoft.PowerShell.Utility\Get-FileHash "
+        "-LiteralPath $env:TECTRUN_BOOT_HASH_PROBE -Algorithm SHA256).Hash"
+        "\n} catch {\n"
+        "    if ($_.FullyQualifiedErrorId -eq 'CannotCreateTypeConstrainedLanguage,Get-FileHash') {\n"
+        "        Write-Output 'Cold inbox hash provider is constrained.'\n"
+        "        exit 1\n"
+        "    }\n"
+        "    throw\n"
+        "}"
+    )
+    result = fixture.run_argv(
+        [*command, "-Command", script], env=environment | {"TECTRUN_BOOT_HASH_PROBE": str(engine)}
+    )
+    output = result.stdout.strip()
+    if result.returncode == 1 and output == b"Cold inbox hash provider is constrained.":
+        return False
+    fixture.require(result)
+    if output.lower() != hashlib.sha256(engine.read_bytes()).hexdigest().encode():
+        message = f"Inbox SHA-256 control produced {output!r}."
+        raise AssertionError(message)
+    return True
 
 
 def _sh_platform_fixture(work: Path, environment: dict[str, str], scenario: Scenario) -> None:
@@ -276,7 +331,14 @@ class BootstrapTests(unittest.TestCase):
             self.release.bundle / f"{'quick-install' if case.get('quick', False) else 'install'}.{extension}"
         )
         script = work / source.name
-        if case["scenario"] != "broken":
+        if case["scenario"] == "hash-unavailable":
+            text = source.read_text(encoding="ascii")
+            broken = text.replace(
+                r"Microsoft.PowerShell.Utility\Get-FileHash", "Invoke-TectrunUnavailableHashFixture", 1
+            )
+            self.assertNotEqual(broken, text)
+            script.write_text(broken, encoding="ascii")
+        elif case["scenario"] != "broken":
             shutil.copyfile(source, script)
         elif self.lane == "powershell":
             text = source.read_text(encoding="ascii")
@@ -340,9 +402,7 @@ class BootstrapTests(unittest.TestCase):
         self._populate_mirror(mirror, scenario)
         script = self._script(case, work)
         if self.lane == "powershell":
-            if scenario == "unsupported":
-                environment["OS"] = "TectrunUnknown"
-            result = _invoke_powershell(self.command, script, arguments, environment, scenario)
+            result, case = self._check_powershell(case, script, arguments, environment, mirror)
         else:
             _sh_platform_fixture(work, environment, scenario)
             if (utilities := case.get("utilities")) is not None:
@@ -367,11 +427,31 @@ class BootstrapTests(unittest.TestCase):
             "newline-temp",
             "native-bytes",
         }
-        self.assertEqual(observed.is_file(), invoked, (result.stdout, result.stderr))
-        if invoked:
+        self.assertEqual(
+            observed.is_file(), case.get("expect_engine", invoked), (result.stdout, result.stderr)
+        )
+        if observed.is_file():
             self._check_spy(case, arguments, observed, plan, home)
-        if scenario == "constrained":
+        if scenario in {"constrained", "cold-constrained-evaluated"}:
             self.assertTrue(script.with_name("host-survived").is_file())
+
+    def _check_powershell(
+        self, case: Case, script: Path, arguments: Sequence[str], environment: dict[str, str], mirror: Path
+    ) -> tuple[CompletedProcess[bytes], Case]:
+        scenario = case["scenario"]
+        if scenario == "unsupported":
+            environment["OS"] = "TectrunUnknown"
+        if scenario in COLD_POWER_SHELL:
+            available = _cold_can_hash(self.command, environment, mirror / self._engine(scenario).name)
+            case = case.copy()
+            case["expect_engine"] = available
+            if not available:
+                case["exit"] = 1
+                case["diagnostic"] = HASH_UNAVAILABLE
+        result = _invoke_powershell(self.command, script, arguments, environment, scenario)
+        if scenario in COLD_POWER_SHELL or scenario == "hash-unavailable":
+            self.assertEqual(list((Path(environment["LOCALAPPDATA"]) / "Temp").iterdir()), [])
+        return result, case
 
     def _invoke_sh(
         self,

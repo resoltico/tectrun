@@ -157,6 +157,12 @@ fn words(kind: BootstrapKind) -> Result<String, Error> {
         write_word(
             &mut table,
             kind,
+            "hash_unavailable",
+            &Message::BootstrapHashUnavailable.render(Language::En),
+        )?;
+        write_word(
+            &mut table,
+            kind,
             "retained_stage",
             &Message::BootstrapRetainedStage { path: "@" }.render(Language::En),
         )?;

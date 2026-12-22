@@ -145,7 +145,8 @@ impl Process {
 }
 
 fn command_line(path: &Path) -> io::Result<(Vec<u16>, Vec<u16>)> {
-    let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
+    let native = crate::fs::native_path(path)?;
+    let mut name: Vec<_> = native.as_os_str().encode_wide().collect();
     if name.contains(&0) || name.contains(&u16::from(b'"')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

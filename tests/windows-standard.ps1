@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Ervins Strauhmanis
+
 [CmdletBinding()]
 param(
     [string]$Python,
-    [string[]]$Edition,
+    [string]$Binaries,
     [string]$SourceRevision,
     [switch]$DisposableVm,
-    [ValidateRange(1, 900)]
-    [int]$WorkerTimeoutSeconds = 600,
+    [ValidateRange(1, 900)][int]$WorkerTimeoutSeconds = 600,
     [string]$Worker
 )
 
@@ -15,19 +15,24 @@ $ErrorActionPreference = 'Stop'
 if ($Worker) {
     $request = Get-Content -LiteralPath $Worker -Raw -Encoding UTF8 | ConvertFrom-Json
     $work = Split-Path $Worker
-    # Service-launched accounts may not have a profile temp directory yet.
+    # Service-started local accounts may lack an initialized profile temp folder.
     $env:TEMP = $work
     $env:TMP = $work
-    $run = 'import runpy,sys; root,*args=sys.argv[1:]; sys.path.insert(0,root); sys.argv=["tests.qualify",*args]; runpy.run_module("tests.qualify",run_name="__main__")'
-    $status = 1
+    $env:TECTRUN_TEST_BIN_DIR = $request.Binaries
+    $env:TECTRUN_TEST_DISPOSABLE_REGISTRY = '1'
+    $state = 1
     try {
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        if ($sid -cne $request.AccountSid) { throw 'Worker account does not match the disposable identity.' }
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        $sid = $identity.User.Value
+        if ($sid -cne $request.AccountSid -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'The worker did not run under the disposable non-administrator identity.'
+        }
         $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($sid)
-        if (-not $hive) { throw 'The disposable account registry hive was not loaded.' }
+        if (!$hive) { throw 'The disposable account registry hive was not loaded.' }
         $hive.Dispose()
         $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-        if (-not $key) { throw 'The disposable account Environment key is unavailable.' }
+        if (!$key) { throw 'The disposable account Environment key is unavailable.' }
         try {
             $probe = 'TectrunCheck-' + [guid]::NewGuid().ToString('N')
             $key.SetValue($probe, 'worker')
@@ -35,39 +40,48 @@ if ($Worker) {
                 if ($key.GetValue($probe) -cne 'worker') { throw 'The disposable registry probe could not be read.' }
             } finally { $key.DeleteValue($probe, $false) }
         } finally { $key.Dispose() }
-        $result = Join-Path $work "stdout-$($request.Index).txt"
-        $errors = Join-Path $work "stderr-$($request.Index).txt"
-        # Quotes are for Windows CreateProcess argument decoding. Quote each path.
-        $arguments = '-c "' + $run.Replace('"', '\"') + '" "' + $request.Repo + '" --windows "' +
-            $request.Edition + '" --temp "' + $work + '" --source ' + $request.SourceRevision +
-            ' --disposable-registry --standard-user'
-        $streams = @{ RedirectStandardOutput = $result; RedirectStandardError = $errors }
-        $process = Start-Process -FilePath $request.Python -ArgumentList $arguments -PassThru -Wait -NoNewWindow @streams
-        if ($process.ExitCode -ne 0 -or
-            (Get-Content -LiteralPath $result -Raw) -notmatch '(?m)^Windows qualification complete \([1-9][0-9]* cases\)\r?$') {
-            throw "Standard-user qualification failed for $($request.Edition) (exit $($process.ExitCode))."
+        $env:TECTRUN_TEST_STANDARD_USER_SID = $sid
+        $streams = @{
+            RedirectStandardOutput = Join-Path $work 'stdout.txt'
+            RedirectStandardError = Join-Path $work 'stderr.txt'
         }
-        $status = 0
+        $process = Start-Process -FilePath $request.Python -WorkingDirectory $request.Repo `
+            -ArgumentList '-m tests.engine_qualification --lane windows-standard' -PassThru -Wait -NoNewWindow @streams
+        if ($process.ExitCode -ne 0) {
+            throw "Standard-user qualification failed (Python exit $($process.ExitCode))."
+        }
+        $state = 0
     } catch {
-        [IO.File]::WriteAllText((Join-Path $work 'worker-error.txt'), $_.Exception.ToString())
+        Set-Content -LiteralPath (Join-Path $work 'worker-error.txt') -Value $_.Exception.ToString()
         throw
-    } finally { Set-Content -LiteralPath (Join-Path $work "result-$($request.Index)") -Value $status }
-    exit $status
+    } finally { Set-Content -LiteralPath (Join-Path $work 'result') -Value $state }
+    exit $state
 }
 
-if (-not $DisposableVm -or -not $Python -or -not $Edition -or
+if (!$DisposableVm -or !$Python -or !$Binaries -or
     $SourceRevision -cnotmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z') {
-    throw 'Pass -DisposableVm, the Python and PowerShell paths, and the full source revision.'
+    throw 'Pass -DisposableVm, the Python path, built binaries, and the full source revision.'
 }
+$binarySource = (Resolve-Path -LiteralPath $Binaries).Path
 $user = 'TectrunCheck-' + [guid]::NewGuid().ToString('N').Substring(0, 7)
 $work = Join-Path $env:ProgramData $user
 $repo = Join-Path $work 'repo'
 $account = $null
 $failure = $null
 $password = [Security.SecureString]::new()
-[void][IO.Directory]::CreateDirectory($repo)
+$null = New-Item -Path $work -ItemType Directory
 try {
-    # Give a fresh local user the default Users group and no admin membership.
+    $null = New-Item -Path $repo -ItemType Directory
+    $localBinaries = Join-Path $repo 'binaries'
+    $null = New-Item -Path $localBinaries -ItemType Directory
+    $source = Split-Path $PSScriptRoot
+    foreach ($item in @('.python-version', 'tests')) {
+        Copy-Item -LiteralPath (Join-Path $source $item) -Destination $repo -Recurse
+    }
+    foreach ($name in @('tectrun.exe', 'tectrun-engine.exe')) {
+        Copy-Item -LiteralPath (Join-Path $binarySource $name) -Destination $localBinaries
+    }
+    # The worker may manipulate only its copied fixtures and its own profile.
     foreach ($character in ('T3!' + [guid]::NewGuid().ToString('N')).ToCharArray()) {
         $password.AppendChar($character)
     }
@@ -75,45 +89,38 @@ try {
     Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $account
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     & $icacls $work /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
-    if ($LASTEXITCODE) { throw 'Could not grant access to the disposable test directory.' }
+    if ($LASTEXITCODE -ne 0) { throw "Could not grant access to the disposable test directory (exit $LASTEXITCODE)." }
 
-    $source = Split-Path $PSScriptRoot
-    foreach ($item in @('.python-version', 'VERSION', 'RELEASE.md', 'tectrun', 'posix', 'powershell', 'tests', 'examples')) {
-        Copy-Item -LiteralPath (Join-Path $source $item) -Destination $repo -Recurse
-    }
     $workerPath = Join-Path $repo 'tests\windows-standard.ps1'
     $desktop = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $system = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
     Add-Type -Path (Join-Path $PSScriptRoot 'StandardUserProcess.cs')
-    $index = 0
-    foreach ($hostPath in $Edition) {
-        $index++
-        $manifest = Join-Path $work "request-$index.json"
-        @{
-            Python = $Python; Edition = $hostPath; Repo = $repo; SourceRevision = $SourceRevision; Index = $index
-            AccountSid = $account.SID.Value
-        } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
-        $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $workerPath + '" -Worker "' + $manifest + '"'
-        Write-Host "Standard-user qualification for $hostPath at $SourceRevision"
-        $status = [Tectrun.Qualification.StandardUserProcess]::Run(
-            $system, $user, $password, $desktop, $arguments, $repo, [uint32]($WorkerTimeoutSeconds * 1000))
-        $marker = Join-Path $work "result-$index"
-        if ($status -ne 0 -or -not [IO.File]::Exists($marker) -or
-            (Get-Content -LiteralPath $marker -Raw).Trim() -ne '0') {
-            throw "Standard-user qualification failed for $hostPath (worker exit $status)."
-        }
+    $manifest = Join-Path $work 'request.json'
+    @{
+        Python = $Python
+        Repo = $repo
+        Binaries = $localBinaries
+        AccountSid = $account.SID.Value
+    } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $workerPath + '" -Worker "' + $manifest + '"'
+    Write-Output "Standard-user qualification at $SourceRevision"
+    $status = [Tectrun.Qualification.StandardUserProcess]::Run(
+        $system, $user, $password, $desktop, $arguments, $repo, [uint32]($WorkerTimeoutSeconds * 1000))
+    $marker = Join-Path $work 'result'
+    if ($status -ne 0 -or ![IO.File]::Exists($marker) -or
+        (Get-Content -LiteralPath $marker -Raw).Trim() -ne '0') {
+        throw "Standard-user qualification failed (worker exit $status)."
     }
 } catch {
     $failure = $_
     throw
 } finally {
     $cleanupErrors = @()
-    foreach ($log in Get-ChildItem -LiteralPath $work -File -Filter 'std*.txt' -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors) {
-        Get-Content -LiteralPath $log.FullName -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors | Write-Host
-    }
-    $errorLog = Join-Path $work 'worker-error.txt'
-    if ([IO.File]::Exists($errorLog)) {
-        Get-Content -LiteralPath $errorLog -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors | Write-Host
+    foreach ($name in @('stdout.txt', 'stderr.txt', 'worker-error.txt')) {
+        $log = Join-Path $work $name
+        if ([IO.File]::Exists($log)) {
+            Get-Content -LiteralPath $log -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors | Write-Output
+        }
     }
     $password.Dispose()
     if ($account) {
@@ -123,5 +130,5 @@ try {
     }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable +cleanupErrors
     foreach ($problem in $cleanupErrors) { Write-Warning $problem.Exception.Message }
-    if ($cleanupErrors.Count -and -not $failure) { throw 'Standard-user qualification cleanup failed.' }
+    if ($cleanupErrors.Count -and !$failure) { throw 'Standard-user qualification cleanup failed.' }
 }

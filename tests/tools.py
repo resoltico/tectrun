@@ -70,16 +70,28 @@ def _extract_binary(archive: Path, member_name: str, target: Path) -> None:
     target.chmod(0o755)
 
 
-def install(destination: Path, *, engine: str | None = None, actionlint: bool = False) -> None:
+def install(
+    destination: Path,
+    *,
+    engine: str | None = None,
+    actionlint: bool = False,
+    windows_arch: str | None = None,
+) -> None:
     """Fetch and install the pinned qualification tools for the current host."""
     pins = json.loads(Path(__file__).with_name("toolchains.json").read_text(encoding="utf-8"))
     kernel = platform.system().lower()
     if engine is not None and (kernel != "windows" or engine not in {"desktop", *pins["powershell"]}):
         msg = f"Unsupported Windows test engine for {kernel}: {engine}"
         raise ValueError(msg)
-    arch = {"arm64": "aarch64", "aarch64": "aarch64", "amd64": "x86_64", "x86_64": "x86_64"}[
-        platform.machine().lower()
-    ]
+    if windows_arch is not None and (kernel != "windows" or windows_arch not in {"aarch64", "x86_64"}):
+        msg = f"Unsupported Windows tool architecture for {kernel}: {windows_arch}"
+        raise ValueError(msg)
+    arch = (
+        windows_arch
+        or {"arm64": "aarch64", "aarch64": "aarch64", "amd64": "x86_64", "x86_64": "x86_64"}[
+            platform.machine().lower()
+        ]
+    )
     with tempfile.TemporaryDirectory() as work:
         archive = Path(work) / "download"
         if kernel == "windows":
@@ -112,7 +124,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--engine", metavar="LANE", help="select one Windows test lane (desktop, lts, or sts)"
     )
+    parser.add_argument(
+        "--windows-arch",
+        choices=("aarch64", "x86_64"),
+        help="select a Windows PowerShell binary architecture",
+    )
     parser.add_argument("--actionlint", action="store_true", help="also install the workflow linter")
     args = parser.parse_args()
     args.destination.mkdir()
-    install(args.destination, engine=args.engine, actionlint=args.actionlint)
+    install(args.destination, engine=args.engine, actionlint=args.actionlint, windows_arch=args.windows_arch)

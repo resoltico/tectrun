@@ -62,6 +62,21 @@ def pin_consistency(
         raise ValueError(message)
 
 
+def image_pins(dockerfile: str, python_pin: str, rust_pin: str) -> None:
+    """Require immutable base images and match toolchain image tags to their pins."""
+    stages: dict[str, str] = {}
+    for base, stage in re.findall(r"^FROM ([^ \n]+) AS ([a-z0-9-]+)$", dockerfile, flags=re.MULTILINE):
+        if base not in stages and not re.fullmatch(r".+@sha256:[0-9a-f]{64}", base):
+            message = f"The {stage} image must be pinned by digest."
+            raise ValueError(message)
+        stages[stage] = base
+    expected = {"python": f"python:{python_pin.strip()}-alpine@", "rust": f"rust:{rust_pin}-alpine@"}
+    for stage, version in expected.items():
+        if not stages.get(stage, "").startswith(version):
+            message = f"The {stage} container disagrees with the toolchain pin."
+            raise ValueError(message)
+
+
 def changelog_format(text: str) -> None:
     """Validate Unreleased while preserving dated, published sections."""
     headers = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
@@ -114,6 +129,11 @@ def main() -> None:
         toolchain=_read("rust-toolchain.toml"),
         cargo=_read("Cargo.toml"),
     )
+    channel = tomllib.loads(_read("rust-toolchain.toml"))["toolchain"]["channel"]
+    if not isinstance(channel, str):
+        message = "Rust toolchain channel must be a version string."
+        raise TypeError(message)
+    image_pins(_read(".github/qualification/Dockerfile"), _read(".python-version"), channel)
     changelog_format(_read("CHANGELOG.md"))
     if arguments.all:
         metadata = subprocess.check_output(

@@ -51,9 +51,14 @@ class ToolSetupTests(unittest.TestCase):
             self.assertFalse(tool.exists())
 
     def test_both_windows_architectures_have_distinct_verified_engine_destinations(self) -> None:
-        for machine, architecture, upstream in (("ARM64", "aarch64", "arm64"), ("AMD64", "x86_64", "x64")):
-            with self.subTest(machine=machine), tempfile.TemporaryDirectory() as directory:
-                self._verify_windows_setup(Path(directory), machine, architecture, upstream)
+        cases = (
+            ("ARM64", "aarch64", "arm64", None),
+            ("AMD64", "x86_64", "x64", None),
+            ("ARM64", "x86_64", "x64", "x86_64"),
+        )
+        for machine, architecture, upstream, override in cases:
+            with self.subTest(machine=machine, override=override), tempfile.TemporaryDirectory() as directory:
+                self._verify_windows_setup(Path(directory), machine, architecture, upstream, override)
 
     def test_desktop_setup_installs_modules_without_a_core_engine(self) -> None:
         with (
@@ -67,13 +72,15 @@ class ToolSetupTests(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
             self.assertFalse((output / "powershell").exists())
 
-    def _verify_windows_setup(self, output: Path, machine: str, architecture: str, upstream: str) -> None:
+    def _verify_windows_setup(
+        self, output: Path, machine: str, architecture: str, upstream: str, override: str | None
+    ) -> None:
         with (
             patch.object(tools.platform, "system", return_value="Windows"),
             patch.object(tools.platform, "machine", return_value=machine),
             patch.object(tools, "fetch_verified_tool", side_effect=self._fixture_zip) as download,
         ):
-            tools.install(output)
+            tools.install(output, windows_arch=override)
             fetched = {call.args[:2] for call in download.call_args_list}
         self.assertEqual(download.call_count, 4)
         for pin in _PINS["powershell"].values():

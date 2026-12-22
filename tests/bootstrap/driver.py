@@ -196,12 +196,20 @@ class BootstrapTests(unittest.TestCase):
         super().setUpClass()
         cls.command = _powershell_command() if cls.lane == "powershell" else _shell_command()
         root = cls.enterClassContext(fixture.workspace())
-        compiler = _executable(os.environ.get("RUSTC", "rustc"))
-        spy = root / ("argv-spy.exe" if os.name == "nt" else "argv-spy")
-        result = fixture.run_argv(
-            [compiler, "--edition=2024", Path(__file__).with_name("argv_spy.rs"), "-o", spy]
-        )
-        fixture.require(result)
+        prebuilt = os.environ.get("TECTRUN_TEST_BOOT_SPY")
+        if prebuilt is not None:
+            spy = Path(prebuilt).resolve(strict=True)
+            if not spy.is_file():
+                message = f"Bootstrap spy must be a regular executable file: {spy}"
+                raise FileNotFoundError(message)
+        else:
+            compiler = _executable(os.environ.get("RUSTC", "rustc"))
+            spy = root / ("argv-spy.exe" if os.name == "nt" else "argv-spy")
+            target = ["--target", f"{fixture.host_platform()[1]}-pc-windows-msvc"] if os.name == "nt" else []
+            result = fixture.run_argv(
+                [compiler, "--edition=2024", *target, Path(__file__).with_name("argv_spy.rs"), "-o", spy]
+            )
+            fixture.require(result)
         cls.release = fixture.prepare(root, standins=dict.fromkeys(PLATFORMS, spy))
 
     def _engine(self, scenario: Scenario) -> Path:

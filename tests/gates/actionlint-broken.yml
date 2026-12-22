@@ -1,0 +1,9 @@
+name: ShellCheck negative control
+on: push
+jobs:
+  script:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          DIR='a path with spaces'
+          rm $DIR/example.txt

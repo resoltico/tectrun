@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+name: Windows qualification
+on:
+  workflow_call:
+    inputs:
+      nightly:
+        description: Run sharded nightly model sequences only
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  native:
+    if: ${{ !inputs.nightly }}
+    name: Native and disposable-user tests (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            python: x64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            python: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          architecture: ${{ matrix.python }}
+      - name: Run native adapters, end-to-end, model and standard-user cases
+        env:
+          TECTRUN_TEST_TARGET: ${{ matrix.target }}
+        run: |
+          & ./tests/windows-qualification.ps1 -Lane native -Target $env:TECTRUN_TEST_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  boot:
+    if: ${{ !inputs.nightly }}
+    name: PowerShell ${{ matrix.edition }} ${{ matrix.powershell }} (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            edition: desktop
+            python: x64
+            target: x86_64-pc-windows-msvc
+            powershell: x86_64
+          - runner: windows-2025
+            edition: lts
+            python: x64
+            target: x86_64-pc-windows-msvc
+            powershell: x86_64
+          - runner: windows-2025
+            edition: sts
+            python: x64
+            target: x86_64-pc-windows-msvc
+            powershell: x86_64
+          - runner: windows-11-arm
+            edition: desktop
+            python: arm64
+            target: aarch64-pc-windows-msvc
+            powershell: aarch64
+          - runner: windows-11-arm
+            edition: lts
+            python: arm64
+            target: aarch64-pc-windows-msvc
+            powershell: aarch64
+          - runner: windows-11-arm
+            edition: sts
+            python: arm64
+            target: aarch64-pc-windows-msvc
+            powershell: aarch64
+          - runner: windows-11-arm
+            edition: sts
+            python: arm64
+            target: aarch64-pc-windows-msvc
+            powershell: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          architecture: ${{ matrix.python }}
+      - name: Analyze and execute full and constrained launcher cases
+        env:
+          TECTRUN_TEST_TARGET: ${{ matrix.target }}
+          TECTRUN_TEST_EDITION: ${{ matrix.edition }}
+          TECTRUN_TEST_PS_ARCH: ${{ matrix.powershell }}
+        run: |
+          & ./tests/windows-qualification.ps1 -Lane boot -Target $env:TECTRUN_TEST_TARGET `
+              -Edition $env:TECTRUN_TEST_EDITION -PowerShellArch $env:TECTRUN_TEST_PS_ARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  nightly:
+    if: ${{ inputs.nightly }}
+    name: Nightly model (${{ matrix.runner }}, shard ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        include:
+          - runner: windows-2025
+            python: x64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            python: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          architecture: ${{ matrix.python }}
+      - name: Replay this native Windows seed shard
+        env:
+          TECTRUN_TEST_TARGET: ${{ matrix.target }}
+          TECTRUN_MODEL_NIGHTLY: '1'
+          TECTRUN_MODEL_SHARDS: '20'
+          TECTRUN_MODEL_SHARD: ${{ matrix.shard }}
+        run: |
+          & ./tests/windows-qualification.ps1 -Lane nightly -Target $env:TECTRUN_TEST_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

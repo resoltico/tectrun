@@ -9,7 +9,9 @@ ruff=$1
 ty=$2
 set -- tests/engine_qualification.py tests/inventory.py tests/policy.py \
 	tests/qualification_checks.py tests/test_inventory.py tests/test_qualification_checks.py \
-	tests/tectrun_fixture.py tests/bootstrap tests/e2e tests/model tests/tools.py tests/test_tools.py
+	tests/tectrun_fixture.py tests/bootstrap tests/e2e tests/model tests/tools.py tests/test_tools.py \
+	tests/stock_fixtures.py tests/release_build.py tests/release_qualification.py tests/release_smoke.py \
+	tests/test_release_build.py tests/test_release_qualification.py
 "$ruff" check "$@"
 "$ruff" format --check "$@"
 "$ty" check --error all "$@"

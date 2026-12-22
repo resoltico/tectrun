@@ -3,12 +3,13 @@
 [CmdletBinding()]
 param(
     [switch]$DisposableVm,
-    [string]$SourceRevision
+    [string]$SourceRevision,
+    [string]$Binaries
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $DisposableVm -or $SourceRevision -cnotmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z') {
-    throw 'Pass -DisposableVm and the full source revision.'
+if (-not $DisposableVm -or -not $Binaries -or $SourceRevision -cnotmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z') {
+    throw 'Pass -DisposableVm, the built binaries, and the full source revision.'
 }
 
 $control = Join-Path $env:ProgramData ('TectrunCancel-' + [guid]::NewGuid().ToString('N').Substring(0, 7))
@@ -62,19 +63,21 @@ if ($LASTEXITCODE) { throw 'Could not compile the cancellation fixture.' }
 $launcher = Join-Path $PSScriptRoot 'windows-standard.ps1'
 $desktop = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launcher + '" -DisposableVm -Python "' + $fixture +
-    '" -Edition "' + $desktop + '" -SourceRevision ' + $SourceRevision + ' -WorkerTimeoutSeconds 60'
+    '" -Binaries "' + (Resolve-Path -LiteralPath $Binaries).Path + '" -SourceRevision ' + $SourceRevision + ' -WorkerTimeoutSeconds 120'
 $streams = @{
     RedirectStandardOutput = Join-Path $control 'supervisor.stdout.log'
     RedirectStandardError = Join-Path $control 'supervisor.stderr.log'
 }
 $supervisor = Start-Process -FilePath $desktop -ArgumentList $arguments -PassThru -WindowStyle Hidden @streams
+$ownedWorkspace = $null
+$ownedAccount = $null
 try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $ready = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)
         if ($ready.Count -eq 3) { break }
         Start-Sleep -Milliseconds 100
-    } while ($clock.Elapsed.TotalSeconds -lt 25 -and -not $supervisor.HasExited)
+    } while ($clock.Elapsed.TotalSeconds -lt 60 -and -not $supervisor.HasExited)
     if ($ready.Count -ne 3) { throw "The holder did not acquire its file. See $control." }
 
     $parent = Get-Process -Id ([int]$ready[0])
@@ -85,6 +88,13 @@ try {
         throw "Unexpected launcher workspace $workspace."
     }
     if ($parent.Path -ne $fixture -or $holder.Path -ne $fixture) { throw 'Unexpected fixture process.' }
+    $request = Get-Content -LiteralPath (Join-Path $workspace 'request.json') -Raw | ConvertFrom-Json
+    $localUser = Get-LocalUser -Name $account
+    if ($localUser.SID.Value -cne $request.AccountSid -or $localUser.Description -cne 'Disposable Tectrun qualification') {
+        throw 'The verified holder is not using the disposable test account.'
+    }
+    $ownedWorkspace = $workspace
+    $ownedAccount = $localUser
     $heldFile = Join-Path $workspace 'holder.lock'
     try {
         $file = [IO.File]::Open($heldFile, 'Open', 'Read', 'None')
@@ -120,5 +130,18 @@ try {
         throw "Abrupt supervisor exit failed to reclaim the fixture tree. See $control."
     }
 } finally {
-    if (-not $supervisor.HasExited) { Stop-Process -InputObject $supervisor -Force }
+    if (-not $supervisor.HasExited) {
+        Stop-Process -InputObject $supervisor -Force
+        if (-not $supervisor.WaitForExit(5000)) { throw 'The cancellation supervisor did not exit.' }
+    }
+    foreach ($log in $streams.Values) {
+        if ([IO.File]::Exists($log)) { Get-Content -LiteralPath $log | Write-Output }
+    }
+    if ($ownedAccount) {
+        $accountProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$($ownedAccount.SID.Value)'"
+        if ($accountProfile) { $accountProfile | Remove-CimInstance }
+        Remove-LocalUser -SID $ownedAccount.SID
+    }
+    if ($ownedWorkspace) { Remove-Item -LiteralPath $ownedWorkspace -Recurse -Force }
+    Remove-Item -LiteralPath $control -Recurse -Force
 }

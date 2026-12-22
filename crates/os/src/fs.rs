@@ -16,9 +16,9 @@ mod platform;
 #[path = "fs/windows.rs"]
 mod platform;
 
-#[cfg(windows)]
-pub(crate) use platform::current_user_sid;
 pub(crate) use platform::open_lock_file;
+#[cfg(windows)]
+pub(crate) use platform::{current_user_sid, native_path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileIdentity {

@@ -15,7 +15,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tests.product_observation import observe_product_paths, seed_product_roots
-from tests.tectrun_fixture import prepare, require, run_argv, timeout, wait_marker, workspace
+from tests.tectrun_fixture import (
+    prepare,
+    require,
+    run_argv,
+    run_windows_image,
+    timeout,
+    wait_marker,
+    workspace,
+)
 
 if TYPE_CHECKING:
     from tests.tectrun_fixture import ArchiveMode, Release
@@ -238,12 +246,13 @@ class Portable(_Checks):
             else:
                 observed = install
             self.active(release, observed)
-            require(
-                run_argv(
-                    [release.installed_engine(observed), "uninstall", "--install-dir", install],
-                    env=release.environment(home),
-                )
-            )
+            native = release.installed_engine(observed)
+            arguments = ["uninstall", "--install-dir", install]
+            environment = release.environment(home)
+            if sys.platform == "win32":
+                require(run_windows_image(native, arguments, env=environment))
+            else:
+                require(run_argv([native, *arguments], env=environment))
             self.uninstalled(release, observed)
 
     def test_j_update_and_uninstall_serialize_with_a_kernel_lock(self) -> None:

@@ -109,7 +109,30 @@ def run_argv(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a trusted program with an argument vector and capture independent streams."""
     return subprocess.run(
-        argv, env=env, cwd=cwd, input=input_bytes, capture_output=True, timeout=timeout(seconds), check=False
+        argv,
+        env=env,
+        cwd=cwd,
+        input=input_bytes,
+        capture_output=True,
+        timeout=timeout(seconds),
+        check=False,
+    )
+
+
+def run_windows_image(
+    executable: Path, arguments: Sequence[str | Path], *, env: Mapping[str, str], seconds: float = 60
+) -> subprocess.CompletedProcess[bytes]:
+    """Use explicit lpApplicationName for an executable beyond MAX_PATH."""
+    if sys.platform != "win32":
+        msg = "Explicit Windows image invocation requires Windows."
+        raise RuntimeError(msg)
+    return subprocess.run(
+        [executable, *arguments],
+        executable=executable,
+        env=env,
+        capture_output=True,
+        timeout=timeout(seconds),
+        check=False,
     )
 
 

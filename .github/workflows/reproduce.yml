@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+name: Compare independent release builds
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Tagged VERSION, or blank to use the publisher's development version
+        type: string
+        default: ''
+    outputs:
+      artifact_name:
+        description: Same-run artifact containing the compared release candidates and manifests
+        value: ${{ jobs.compare.outputs.artifact_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  configuration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.config.outputs.version }}
+      targets: ${{ steps.config.outputs.targets }}
+      rust_channel: ${{ steps.config.outputs.rust_channel }}
+      source_date_epoch: ${{ steps.config.outputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - id: config
+        name: Bind builds to the checked-out revision and declared toolchain
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          epoch=$(git show -s --format=%ct HEAD)
+          [[ "$epoch" =~ ^[0-9]+$ ]]
+          printf 'source_date_epoch=%s\n' "$epoch" >> "$GITHUB_OUTPUT"
+          python -m tests.release_build configuration "$REQUESTED_VERSION"
+
+  engines:
+    name: Engine builds
+    needs: configuration
+    uses: ./.github/workflows/reproduce-artifact.yml
+    with:
+      kind: engine
+      version: ${{ needs.configuration.outputs.version }}
+      targets: ${{ needs.configuration.outputs.targets }}
+      rust_channel: ${{ needs.configuration.outputs.rust_channel }}
+      source_date_epoch: ${{ needs.configuration.outputs.source_date_epoch }}
+
+  compare-engines:
+    name: Check engine digests and derive publisher inputs
+    needs: [configuration, engines]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      engine_manifest: ${{ steps.names.outputs.engine_manifest }}
+      engine_assets: ${{ steps.names.outputs.engine_assets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repro-engine-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/engines
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Compare both engine copies
+        env:
+          VERSION: ${{ needs.configuration.outputs.version }}
+        run: >-
+          python -m tests.release_build engines "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
+          "$RUNNER_TEMP/engines" "$RUNNER_TEMP/checked"
+      - id: names
+        run: |
+          set -euo pipefail
+          printf 'engine_manifest=repro-manifest-%s\nengine_assets=repro-engine-assets-%s\n' \
+            "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.names.outputs.engine_manifest }}
+          path: ${{ runner.temp }}/checked/engines.json
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.names.outputs.engine_assets }}
+          path: ${{ runner.temp }}/checked/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+  publishers:
+    name: Publisher builds
+    needs: [configuration, compare-engines]
+    uses: ./.github/workflows/reproduce-artifact.yml
+    with:
+      kind: builder
+      version: ${{ needs.configuration.outputs.version }}
+      targets: ${{ needs.configuration.outputs.targets }}
+      rust_channel: ${{ needs.configuration.outputs.rust_channel }}
+      source_date_epoch: ${{ needs.configuration.outputs.source_date_epoch }}
+      engine_manifest: ${{ needs.compare-engines.outputs.engine_manifest }}
+
+  compare:
+    name: Check publisher digests and collect release candidates
+    needs: [configuration, compare-engines, publishers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_name: ${{ steps.name.outputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.compare-engines.outputs.engine_assets }}
+          path: ${{ runner.temp }}/checked-engines
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repro-builder-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/publishers
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Compare both publisher copies and verify all candidates
+        env:
+          VERSION: ${{ needs.configuration.outputs.version }}
+        run: >-
+          python -m tests.release_build bundle "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
+          "$RUNNER_TEMP/publishers" "$RUNNER_TEMP/checked-engines" "$RUNNER_TEMP/candidate"
+      - id: name
+        run: printf 'artifact_name=tectrun-candidates-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.name.outputs.artifact_name }}
+          path: ${{ runner.temp }}/candidate/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

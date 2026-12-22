@@ -45,6 +45,7 @@ use windows_sys::Win32::{
 
 use super::{FileIdentity, RenameError, ResolveError};
 
+const MAX_COMPONENT_UNITS: usize = 255;
 const SEPARATOR: u16 = b'\\' as u16;
 const WIDE_PREFIX: [u16; 4] = [SEPARATOR, SEPARATOR, b'?' as u16, SEPARATOR];
 
@@ -76,7 +77,7 @@ fn full_path(units: &[u16]) -> io::Result<Vec<u16>> {
     }
 }
 
-pub(super) fn native_path(path: &Path) -> io::Result<Cow<'_, Path>> {
+pub(crate) fn native_path(path: &Path) -> io::Result<Cow<'_, Path>> {
     let units = terminated(path)?;
     if units.starts_with(&WIDE_PREFIX) {
         return Ok(Cow::Borrowed(path));
@@ -141,7 +142,7 @@ pub(super) fn resolve_install_dir(path: &Path) -> Result<PathBuf, ResolveError> 
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(ResolveError::NotAbsolute);
     };
-    let Prefix::Disk(drive) = prefix.kind() else {
+    let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else {
         return Err(ResolveError::NotLocalVolume);
     };
     assert_local_drive(drive)?;
@@ -151,7 +152,7 @@ pub(super) fn resolve_install_dir(path: &Path) -> Result<PathBuf, ResolveError> 
         match component {
             Component::Normal(name) => {
                 let view = name.to_string_lossy();
-                if is_windows_reserved(&view) {
+                if name.encode_wide().count() > MAX_COMPONENT_UNITS || is_windows_reserved(&view) {
                     return Err(ResolveError::InvalidComponent);
                 }
                 resolved.push(name);

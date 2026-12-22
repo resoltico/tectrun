@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
 name: Release qualification
 
 on:
@@ -6,19 +7,25 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      qualified_run_id:
-        description: Successful fresh release qualification run for this tag
-        type: string
-        default: ''
+      publish:
+        description: Attest and publish this verified tag as an immutable release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   source:
     name: Verify the tagged Tectrun source
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,73 +35,184 @@ jobs:
       - name: Bind qualification to an existing tag on the default branch
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" ]]; then
-            echo 'Run release qualification on an existing version tag.' >&2
-            exit 1
-          fi
-          if ! tagged_sha=$(git rev-parse --verify "$GITHUB_REF^{commit}"); then
-            echo 'The selected tag must resolve to a commit.' >&2
-            exit 1
-          fi
-          checkout_sha=$(git rev-parse --verify HEAD)
-          if [[ "$tagged_sha" != "$GITHUB_SHA" || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ||
-                "$checkout_sha" != "$GITHUB_SHA" ]]; then
-            echo 'The tag, checkout, and workflow must identify the same commit.' >&2
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$tagged_sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
-            echo 'The tag commit must be in the history of the default branch.' >&2
-            exit 1
-          fi
+        run: bash .github/qualification/check-release-source.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Validate VERSION and the tagged changelog
-        run: python -m tests.release_qualification notes
+      - name: Check VERSION and extract the tagged changelog
+        id: notes
+        run: python -m tests.release_qualification "$RUNNER_TEMP/release-notes.md"
 
   qualification:
-    if: ${{ !inputs.qualified_run_id }}
     needs: source
     uses: ./.github/workflows/qualify.yml
     with:
-      retain_bundles: true
+      run_reproduction: false
 
-  reuse:
-    name: Reuse qualified bundles
-    if: ${{ inputs.qualified_run_id != '' }}
+  reproducibility:
     needs: source
+    uses: ./.github/workflows/reproduce.yml
+    with:
+      version: ${{ needs.source.outputs.version }}
+
+  defender:
+    name: Scan verified Windows ${{ matrix.arch }} engines and publishers
+    needs: [source, reproducibility]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86_64
+          - runner: windows-11-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.reproducibility.outputs.artifact_name }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Verify the exact candidate before Defender scans it
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          & python -m tests.release_build verify $env:RELEASE_VERSION $env:GITHUB_SHA (Join-Path $env:RUNNER_TEMP 'candidate')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Scan without remediation and fail on any detection or scanner error
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: >-
+          ./.github/qualification/scan-release.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'candidate/assets')
+          -Version $env:RELEASE_VERSION -Architecture $env:ARCH
+
+  attest:
+    name: Attest the compared, qualified release assets
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'resoltico/tectrun'
+    needs: [source, qualification, reproducibility, defender]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Require immutable releases before generating public attestations
+        env:
+          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
+          bash .github/actions/build-release.sh check-immutable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.reproducibility.outputs.artifact_name }}
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Resolve the artifact from a successful fresh run
-        id: artifact
+      - name: Verify the candidate before attesting
         env:
-          GH_TOKEN: ${{ github.token }}
-          QUALIFIED_RUN_ID: ${{ inputs.qualified_run_id }}
-        run: python -m tests.release_qualification artifact
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+        run: python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: '${{ runner.temp }}/candidate/assets/*'
+
+  publish:
+    name: Publish the verified immutable release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'resoltico/tectrun'
+    needs: [source, qualification, reproducibility, defender, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ steps.artifact.outputs.artifact_id }}
-          run-id: ${{ inputs.qualified_run_id }}
-          github-token: ${{ github.token }}
+          name: ${{ needs.reproducibility.outputs.artifact_name }}
+          path: ${{ runner.temp }}/candidate
           digest-mismatch: error
-          path: ${{ runner.temp }}/qualified-bundles
-      - name: Verify the exact recovered bundles
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Re-verify signed candidates and the remote tag
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          bundles="$RUNNER_TEMP/qualified-bundles"
-          python -m tests.release_qualification layout "$bundles"
-          python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$bundles/fixture"
-          python -m tectrun verify --profile examples/minimal-unix.toml --tag v1.2.3 --product-revision "$GITHUB_SHA" --output "$bundles/unix-fixture"
+          bash .github/qualification/check-release-source.sh
+          python -m tests.release_qualification "$RUNNER_TEMP/release-notes.md"
+          python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$tag_sha" = "$GITHUB_SHA"
+          for asset in "$RUNNER_TEMP/candidate/assets/"*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+      - name: Require the repository's immutable release setting
+        env:
+          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
+          bash .github/actions/build-release.sh check-immutable
+      - name: Upload to a new draft and verify uploaded bytes
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Tectrun $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" "$GITHUB_REF_NAME"
+          gh release upload --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$RUNNER_TEMP/candidate/assets/"*
+          mkdir -p "$RUNNER_TEMP/draft/assets"
+          cp "$RUNNER_TEMP/candidate/engines.json" "$RUNNER_TEMP/candidate/hashes.json" "$RUNNER_TEMP/draft/"
+          gh release download --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --pattern '*' \
+            --dir "$RUNNER_TEMP/draft/assets"
+          python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/draft"
+      - name: Recheck immutability before publishing the verified draft
+        env:
+          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
+          bash .github/actions/build-release.sh check-immutable
+      - name: Publish and verify the immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$tag_sha" = "$GITHUB_SHA"
+          gh release edit --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --draft=false --latest
+          gh release verify --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+          for asset in "$RUNNER_TEMP/candidate/assets/"*; do
+            gh release verify-asset --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$asset"
+          done
+      - name: Smoke-test a real bootstrap built with the verified release tools
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+        run: python -m tests.release_smoke "$RELEASE_VERSION" "$RUNNER_TEMP/candidate/assets"

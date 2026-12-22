@@ -17,8 +17,10 @@ _LANES = {
     "boot-sh": ("tests.bootstrap.test_sh",),
     "boot-sh-noexec": ("tests.bootstrap.test_sh_noexec",),
     "boot-powershell": ("tests.bootstrap.test_powershell",),
+    "windows-standard": ("tests.e2e.test_windows_standard.StandardUserTests",),
     "e2e": (),
     "model": ("tests.model.test_lifecycle",),
+    "model-nightly": ("tests.model.test_lifecycle.LifecycleModelTests.test_seeded_lifecycles",),
     "model-filesystems": ("tests.model.test_filesystems",),
 }
 
@@ -79,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     _python_version()
     loader = unittest.TestLoader()
     modules = _e2e_modules() if lane == "e2e" else list(_LANES[lane])
+    if lane == "portable" and sys.platform != "win32":
+        modules.extend(("tests.test_release_build", "tests.test_release_qualification"))
     if lane == "model" and sys.platform != "win32":
         modules.append("tests.model.test_handoff")
     if lane == "model":

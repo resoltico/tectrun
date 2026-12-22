@@ -210,6 +210,31 @@ jobs:
         with:
           name: ${{ env.PACKAGE }}-${{ runner.arch }}
           path: ${{ runner.temp }}
+      - name: Require two unused NBD devices before storage qualification
+        run: |
+          if [[ ! -d /sys/module/nbd ]]; then
+            sudo modprobe nbd nbds_max=2
+            sudo udevadm settle
+          fi
+          devices=(/dev/nbd0 /dev/nbd1)
+          for device in "${devices[@]}"; do
+            if [[ ! -b "$device" ]]; then
+              printf 'Storage qualification requires both NBD block devices. Missing %s.\n' "$device" >&2
+              exit 1
+            fi
+          done
+          python - "${devices[@]}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from tests.model.durability import _require_unused_device
+
+          devices = [Path(name) for name in sys.argv[1:]]
+          for device in devices:
+              _require_unused_device(device)
+          if len({device.stat().st_rdev for device in devices}) != len(devices):
+              sys.exit("Storage qualification requires distinct NBD block devices.")
+          PY
       - name: Drop unsynced writes and verify the durable journal boundary
         run: |
           mkdir "$RUNNER_TEMP/qualification"
@@ -239,11 +264,6 @@ jobs:
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nbdkit nbd-client e2fsprogs
           dpkg-query -W nbdkit nbd-client e2fsprogs
-          if [[ ! -b /dev/nbd0 ]]; then
-            sudo modprobe nbd nbds_max=2
-            sudo udevadm settle
-          fi
-          test -b /dev/nbd0
           ulimit -c 0
           sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
             "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
@@ -251,7 +271,6 @@ jobs:
             "$(command -v python)" -m tests.model.durability /dev/nbd0
       - name: Recover after device renumbering and reject substituted identities
         run: |
-          test -b /dev/nbd1
           ulimit -c 0
           sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
             "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \

@@ -16,7 +16,7 @@ Use the **Required qualification** run for the candidate commit to check hosted 
 | [Release qualification](.github/workflows/release-qualification.yml) | Runs when a `v*` tag is pushed or manually selected. It checks the tag and either runs Qualification on that exact source commit or verifies bundles from an eligible prior run. The tests use synthetic product releases. |
 | [Dependabot](.github/dependabot.yml) | Opens grouped weekly updates for GitHub Actions pins. Python and the native test tool pins are maintained separately. |
 
-Use **Required qualification** as the pull-request status check when configuring branch protection. It succeeds only when workflow lint, POSIX, Linux userlands, and Windows all report success.
+Use **Required qualification** as the pull-request status check when configuring branch protection. It succeeds only when workflow lint, POSIX, Linux userlands, and Windows all report success. If a macOS job is cancelled without a runner being assigned (hosted capacity shedding), re-run the failed jobs; that is an infrastructure outcome, not qualification evidence either way.
 
 When changing CPython, update both [`.python-version`](.python-version) and the tag and digest of the Alpine Python image in [Qualification](.github/workflows/qualify.yml).
 

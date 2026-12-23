@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Contributors
+
+- Qualification now runs once per change: pull requests, merge groups, and pushes to `main` trigger it, while other branch pushes no longer duplicate the pull-request run. The macOS qualification legs assert the operating-system major version, native architecture, and stock shell versions, and record the measured environment.
+
 ## [0.3.0] - 2026-12-22
 
 ### Action required

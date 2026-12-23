@@ -2,8 +2,9 @@
 name: Qualification
 on:
   pull_request:
+  merge_group:
   push:
-    branches: ['**']
+    branches: [main]
     tags-ignore: ['v*']
   workflow_dispatch:
   workflow_call:
@@ -45,9 +46,58 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        include:
+          - runner: macos-15
+            expected_macos_major: '15'
+            expected_uname_arch: arm64
+            expected_runner_arch: ARM64
+          - runner: macos-15-intel
+            expected_macos_major: '15'
+            expected_uname_arch: x86_64
+            expected_runner_arch: X64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     steps:
+      - name: Assert macOS environment identity
+        if: runner.os == 'macOS'
+        env:
+          EXPECTED_MACOS_MAJOR: ${{ matrix.expected_macos_major }}
+          EXPECTED_UNAME_ARCH: ${{ matrix.expected_uname_arch }}
+          EXPECTED_RUNNER_ARCH: ${{ matrix.expected_runner_arch }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          fail() { echo "::error::$1 (expected: $2, actual: $3)"; exit 1; }
+          product_version="$(sw_vers -productVersion)"
+          major="${product_version%%.*}"
+          [ "$major" = "$EXPECTED_MACOS_MAJOR" ] || fail 'macOS major version' "$EXPECTED_MACOS_MAJOR" "$product_version"
+          uname_arch="$(uname -m)"
+          [ "$uname_arch" = "$EXPECTED_UNAME_ARCH" ] || fail 'uname architecture' "$EXPECTED_UNAME_ARCH" "$uname_arch"
+          [ "$RUNNER_ARCH" = "$EXPECTED_RUNNER_ARCH" ] || fail 'runner architecture' "$EXPECTED_RUNNER_ARCH" "$RUNNER_ARCH"
+          translated="$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)"
+          if [ "$EXPECTED_UNAME_ARCH" = arm64 ]; then
+            [ "$translated" = 0 ] || fail 'Rosetta translation' 0 "$translated"
+          fi
+          bash_version="$(/bin/bash --version | head -n 1)"
+          case "$bash_version" in
+            'GNU bash, version 3.2.'*) ;;
+            *) fail 'stock /bin/bash version' 'GNU bash, version 3.2.*' "$bash_version" ;;
+          esac
+          sh_version="$(/bin/sh -c 'printf %s "$BASH_VERSION"')"
+          case "$sh_version" in
+            3.2.*) ;;
+            *) fail 'stock /bin/sh version' '3.2.*' "$sh_version" ;;
+          esac
+          {
+            echo '### macOS environment identity'
+            echo
+            echo "| Fact | Value |"
+            echo "|---|---|"
+            echo "| Runner label | $RUNNER_LABEL |"
+            echo "| macOS | $product_version (build $(sw_vers -buildVersion)) |"
+            echo "| Architecture | $uname_arch (runner: $RUNNER_ARCH, translated: $translated) |"
+            echo "| /bin/bash | $bash_version |"
+            echo "| /bin/sh | Bash $sh_version in POSIX mode |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

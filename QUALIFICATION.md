@@ -12,7 +12,7 @@ Use the **Required qualification** run for the candidate commit to check hosted 
 
 | Check | Purpose |
 |---|---|
-| [Qualification](.github/workflows/qualify.yml) | Runs on pull requests, branch pushes, pushes of tags outside the `v*` filter, and manual dispatch. The pinned workflow linter checks GitHub Actions syntax and job references. Native and container jobs exercise the installer behavior. A newer run for the same pull request cancels the superseded run. |
+| [Qualification](.github/workflows/qualify.yml) | Runs on pull requests (including drafts), merge groups, pushes to `main`, pushes of tags outside the `v*` filter, and manual dispatch. Branches without an open pull request do not run it automatically; open a draft pull request or dispatch manually. The macOS legs assert the operating-system major version, native architecture, absence of Rosetta translation on Apple Silicon, and stock `/bin/sh` and `/bin/bash` versions before qualifying, and record the measured environment in the job summary. The pinned workflow linter checks GitHub Actions syntax and job references. Native and container jobs exercise the installer behavior. A newer run for the same pull request cancels the superseded run. |
 | [Release qualification](.github/workflows/release-qualification.yml) | Runs when a `v*` tag is pushed or manually selected. It checks the tag and either runs Qualification on that exact source commit or verifies bundles from an eligible prior run. The tests use synthetic product releases. |
 | [Dependabot](.github/dependabot.yml) | Opens grouped weekly updates for GitHub Actions pins. Python and the native test tool pins are maintained separately. |
 

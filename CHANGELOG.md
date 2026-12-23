@@ -31,7 +31,7 @@
 
 ### Contributors
 
-- Qualification trigger deduplication, macOS environment assertions, and re-run guidance after macOS capacity shedding were ported from `main` into the redesign.
+- Ported Qualification trigger deduplication and macOS environment assertions from `main`.
 
 - Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.
 - The owner adopted the engine and publisher commands and the GitHub Action on 2026-12-22.

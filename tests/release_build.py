@@ -19,6 +19,7 @@ from tests.release_qualification import stable_version
 _FORMAT = "tectrun-engine-digests-1"
 _FAULT_MARKER = b"TECTRUN_FAULT"
 _BUILD_PATH_COUNT = 2  # Canonical checkout and compile paths.
+_LEAF_PARTS = 3  # Prefix, replica and attempt in an artifact leaf name.
 
 
 class Target(TypedDict, closed=True):
@@ -140,7 +141,7 @@ def _candidates(kind: Kind, attempt: int, downloaded: Path) -> dict[tuple[str, i
     for item in sorted(downloaded.iterdir()):
         parts = item.name.rsplit("-", 2)
         parsed = None
-        if len(parts) == 3:
+        if len(parts) == _LEAF_PARTS:
             prefix, replica, leaf_attempt = parts
             if (
                 prefix.startswith(f"repro-{kind}-")
@@ -196,7 +197,9 @@ def compare(kind: Kind, version: str, attempt: int, downloaded: Path, assets: Pa
             elif leaf_digest != digest:
                 msg = f"Independent builds differ for {name}."
                 raise ValueError(msg)
-        assert digest is not None
+        if digest is None:
+            msg = f"No independent builds found for {name}."
+            raise ValueError(msg)
         staged = grouped[(target["triple"], 1)][-1]
         _reject_fault_support(staged / name)
         shutil.copyfile(staged / name, assets / name)

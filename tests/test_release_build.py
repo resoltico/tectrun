@@ -218,4 +218,3 @@ class ReleaseBuildTests(unittest.TestCase):
             (raw / "repro-engine-assets-3").mkdir()
             with self.assertRaisesRegex(ValueError, "Unexpected artifact directory"):
                 compare("engine", _VERSION, 3, raw, output)
-

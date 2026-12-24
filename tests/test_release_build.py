@@ -85,7 +85,7 @@ class ReleaseBuildTests(unittest.TestCase):
             output.mkdir()
             _builds(raw, "engine", "tectrun-engine")
             shutil.rmtree(raw / "repro-engine-aarch64-apple-darwin-2-1")
-            with self.assertRaisesRegex(ValueError, "Missing.*aarch64-apple-darwin-2-1"):
+            with self.assertRaisesRegex(ValueError, r"Missing \[\(\'aarch64-apple-darwin\', 2\)\]"):
                 compare("engine", _VERSION, 1, raw, output)
 
     def test_immutable_setting_refuses_false_or_unavailable(self) -> None:

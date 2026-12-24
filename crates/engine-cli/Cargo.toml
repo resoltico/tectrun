@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[package]
+name = "tectrun-engine"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+fault-injection = ["tectrun-os/fault-injection"]
+mutant-skip-path-rollback = ["tectrun-core/mutant-skip-path-rollback"]
+
+[dependencies]
+tectrun-core = { path = "../core" }
+tectrun-os = { path = "../os" }
+tectrun-plan = { path = "../plan" }
+tectrun-record = { path = "../record" }
+
+[dev-dependencies]
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+tar = { version = "=0.4.47", default-features = false }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

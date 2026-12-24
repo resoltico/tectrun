@@ -1,0 +1,10 @@
+{
+  "packages": [
+    {"name":"tectrun","dependencies":[]},
+    {"name":"tectrun-core","dependencies":[{"name":"tectrun-os","kind":null}]},
+    {"name":"tectrun-engine","dependencies":[]},
+    {"name":"tectrun-os","dependencies":[]},
+    {"name":"tectrun-plan","dependencies":[]},
+    {"name":"tectrun-record","dependencies":[]}
+  ]
+}

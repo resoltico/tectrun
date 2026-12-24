@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[workspace]
+
+[package]
+name = "denied-crate"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+path = "fixture.rs"
+
+[dependencies]
+openssl-sys = "=0.9.119"

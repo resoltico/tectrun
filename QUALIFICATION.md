@@ -1,230 +1,209 @@
-# Qualification
-
-Run from the Tectrun checkout root with Git and the CPython release in [.python-version](.python-version). Artifact checks through the build and verify commands require committed generator inputs. The builder and tests share the same interpreter. The generated artifacts run with the platform’s native tools.
+# Qualification and Tectrun releases
 
 ## Qualification targets and evidence
 
-The workflow configures macOS on Intel and ARM64, Linux on x86-64 and ARM64, and Windows on x86-64 and ARM64. The Windows matrix includes Windows PowerShell 5.1 and the pinned PowerShell 7 LTS and STS editions. A configured job describes the scope to test. Record evidence against the exact source revision and generated bundle that the check exercises.
+The [qualification workflow](.github/workflows/qualify.yml) requires lint and Rust checks, native lifecycle and model runs, launcher cases, and independent release builds. The [test inventory](tests/inventory.toml) names the Python cases expected in each lane. The runner compares discovered IDs with that inventory and checks required completion. A missing, extra, skipped or early-returning required case fails qualification.
 
-Use the **Required qualification** run for the candidate commit to check hosted coverage. Record operating-system architecture and engine separately for Windows, since the installer selects payloads by operating-system architecture. Keep service-session tests, standard-user tests, and signed-in language and clipboard checks distinct. Record each tested revision if suite and follow-up runs use different inputs. Report manual console, locale and clipboard checks and fluent review alongside the automated results.
+| Lane | Configured environments and coverage |
+| --- | --- |
+| Rust and portable tests | Ubuntu 24.04. Zero-retry Rust tests, Python inventory checks, ShellCheck-enabled actionlint, Clippy, cargo-deny, and rejecting fixtures for the build and policy gates. |
+| macOS | `macos-15`, `macos-15-intel` and `macos-26`. Each macOS leg first asserts its environment identity: the pinned macOS major version (15 on the floor legs, 26 on the current leg), native architecture, no Rosetta translation on Apple Silicon, and stock `/bin/sh` and `/bin/bash` 3.2; the identity is recorded in the job summary. Native engine and adapter tests, sh startup and launcher cases, lifecycle model, case-sensitive APFS, and ARM64 launcher selection under Rosetta. |
+| Linux | Ubuntu 24.04 x64 and ARM64, with matching native Alpine runs. Static musl build, glibc and musl target selection, sh launch in Bash POSIX mode, dash, mksh and BusyBox ash, lifecycle and model, and dedicated filesystem lanes. |
+| Windows | `windows-2025` x64 and `windows-11-arm` ARM64. Native engine and model, standard-user ACLs, long paths, cancellation, console code pages and disposable registry state. Launcher lanes cover Windows PowerShell 5.1 and the pinned PowerShell 7 LTS and STS versions, including x64 PowerShell on ARM64. |
+| Reproducibility | Two independent copies per native architecture on macOS, Linux and Windows. All six engine pairs must match before building the six publisher pairs. |
+| Nightly | Fixed model seeds distributed across the configured architecture shards, with interleaved faults. A Linux job runs cargo-mutants over core tests. |
 
-## GitHub checks
+Use the [Linux workflow](.github/workflows/qualify-linux.yml), [Windows workflow](.github/workflows/qualify-windows.yml), and [reproduction workflow](.github/workflows/reproduce.yml) for the current jobs and runner inputs. Docker stages and image digests are pinned in the [qualification Dockerfile](.github/qualification/Dockerfile). Rust tools, PowerShell versions, PSScriptAnalyzer, actionlint, ShellCheck and shfmt are pinned in the [toolchain inventory](tests/toolchains.json).
 
-| Check | Purpose |
-|---|---|
-| [Qualification](.github/workflows/qualify.yml) | Runs on pull requests (including drafts), merge groups, pushes to `main`, pushes of tags outside the `v*` filter, and manual dispatch. Branches without an open pull request do not run it automatically; open a draft pull request or dispatch manually. The macOS legs assert the operating-system major version, native architecture, absence of Rosetta translation on Apple Silicon, and stock `/bin/sh` and `/bin/bash` versions before qualifying, and record the measured environment in the job summary. The pinned workflow linter checks GitHub Actions syntax and job references. Native and container jobs exercise the installer behavior. A newer run for the same pull request cancels the superseded run. |
-| [Release qualification](.github/workflows/release-qualification.yml) | Runs when a `v*` tag is pushed or manually selected. It checks the tag and either runs Qualification on that exact source commit or verifies bundles from an eligible prior run. The tests use synthetic product releases. |
-| [Dependabot](.github/dependabot.yml) | Opens grouped weekly updates for GitHub Actions pins. Python and the native test tool pins are maintained separately. |
+### Local evidence
 
-Use **Required qualification** as the pull-request status check when configuring branch protection. It succeeds only when workflow lint, POSIX, Linux userlands, and Windows all report success. If a macOS job is cancelled without a runner being assigned (hosted capacity shedding), re-run the failed jobs; that is an infrastructure outcome, not qualification evidence either way.
+| Environment | Exercised |
+| --- | --- |
+| macOS 27.3 ARM64 | Native Rust and publisher tests, 33 end-to-end cases on both default and disposable case-sensitive APFS, and 22 launcher cases with native sh and again under Rosetta. The case-sensitive image held distinct `Case` and `case` names. An earlier model run covered 501 operation sequences with 4,008 actions and 208 before/after journal abort cases. Normal rollback passed and the rollback mutant produced the expected PATH divergence. The managed and fresh process-kill cases passed. |
+| Native Linux ARM64 containers | Alpine and Debian 12 each passed 23 end-to-end cases. A focused Debian 13 run passed three cases. Alpine also passed the full journal fault sweep and a scoped seeded run. Linux filesystem tests exercised noexec, Latin-1 paths, a read-only mount and ENOSPC. The five pinned stock images ran offline on ARM64. |
+| Linux x64 emulated on ARM64 | The pinned musl build and all five offline stock smokes passed. Alpine passed 22 of 23 end-to-end cases. The long-path case failed when emulated `/proc/self/exe` returned a truncated path with embedded NULs, reproduced with a standalone Rust program. The native Alpine x64 job passed the long-path case. |
+| macOS HTTPS and proxy | Real curl 8.14.1 exercised loopback TLS with a test-only trust bundle, HTTPS redirects, CONNECT and `NO_PROXY`. Controls rejected proxy and server errors, untrusted certificates, HTTP downgrade, redirect loops, and altered or truncated responses. A refused HTTPS update preserved the installed bytes. In a separate normal Safari download, the saved launcher kept its Safari-origin quarantine attribute through a local-mirror installation and offline uninstall. |
+| LazyFS on Linux ARM64 | The pinned build ran in Debian with an actual FUSE mount. The journal control lost unsynced data and preserved a synced frame. The guarded no-replace rename refused a vacant destination with `EINVAL`. |
+| Windows 11 ARM64 UTM | Native Windows PowerShell 5.1 installed from a saved launcher. A plan-based update with a live payload and an offline uninstall from the installed engine both returned 0 and cleared their transaction. Offline uninstall also completed when a parent ACL denied sibling creation. The system curl proxy-refusal test preserved the installed release. Native sharing-lock controls verified bounded retry. Six standard-user cases, including console code pages 932 and 936, passed. A separate supervisor cancellation test released the held file, stopped its worker tree, and removed the disposable account. Closed stdout after a committed installation returned status 3 if launcher cleanup also failed. An active Defender scan of local ARM64 test binaries found no threats and preserved their bytes. |
+| macOS ARM64 reproducibility | Two clean engine builds of `ebb5598` at identical logical checkout and output paths produced identical ad-hoc-signed binaries. SHA-256 `a65a942dcf9b3245fc5827cbc0f4b0aad55ebbbeb459f3d29c80221ad4c94858`. Relocated builds differed in the Mach-O UUID and signature. |
 
-When changing CPython, update both [`.python-version`](.python-version) and the tag and digest of the Alpine Python image in [Qualification](.github/workflows/qualify.yml).
+### Hosted evidence
 
-## Qualify and publish a Tectrun source tag
+The hosted job logs identify the tested revision and platform. macOS 15 on both architectures, both native Alpine and Ubuntu architectures, and the Linux storage-loss suite passed on `49ce105`. The storage job exercised 208 LazyFS cache-loss cuts, 208 ext4 storage cuts, and the device-renumbering and substitution controls. [Hosted qualification](https://github.com/resoltico/tectrun/actions/runs/51050366893)
 
-Release qualification checks a stable tag matching [`VERSION`](VERSION) on the default branch’s history. The tagged commit must contain both workflow files and a `CHANGELOG.md` section headed `## [X.Y.Z] - YYYY-MM-DD` with at least one release-note bullet outside a code fence. See the [product integration guide](RELEASE.md) for a downstream product’s release.
+Windows x64 and ARM64 passed the native Rust tests, all 26 end-to-end cases, and the 501-sequence model on `034a1e0`. After correcting the console and cleanup fixtures, both hosts passed the six disposable-user cases and abrupt supervisor cancellation on `e856c09`. All seven PowerShell BOOT configurations passed on `0b70ebb`. [Windows runtime baseline](https://github.com/resoltico/tectrun/actions/runs/51046382546) · [Corrected Windows fixtures](https://github.com/resoltico/tectrun/actions/runs/51059235909) · [PowerShell matrix](https://github.com/resoltico/tectrun/actions/runs/51053837633)
 
-1. Prepare `VERSION` and the dated changelog section on the default branch. Tag the reviewed commit with `vX.Y.Z` and push that tag. The tag push starts fresh release qualification.
-2. In the **Release qualification** run for the tag, confirm that **Verify the tagged Tectrun source** and **qualification / Required qualification** passed. Keep the run URL with the release.
-3. Publish a GitHub Release from the existing tag using the matching changelog section as its release notes. The workflow retains synthetic qualification bundles in Actions. The source release uses GitHub’s source archives.
+Record exact completion of the full hosted gate and reproducibility on the candidate commit. Positive Windows HTTPS installation and update against a trusted downstream fixture, enforced Windows application control, Defender-induced contention, macOS 15 browser provenance, the full nightly suites, and actual publication need their own evidence.
 
-With GitHub CLI, set `TECTRUN_SOURCE_TAG` to the qualified tag and `TECTRUN_RELEASE_NOTES` to a file containing that tag’s notes. Then publish from the checkout. The command requires the tag to already exist on the remote. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
+## Set up a clean checkout
 
-~~~sh
-gh release create "${TECTRUN_SOURCE_TAG:?Set the qualified source tag}" \
-  --verify-tag --title "Tectrun $TECTRUN_SOURCE_TAG" \
-  --notes-file "${TECTRUN_RELEASE_NOTES:?Set the release notes file}"
-~~~
+Start from a clean Git checkout. Install Rust through rustup. The [Rust toolchain file](rust-toolchain.toml) pins the compiler, components and cross-target libraries. Use the exact CPython patch version in [.python-version](.python-version) for the harness and reference model.
 
-### Dispatch fresh qualification for an existing tag
+```sh
+rustc --version
+python --version
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install --require-hashes -r tests/requirements-dev.txt
+cargo build --locked --workspace
+cargo test --locked --workspace
+```
 
-Use this route if the tag has no usable fresh release qualification run. Use a checkout whose default branch contains the release-qualification workflow. [GitHub workflow dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+On Windows, run `.\.venv\Scripts\Activate.ps1` in PowerShell instead of the POSIX activation command. The only Python packages for lint and type checking are in the hash-pinned [development requirements](tests/requirements-dev.txt). Use the pinned binaries or the [tool fetcher](tests/tools.py) for external lint tools. For example, `python -m tests.tools target/qualification-tools --actionlint` installs the workflow lint tools for the current host.
 
-~~~sh
-gh workflow run release-qualification.yml --ref "${TECTRUN_SOURCE_TAG:?Set the Tectrun source tag}"
-~~~
+Run the inventoried portable Python checks and the source checks from the checkout root.
 
-Review **Required qualification** in the resulting run.
+```sh
+python -m tests.engine_qualification --lane portable
+python -m tests.qualification_checks --all
+ruff check .
+ty check --python-version 3.15 --error all
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets
+```
 
-### Reuse bundles from a qualified run
+The hosted gate uses the pinned `cargo-nextest` from `tests/toolchains.json` with `cargo nextest run --locked --workspace --retries 0 --no-tests fail`. It runs actionlint with ShellCheck enabled. It also checks the no-std core and I/O boundaries, dependency policy, fault-feature exclusion, launcher syntax and size, pin consistency, assertion inventory and changelog rules with rejecting fixtures. [Qualification gates](tests/gates) · [Required qualification job](.github/workflows/qualify.yml)
 
-A fresh release qualification retains the Windows and Unix fixture bundles from its Ubuntu x86-64 job as a GitHub Actions artifact. These bundles support qualification and are separate from product release assets.
+### Native interpreter and test discovery
 
-To reuse the bundles, set `QUALIFIED_RUN_ID` to the numeric run ID from a successful fresh **Release qualification** run for the same source tag.
+Use `python -m tests.engine_qualification --lane NAME` to select the platform's inventoried suite. `portable` runs harness and policy checks. `e2e`, `model`, `model-nightly`, `model-filesystems`, `boot-sh`, `boot-sh-noexec`, `boot-powershell` and `windows-standard` select native or specialized prerequisites. The runner enforces the pinned CPython patch version before discovery. Ambient `unittest` discovery has no lane context and can collect cases whose platform, mounts or binary fixtures are unavailable. Use an explicit unittest ID for a focused experiment and the inventoried runner for a qualification result. [Lane definitions](tests/engine_qualification.py) · [Inventory](tests/inventory.toml)
 
-~~~sh
-gh workflow run release-qualification.yml --ref "${TECTRUN_SOURCE_TAG:?Set the Tectrun source tag}" \
-  -f qualified_run_id="${QUALIFIED_RUN_ID:?Set the successful qualification run ID}"
-~~~
+### macOS and native Unix
 
-Review **Reuse qualified bundles** in the resulting run. It requires the same source commit and repository, a successful **Required qualification** job in the selected run’s latest attempt, and that attempt’s unexpired artifact. It downloads by artifact ID, checks the download digest, and verifies both bundles against the tagged checkout. If the artifact is missing or expired, dispatch without a run ID to qualify fresh bundles.
+On macOS, build the test publisher and both normal and fault-enabled engines into a disposable output directory. Apply this same recipe to native Unix developer checks. Use the pinned musl build below for Linux release qualification.
 
-## Local setup
+```sh
+export TECTRUN_TEST_BIN_DIR="$PWD/target/qualification-bin"
+export TECTRUN_TEST_FAULT_ENGINE="$TECTRUN_TEST_BIN_DIR/tectrun-engine-fault"
+sh .github/qualification/build-test-engines.sh "$TECTRUN_TEST_BIN_DIR"
+python -m tests.engine_qualification --lane e2e
+TECTRUN_TEST_BOOT_SH=sh python -m tests.engine_qualification --lane boot-sh
+python -m tests.engine_qualification --lane model
+```
 
-Install Ruff into a virtual environment using the pinned interpreter. On macOS or Linux, start a dedicated `sh -e` session in the checkout and run the setup and platform commands in that same session. An unexpected command failure ends the run. On Windows, use the same PowerShell session for setup and qualification.
-
-~~~sh
-qualification_env=$(mktemp -d)
-python3 -m venv "$qualification_env"
-. "$qualification_env/bin/activate"
-python -m tests.qualify --install-ruff
-python -m tests.qualify
-~~~
-
-~~~powershell
-$ErrorActionPreference = 'Stop'
-$qualificationEnv = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
-$qualificationBasePython = (Get-Command python -CommandType Application -TotalCount 1).Source
-& $qualificationBasePython -m venv $qualificationEnv
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$python = Join-Path $qualificationEnv 'Scripts\python.exe'
-$env:PATH = (Split-Path $python) + ';' + $env:PATH
-& $python -m tests.qualify --install-ruff
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-& $python -m tests.qualify
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-~~~
-
-`tests.qualify` is the qualification entry point. Its default lane runs Ruff checks and formatting over project `.py`, `.pyi` and `.pyw` files, checks negative lint controls, and requires a complete nonempty portable suite. Ruff does not need a writable checkout or cache. Set `PYTHONDONTWRITEBYTECODE=1` if you also want Python to avoid attempting bytecode-cache writes. `python -m unittest discover` runs the portable tests without the lint gate. Select a native lane explicitly with `--posix SHELL` or `--windows POWERSHELL --disposable-registry`.
-
-Ruff’s pin, `py315` target, `ALL` rule selection and exceptions live in [pyproject.toml](pyproject.toml). The gate rejects nested Ruff configuration and inline lint and formatting bypasses in the files it checks. ShellCheck checks the generated scripts and both shell harnesses. shfmt checks the POSIX fragments and both shell harnesses. PowerShell compatibility checks and the console-output exception are in [PSScriptAnalyzerSettings.psd1](tests/PSScriptAnalyzerSettings.psd1). The [remaining tool pins](tests/toolchains.json) cover ShellCheck, shfmt, PSScriptAnalyzer, Pester and both PowerShell 7 test engines.
-
-ShellCheck is GPL-3.0. PowerShell, Ruff and PSScriptAnalyzer use the MIT license. CPython uses the PSF terms. shfmt is BSD-3-Clause and Pester is Apache-2.0. Tectrun obtains these tools separately. [shfmt license](https://github.com/mvdan/sh/blob/master/LICENSE) · [Pester license](https://github.com/pester/Pester/blob/main/LICENSE)
-
-## macOS and Linux
-
-Run the reference checks from the checkout using the environment set up above. This recipe requires `/bin/bash` and, on Linux, `/bin/dash`. The native suite uses `/bin/sh` for its fixture scripts and searches its fixture directory, `/usr/bin`, and `/bin` for commands. The [POSIX runtime tools](RELEASE.md#posix-runtime-requirements), including `setsid` on Linux, must be available in those system directories. On other Linux environments with that tool layout, use `python -m tests.qualify --posix SHELL` with the full path to an installed POSIX shell. The dedicated container lanes below cover stock Alpine and Fedora.
-
-~~~sh
-work=$(mktemp -d)
-revision=$(git rev-parse HEAD)
-python -m tests.tools "$work/tools"
-for profile in minimal-unix versioned-rooted; do
-  output="$work/$profile"
-  python -m tectrun build --profile "examples/$profile.toml" \
-    --tag v1.2.3 --product-revision "$revision" --output "$output"
-  python -m tectrun verify --profile "examples/$profile.toml" \
-    --tag v1.2.3 --product-revision "$revision" --output "$output"
-  "$work/tools/shellcheck" --shell=sh "$output"/*.sh
-  python -m tests.quick_body "$output/quick-install.sh" > "$work/quick-body.sh"
-  "$work/tools/shellcheck" --shell=sh "$work/quick-body.sh"
-  for script in "$output"/*.sh; do /bin/sh -n "$script"; done
-done
-"$work/tools/shellcheck" --shell=bash tests/posix-lane.sh
-"$work/tools/shellcheck" --shell=sh tests/linux-userland.sh
-"$work/tools/shfmt" -ln posix -i 4 -ci -d posix/
-"$work/tools/shfmt" -ln bash -i 4 -ci -d tests/posix-lane.sh
-"$work/tools/shfmt" -ln posix -i 4 -ci -d tests/linux-userland.sh
-test_shell=/bin/sh
-if [ "$(uname -s)" = Linux ]; then test_shell=/bin/dash; fi
-export TECTRUN_TEST_REVISION="$revision"
-/bin/bash tests/posix-lane.sh "$test_shell" python
-/bin/bash tests/posix-lane.sh /bin/bash python
-if /bin/bash tests/posix-lane.sh /bin/bash /usr/bin/true; then
-  printf '%s\n' 'The harness accepted a premature successful exit.' >&2
-  false
-fi
-~~~
-
-The Bash harness requires a completion marker. The final control must reject an interpreter that exits zero without running the corpus. Tests build and verify manifest-bound bundles in a temporary directory, isolate HOME and inject controlled public transfer outcomes through fixture curl.
-
-On WSL, use an ext4 workspace and output directory, such as a work directory under the Linux home directory. For a shared-checkout control, check the same clean Windows worktree from Windows Git and WSL Git. Test unsupported atomic publication separately on the Windows mount and check that no output or staging directory remains.
-
-On systems with an affected uutils `mkdir`, point `TECTRUN_TEST_MKDIR` at the absolute executable path of a conforming provider for the native corpus. The suite supplies it as `mkdir` in each fixture PATH. Test refusal with the stock provider separately. [POSIX runtime requirements](RELEASE.md#posix-runtime-requirements)
+The [bootstrap driver](tests/bootstrap/driver.py) accepts `TECTRUN_TEST_BOOT_SH=sh`, `bash`, `dash`, `mksh` or `busybox`. It runs Bash in POSIX mode and uses `ash` with BusyBox. `TECTRUN_TEST_BOOT_SHELL` can name a different executable for the selected shell, including an `arch -x86_64` wrapper for Rosetta. A `TECTRUN_TEST_BOOT_SPY` binary can be supplied for the native argument tests. `TECTRUN_TEST_FS_ROOT` places fixture workspaces on the selected filesystem. [macOS CI commands](.github/workflows/qualify.yml)
 
 ### Linux distribution coverage
 
-| Environment | Scope |
-|---|---|
-| Ubuntu 24.04, x86-64 and ARM64 | Full POSIX corpus under dash and Bash. |
-| Alpine, ARM64 | Stock BusyBox userland smoke and full POSIX corpus in the pinned CPython image for Alpine. |
-| Fedora, ARM64 | Stock-image refusal for missing `cmp`, followed by install, update, PATH restoration and offline uninstall with the runtime prerequisite provided. |
+The Linux workflow exercises Ubuntu glibc and Alpine musl on both architectures. The stock checks run network-disabled against pinned Alpine, Alpine with gcompat, Void musl, Fedora, Debian, Ubuntu and Amazon Linux images. A Nix-style chroot checks target selection when the shell's loader lives under `/nix/store` and there is no `/lib` or `/lib64`. The static binary gate checks ELF program headers and dynamic tags, and it rejects a dynamically linked control. Product executables still require their own platform rehearsal on the oldest supported userspace. [Linux CI](.github/workflows/qualify-linux.yml) · [Product rehearsal](RELEASE.md#rehearse-the-packaged-executable)
 
-The [Linux userland workflow](.github/workflows/qualify.yml) pins the container images. It builds and verifies the fixture bundles on the host. The unprivileged userland smoke runs without a network or a Python test setup inside the stock image. After each install or update, a fresh shell sources the fixture startup file and checks that PATH selects the installed command. The Fedora refusal must report the missing command and leave the install directory absent. Both the refusal and the full lifecycle verify the original startup file byte for byte using its digest. The Alpine controls suppress PATH setup on the first install or append a NUL after uninstall. Neither can emit a completion marker. The scenarios cover the container userspace and synthetic releases. Qualify the exact downstream executable and any host policy relevant to that product separately. See [Linux compatibility](RELEASE.md#linux-compatibility).
+Ubuntu runs the Bash POSIX and dash launcher cases with the runner's installed shells. The pinned Alpine qualification image runs mksh and BusyBox ash with its own verified probes and loopback curl. These shell cases run on both native architectures.
 
-## Windows
+To build the pinned native Linux test tools and run the Alpine harness on the host's Linux architecture, use Docker and run this from the checkout root. The `true` build option also produces the LazyFS test executable.
 
-Run the native suite only in a disposable Windows account or VM. The suite edits that account’s user PATH and restores the original raw value. Give overlapping full suites independent disposable Windows identities. The fixture verifies the selected PowerShell host uses the private scratch root before executing Quick Install, including early refusals. For SYSTEM hosts it restricts that directory to SYSTEM and Administrators and sets the process-scoped SystemTemp alongside TEMP and TMP. Use a short writable test root to keep ordinary paths separate from overlong component and aggregate path cases. The .NET Framework command-line C# compiler builds the fixture executables.
+```sh
+out=$(mktemp -d)
+rust_version=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+docker build --target rust -t tectrun-qualification-rust -f .github/qualification/Dockerfile .
+docker run --rm \\
+    -v "$PWD:/source:ro" -v "$out:/out" -w /source \\
+    -e "RUSTUP_TOOLCHAIN=$rust_version" tectrun-qualification-rust \\
+    sh .github/qualification/linux-build.sh /out true
+sh .github/qualification/check-static-linux.sh \\
+    "$out/tectrun" "$out/tectrun-engine" "$out/tectrun-engine-fault" "$out/argv-spy"
+docker build --target python -t tectrun-qualification-python -f .github/qualification/Dockerfile .
+docker run --rm --network none \\
+    -v "$PWD:/source:ro" -v "$out:/artifacts:ro" -w /source \\
+    -e PYTHONDONTWRITEBYTECODE=1 -e TECTRUN_TEST_BIN_DIR=/artifacts \\
+    -e TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault \\
+    tectrun-qualification-python sh -ec '
+        python -m tests.engine_qualification --lane e2e
+        python -m tests.engine_qualification --lane model
+    '
+```
 
-The Windows matrix uses inbox Windows PowerShell 5.1 and the PowerShell 7 LTS and STS ZIP releases in [the toolchain pins](tests/toolchains.json). The static analyzer checks syntax and command compatibility. The native Core lanes cover the ZIP distributions.
+On a native Linux qualification runner, [the special-filesystem helper](.github/qualification/linux-filesystems.sh) creates dedicated mounts and runs the read-only, ENOSPC and noexec cases against native fixture binaries. It needs mount privileges and cleans up the mounts on exit. For individually prepared mounts, use `TECTRUN_TEST_FULL_FS_ROOT` and `TECTRUN_TEST_READONLY_FS_ROOT` with `--lane model-filesystems`, and `TECTRUN_TEST_BOOT_NOEXEC_DIR` with `--lane boot-sh-noexec`. The full-disk test requires a writable disposable mount no larger than 128 MiB. The read-only test requires an empty, already read-only mount.
 
-The analyzer invocation uses CI’s process-scoped policy for the reviewed qualification script in a disposable environment. Follow your organization’s execution policy. If the test directory would be too long, set `$work` to a short location before creating it. If you plan to use the standard-user launcher, choose a location its account can read and traverse for the engine binaries. [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+### Windows
 
-~~~powershell
-$work = Join-Path ([IO.Path]::GetTempPath()) ('trq-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$null = New-Item -ItemType Directory -Path $work
-$tools = Join-Path $work 'tools'
-$fixture = Join-Path $work 'fixture'
-$native = Join-Path $work 'native'
-$null = New-Item -ItemType Directory -Path $native
-python -m tests.tools $tools
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$revision = git rev-parse HEAD
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-python -m tectrun build --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $revision --output $fixture
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-python -m tectrun verify --profile examples/versioned-rooted.toml --tag v1.2.3 --product-revision $revision --output $fixture
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$env:TECTRUN_TEST_MODULES = Join-Path $tools 'modules'
-Remove-Item -LiteralPath Env:\PSModulePath -ErrorAction SilentlyContinue
-$desktop = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$pins = Get-Content -LiteralPath tests/toolchains.json -Raw | ConvertFrom-Json
-$editions = @($desktop) + @(
-  foreach ($pin in $pins.powershell.PSObject.Properties.Value) {
-    Join-Path $tools "powershell\$($pin.version)\pwsh.exe"
-  }
-)
-foreach ($edition in $editions) {
-  & $edition -NoProfile -ExecutionPolicy Bypass -File .\tests\powershell-check.ps1 -Bundle $fixture
-  if ($LASTEXITCODE) { exit $LASTEXITCODE }
-  python -m tests.qualify --windows $edition --temp $native --source $revision --disposable-registry
-  if ($LASTEXITCODE) { exit $LASTEXITCODE }
-}
-~~~
+The [Windows workflow](.github/workflows/qualify-windows.yml) runs `tests/windows-qualification.ps1` on isolated GitHub-hosted runners. It checks CPython and native process architecture, builds the target binaries, and selects either native, boot or nightly cases. Its native lane authorizes registry edits in the disposable account with `TECTRUN_TEST_DISPOSABLE_REGISTRY=1`. The standard-user and cancellation helpers receive `-DisposableVm`, the exact source revision and the tested binaries.
 
-Run the standard-user cases in addition to the full native suite. They cover ACL denial, long-path behavior, interrupted uninstall and failed rollback. When signed in under a disposable standard account, run each `tests.qualify --windows` command again with `--standard-user` to select this subset. To launch a separate standard account from an elevated process in a disposable VM, use the command below. The base CPython executable and all PowerShell executables must be readable and executable by the separate account. The worker checks the disposable account’s identity and access to its user registry and must return a completion record. The SYSTEM launcher loads the account’s profile before starting the worker.
+```powershell
+.\tests\windows-qualification.ps1 -Lane native -Target x86_64-pc-windows-msvc
+.\tests\windows-qualification.ps1 -Lane boot -Target aarch64-pc-windows-msvc -Edition sts -PowerShellArch x86_64
+```
 
-~~~powershell
-.\tests\windows-standard.ps1 -DisposableVm -Python $qualificationBasePython -Edition $editions -SourceRevision $revision
-~~~
+For explicit PowerShell launcher tests, `TECTRUN_TEST_BOOT_PS` names the PowerShell executable and `TECTRUN_TEST_BOOT_PS_MODE` selects `full` or `constrained`. `TECTRUN_TEST_MODULES` identifies the pinned analyzer module. The bundled static compatibility profiles cover Windows PowerShell 5.1 and PowerShell 7.0 x64. The runtime matrix covers the pinned modern editions, native ARM64 and x64 emulation separately. The saved unsigned-script AllSigned case expects policy refusal. [PowerShell launcher lane](tests/windows-qualification.ps1)
 
-The launcher gives each edition its own worker and a ten-minute default budget. On timeout it terminates the Windows job and waits for its descendants to exit before removing the disposable profile, account and workspace. The failed edition’s captured output accompanies the error. Use `-WorkerTimeoutSeconds` for a bounded timeout control in a disposable VM.
+The operational Windows PowerShell 5.1 constrained fixture models a host whose policy trusts the inbox Utility module. It imports the module from `$PSHOME` before setting ConstrainedLanguage, then runs the saved or evaluated launcher in that mode. It performs no hash before entering ConstrainedLanguage. PowerShell 7 runs the same cases without that import. Separate cold saved and evaluated cases leave the module unloaded and check provider availability in an independent process. They require a visible hashing refusal with no engine launch when the cold provider is unavailable. The production launcher imports the inbox module in its current language mode. These runs exercise simulated language constraints. Qualification under enforced WDAC or AppLocker remains separate. [PowerShell test driver](tests/bootstrap/driver.py) · [Microsoft App Control behavior](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-app-control-works)
 
-If the supervisor is stopped abruptly, Windows closes its job handle and terminates the worker and its job descendants. The PowerShell cleanup cannot run after an abrupt stop. The disposable account, its profile, and the `TectrunCheck-*` workspace under `ProgramData` may remain. Discard the VM after an interrupted qualification.
-
-Run the cancellation control in an elevated disposable Windows Sandbox. It stops its own supervisor and checks both fixture processes and the held file. Account and workspace presence are reported separately.
-
-~~~powershell
-.\tests\windows-standard-cancel.ps1 -DisposableVm -SourceRevision $revision
-~~~
-
-The full Windows suite exercises the saved installer with a BOM-bearing `Console.InputEncoding` and nonempty caller input. It verifies the first byte seen by the child and checks that the caller’s managed reader, encoding, and input are preserved on Desktop 5.1 and Core.
+The evaluation fixture uses a script block to model interactive Quick Install paste without inheriting the invocation metadata of its saved test wrapper. It supplies no caller arguments and observes the Quick Install flag and continued host execution. The saved launcher cases cover the full argument vector and the broken forwarding control.
 
 ## Installer localization
 
-The portable lane validates the source and eight translated catalogs, rejects bad source fingerprints and message parameters, and checks that the documented language inventory matches the generator. The native POSIX and Windows lanes use the independent [locale vectors](tests/language-vectors.json) to check rendered help and diagnostics. The Windows pipe cases decode stdout and stderr separately as UTF-8. English text assertions pin `TECTRUN_LANG=en`. The userland smoke runs localized help with an empty tool PATH and automatic selection without an installed libc locale.
+The catalog compiler checks keys, source fingerprints, declared parameter kinds, plural forms and forbidden control characters. The engine's [locale vectors](tests/language-vectors.json) cover precedence and fallback. Verify native Windows console and redirected UTF-8 output separately. On macOS, test system preferred languages alongside differing formatting preferences. With an opt-in pending catalog, look for the machine-translation label and check right-to-left text with a real Latin path. Review high-consequence output in context and have a fluent reviewer approve translations. [Catalog workflow](catalogs/README.md)
 
-For release evidence, build both existing example profiles twice from the same clean committed sources under different builder locales. Compare all five artifact bytes and verify both bundles. In a separate checkout, edit one catalog and check that build refuses dirty generator inputs. Record the four script sizes and qualify the complete Quick Install block with both a saved invocation and the documented paste route.
+## Model, faults and durability
 
-Use a disposable signed-in account or VM for native display-language and clipboard checks. Use a display language different from the formatting locale and start without `TECTRUN_LANG`. On macOS, set an unsupported preferred language ahead of a supported one and use a terminal whose `LANG` differs. On Windows, compare the account display language, `Get-UICulture` and `Get-Culture` on Desktop, LTS and STS. Record `Get-WinUILanguageOverride` on Desktop, where the signed-in display language can differ from the host UI culture. Check automatic selection in the wrapper and its child. Repeat with a manual override and continue into an offline uninstall using the original verified installer after a language change. Record the terminal and engine, and check console, PowerShell streams and redirected pipes separately. [PowerShell UI culture](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-uiculture) · [Windows display-language override](https://learn.microsoft.com/en-us/powershell/module/international/get-winuilanguageoverride)
+The [reference model](tests/model/reference.py) computes expected installation outcomes independently in Python. Its driver reads the executable, record files, legal files, saved engine, native PATH state and lock from outside the engine. A regular replay runs 500 deterministic seeds plus one fresh seed. Set `TECTRUN_MODEL_SEED` to replay the logged seed and `TECTRUN_MODEL_SEQUENCES` to limit a local qualification run. Set `TECTRUN_MODEL_NIGHTLY=1` for the 20,000 fixed seeds, with `TECTRUN_MODEL_SHARDS` and zero-based `TECTRUN_MODEL_SHARD` to partition them. The normal workflow supplies a separately built `TECTRUN_TEST_FAULT_ENGINE` to mix faults into the sequences and to run the exhaustive journal rows. [Model tests](tests/model/test_lifecycle.py)
 
-Check Arabic mixed-direction output with Latin paths, Japanese or Chinese widths, and long German messages in the native console. Copy and run the actual printed commands in a new fixture shell. Use a directory with spaces, apostrophes, and combining or CJK characters. Record exact arguments and terminal shaping behavior separately. Fluent reviewers should read the high-consequence messages in context, particularly unmanaged replacement, retained recovery files, PATH retention, receipt refusal, rollback and offline uninstall. Record who reviewed each locale and update the status with the [catalogs](tectrun/catalogs/README.md).
+The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=SEQ:after` for exact row boundaries. Native recovery tests abort the actual process, then observe whether it rolls back or finishes cleanup. The process-kill tests also interrupt a blocked version probe before activation. These cases prove the specified process behavior while the filesystem continues running. The release-binary gate rejects the fault string, using the feature build as a negative control. The separate PATH rollback mutant must produce the specific comparison failure, while the normal fault engine must pass the same scenario. [Fault-feature gate](tests/gates/fault-feature.sh) · [Mutation control](tests/model/mutation.py)
 
-## Acceptance evidence
+### LazyFS journal-data check and recovery matrix
 
-| Area | Enforced cases | Evidence limits |
-|---|---|---|
-| Profile | Exact types and names, bounded input, TOML 1.1, quote round trips and literal `#!` in installer help. | The pinned CPython parser defines the accepted grammar. |
-| Bundle | Fragment and encoding rejection, deterministic bytes, exact inventory, staging-write failure and concurrent output creation at publication. | The build filesystem must support atomic no-replace directory rename. |
-| Quick Install | Pinned selection, bad selectors, failed and partial transfers, invalid digests, public overrides, Windows child startup failure, retry retention, cleanup denial and console Ctrl+C. | Fixture transport. Check an actual exact-tag release separately. |
-| Payload | Version and asset checks, flat and rooted archives, duplicate and irregular members, and missing legal files. POSIX cases cover timeout and interruption of the version probe and its foreground helper, with preserved install state. The timeout case also verifies that an unrelated process in the caller’s group survives. | POSIX cleanup covers the probe’s process group. Record the test architecture and shell. |
-| Ownership | Shared paths, aliases, locks, moved records and unmanaged backups. Both native suites exercise unexpected receipt files, directories, links or reparse points, inert names or fallback, and separately resealed unsupported receipt formats. | The suites use synthetic records and verify that refused operations preserve the installation. Windows needs native file and registry tests. |
-| Product lifecycle | Fresh install, refused update, update, binary downgrade, shared-directory offline uninstall and reinstall with preserved external settings, separate app data and an unowned sibling. A packaged probe with correct version bytes and a write fails the same observation check as the conforming probe. | Only observed synthetic paths and activity. Publishers qualify the exact product bytes and any real service deployment. [Publisher rehearsal](RELEASE.md#rehearse-the-packaged-executable) |
-| Update | Live Windows process retirement, byte identity, second-update refusal, path casing and cleanup after the child exits. | Standard-user cases separately exercise overlong components, native aggregate path behavior and ACLs. |
-| Activation and uninstall | POSIX move failure, uninstall interruption and failed rollback. Windows receipt-move denial, termination between moves and commit, failed rollback with a concurrent file, retained evidence and verified retry. Offline uninstall on both. | Fault cases use disposable systems and stop the actual generated installer at an observed filesystem move boundary. |
-| PATH | POSIX aliases, edited and duplicate entries, shared directories and unsupported delimiters. Windows raw registry values and types, expansion, a missing value and duplicates. Both check opt-out, sharing, stale or absent ownership records and a retry after retaining PATH. POSIX checks advice with identical lines retained for sharing and opt-out. | Windows registry cases require a disposable account. |
-| Qualification | Exact staged bytes, pinned lint and syntax checks, and rejected empty, skipped or premature completion. | Record native, emulated, hosted and published-byte results separately. |
+The unmodified pinned LazyFS image checks that a frame written by the engine's durable row routine survives a cache clear and that an unsynced frame disappears. That revision rejects `RENAME_NOREPLACE` at a vacant destination and lacks a directory sync handler. The derived test image forwards atomic no-replace and directory sync to its backing filesystem. On that image the model runs every before and after journal cut, clears cached data and compares recovery with the independent oracle. The matrix rejects an occupied destination and checks that synced bytes survive a rename and cache clear. The ext4 matrix below separately tests the loss of unsynced directory updates. [LazyFS harness](tests/lazyfs.sh) · [Test-image patch](.github/qualification/lazyfs-qualification.patch) · [Upstream directory sync proposal](https://github.com/dsrhaslab/lazyfs/pull/23)
 
-The offline cases use saved scripts for both matching and earlier product tags. To qualify compatibility across generator revisions, build actual bundles from each clean generator revision with the same profile and release identity, install with the earlier generator and remove using the later one in a disposable scope. Record the revisions, platform and direction exercised. A different product tag built with the same generator checks product-version admission.
+When updating the LazyFS pin, run the matrix below with the patch omitted. Remove the patch after unmodified upstream passes the vacant and occupied no-replace controls, the directory-sync control and all journal cuts. The pinned rename callback is the upstream location of the no-replace refusal. [Pinned rename callback](https://github.com/dsrhaslab/lazyfs/blob/3edad01aa936b81fed9bd64e47e725fc5ef6c977/lazyfs/src/lazyfs.cpp#L1680)
 
-A canceled, skipped or undiscovered required case does not qualify a release. Record runner, architecture, PowerShell edition, count and the artifact identity for each successful run.
+On a disposable Linux Docker host with the native Linux test output from above, expose the FUSE character device. Load the `fuse` module if needed on that host and confirm the device before starting. The container runs with networking disabled.
+
+```sh
+test -c /dev/fuse
+docker build --target lazyfs -t tectrun-qualification-lazyfs -f .github/qualification/Dockerfile .
+docker run --rm --network none --cap-add SYS_ADMIN --device /dev/fuse \\
+    --security-opt apparmor=unconfined \\
+    -v "$PWD/tests/lazyfs.sh:/qualification/lazyfs.sh:ro" \\
+    -v "$out:/artifacts:ro" --entrypoint /bin/sh tectrun-qualification-lazyfs \\
+    /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
+
+docker build --target lazyfs-matrix -t tectrun-qualification-lazyfs-matrix -f .github/qualification/Dockerfile .
+docker run --rm --network none --ulimit core=0 --cap-add SYS_ADMIN --device /dev/fuse \\
+    --security-opt apparmor=unconfined -v "$PWD:/source:ro" -v "$out:/artifacts:ro" \\
+    -e PYTHONDONTWRITEBYTECODE=1 -e TECTRUN_TEST_BIN_DIR=/artifacts \\
+    -e TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault -w /source \\
+    --entrypoint /bin/sh tectrun-qualification-lazyfs-matrix tests/lazyfs.sh --matrix
+```
+
+### Ext4 storage-loss matrix
+
+The Linux storage-loss job runs every before and after journal cut from the independent model on ext4 backed by an nbdkit writeback cache. It kills the storage process before dismount, then reattaches the surviving image to the same block device. The directory-sync control verifies that atomic no-replace rename refuses an occupied destination, that an unsynced rename disappears, and that syncing both parent directories preserves the rename. [Storage-loss harness](tests/model/durability.py) · [nbdkit writeback cache](https://manpages.ubuntu.com/manpages/noble/man1/nbdkit-cache-filter.1.html)
+
+For a local run, use a disposable Linux VM with an unused NBD device, ext4 and the pinned Python. The hosted job installs `nbdkit`, `nbd-client` and `e2fsprogs` from the runner's distribution and runs the harness in a private mount namespace. Use that job's command with the native regular and fault engines from the Linux build above. [Linux storage-loss job](.github/workflows/qualify-linux.yml)
+
+The hosted preflight checks that both NBD nodes match the device numbers in sysfs, refer to distinct devices, and are idle before running the storage suites. The mount helper waits for nbdkit's readiness PID file and repeats the identity and idle checks before attaching. The workflow loads NBD only if the module is absent. A VM already initialized with one device fails at preflight. [NBD preflight](.github/workflows/qualify-linux.yml)
+
+This tests ext4 recovery with a stable device identity and a storage cache that honors flushes. Windows file flushes and write-through moves need separate runtime qualification, and ordinary-user Win32 APIs do not offer the same parent-directory fsync contract. [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) · [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-movefileexw)
+
+The same job reattaches ext4 images to a different NBD device after interrupted updates and uninstalls. It checks recovery on both sides of commit, including a cut after the startup PATH edit. Negative controls preserve all observed bytes after refusals of a changed filesystem UUID, replaced installation directory or byte-identical substituted executable. To run it locally with two unused NBD devices, replace `-m tests.model.durability /dev/nbd0` in the workflow command with `-m tests.model.device_identity /dev/nbd0 /dev/nbd1`. [Device-renumbering check](tests/model/device_identity.py)
+
+## Reproduction and release controls
+
+[Reproduction](.github/workflows/reproduce.yml) builds each engine twice from the same commit, in independent jobs on the target platform. It checks matching SHA-256 values and the logical checkout and output paths, then generates the canonical engine digest manifest. Both independent publisher jobs for each target build with this exact manifest as `TECTRUN_BUILDER_RELEASE_JSON`. The comparison checks the full candidate inventory before handing files to release qualification. It rejects a missing replica, changed bytes, different build paths or the fault-injection marker. [Release build controls](tests/test_release_build.py)
+
+The macOS lane keeps the Mach-O build UUID and the native ARM64 linker ad-hoc signature. Its repeat jobs use matching logical paths, remap prefixes, the same source epoch, disabled incremental compilation and Apple's reproducible linker option. The local ARM64 comparison established reproducibility under those conditions. The separate relocation experiment changed the UUID and the signature page hash. [Apple build UUID guidance](https://developer.apple.com/documentation/technotes/tn3178-checking-for-and-resolving-build-uuid-problems)
+
+Record the source commit, target triple, runner and OS or image digest, toolchain, shell or PowerShell edition, test inventory and outcome, candidate digest, and relevant filesystem or console conditions. Record any unavailable or failed required checks with the release evidence. [Qualification workflow](.github/workflows/qualify.yml)
+
+## Qualify and publish a Tectrun source tag
+
+The release workflow verifies that the tag, checkout and workflow identify the same commit in the history of the default branch. `VERSION` and the dated `CHANGELOG.md` section at that commit supply the released version and notes. Keep release preparation, tagging, and publishing separately authorized. [Release workflow](.github/workflows/release-qualification.yml)
+
+1. Once release preparation is authorized, set `VERSION` and date the changelog section for the assigned version. Review the dated section as standalone release notes. Once tagging is authorized, put the existing release tag on the reviewed default-branch commit.
+2. A tag push runs verification. To request verification explicitly, dispatch the release workflow on the existing tag with `publish=false`. This runs qualification, reproducibility and Defender checks. The workflow's publish step requires a separate dispatch with an explicit publish opt-in. [Running a workflow manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+   ```sh
+   gh workflow run release-qualification.yml --repo resoltico/tectrun --ref "$tag" -f publish=false
+   ```
+
+3. Review the compared, locally verified Windows engine assets from the successful qualification run. Use the free Microsoft Security Intelligence portal as a software developer to submit the exact Windows engine files for each release. Record the digests and submission IDs. The CI scan checks the Windows engines and publishers with active Defender and remediation disabled. A detection or an unavailable scanner fails that gate. [Microsoft software developer submission](https://www.microsoft.com/en-us/wdsi/filesubmission) · [Microsoft Defender scan options](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus)
+4. After publication is explicitly authorized, dispatch on the same tag with `publish=true`. The job needs the `TECTRUN_IMMUTABLE_RELEASES_TOKEN` secret with repository Administration read access to confirm immutable releases. It qualifies and compares fresh candidates, attests those exact files, verifies their provenance and checks the remote tag. It uploads a new draft and verifies the uploaded bytes before making it public. [Repository setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+
+   ```sh
+   gh workflow run release-qualification.yml --repo resoltico/tectrun --ref "$tag" -f publish=true
+   ```
+
+5. Keep the workflow evidence for `gh release verify`, `gh release verify-asset` on all twelve assets, and the live publisher smoke test. The smoke uses the published publisher's embedded digests to fetch its engine set, then installs and removes a synthetic product through a real launcher. If a run leaves an unpublished draft, inspect that draft and its verified assets before authorizing any subsequent release action. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
+
+Tectrun uses GitHub build provenance and the Apple linker's ARM64 ad-hoc signature. The release procedure requires no paid Apple notarization or Microsoft code signing. [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+
+Qualification runs on pull requests, merge groups, pushes to `main`, manual dispatch and workflow calls; a branch without a pull request does not run automatically, so open a draft pull request or dispatch manually. When a macOS job is cancelled without a runner ever being assigned and the run carries GitHub's capacity-constraints notice, re-run the failed jobs; that is capacity shedding, not a qualification result. Re-running failed jobs is safe for the reproducible lane: copies preserved from earlier attempts are compared across attempts and must be byte-identical.

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+schema_version = 2
+
+[product]
+id = "test-product"
+name = "Test product"
+command = "test-product"
+environment_prefix = "TEST_PRODUCT"
+windows_folder = "Test product"
+
+[release]
+repository = "Owner/.github"
+
+[languages]
+enabled = ["lv", "ja"]
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "gnu"
+asset = "gnu-{version}.tar.gz"
+archive_root = "product-{version}"
+executable = "test-product"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "static"
+asset = "static.tar.gz"
+executable = "test-product"
+
+[[targets]]
+os = "windows"
+arch = "aarch64"
+asset = "win.zip"
+sha256 = "01234"
+executable = "TEST-PRODUCT.EXE"

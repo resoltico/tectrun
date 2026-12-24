@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+# The product name includes shell punctuation, right-to-left text and a decomposed accent.
+
+schema_version = 2
+
+[product]
+id = "test-text"
+name = "Fixture’s ' $ ` Ω عربي cafe\u0301"
+command = "test-text"
+environment_prefix = "TEST_TEXT"
+windows_folder = "Text Fixture"
+
+[release]
+repository = "example/test-text"
+
+[[targets]]
+os = "macos"
+arch = "aarch64"
+asset = "test-text-macos-aarch64.tar.gz"
+executable = "test-text"
+
+[[targets]]
+os = "windows"
+arch = "x86_64"
+asset = "test-text-windows-x86_64.zip"
+executable = "test-text.exe"

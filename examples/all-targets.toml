@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+# Rooted archives for each supported OS and architecture, with both Linux libcs.
+
+schema_version = 2
+
+[product]
+id = "fixture-grid"
+name = "Fixture Grid"
+command = "fixture-grid"
+environment_prefix = "FIXTURE_GRID"
+windows_folder = "Fixture Grid"
+
+[release]
+repository = "example/.github"
+
+[[targets]]
+os = "macos"
+arch = "aarch64"
+asset = "fixture-grid-{version}-macos-aarch64.tar.gz"
+archive_root = "fixture-grid-{version}-macos-aarch64"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "macos"
+arch = "x86_64"
+asset = "fixture-grid-{version}-macos-x86_64.tar.gz"
+archive_root = "fixture-grid-{version}-macos-x86_64"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "linux"
+arch = "aarch64"
+libc = "gnu"
+asset = "fixture-grid-{version}-linux-aarch64-gnu.tar.gz"
+archive_root = "fixture-grid-{version}-linux-aarch64-gnu"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "linux"
+arch = "aarch64"
+libc = "musl"
+asset = "fixture-grid-{version}-linux-aarch64-musl.tar.gz"
+archive_root = "fixture-grid-{version}-linux-aarch64-musl"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "gnu"
+asset = "fixture-grid-{version}-linux-x86_64-gnu.tar.gz"
+archive_root = "fixture-grid-{version}-linux-x86_64-gnu"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "linux"
+arch = "x86_64"
+libc = "musl"
+asset = "fixture-grid-{version}-linux-x86_64-musl.tar.gz"
+archive_root = "fixture-grid-{version}-linux-x86_64-musl"
+executable = "fixture-grid"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "windows"
+arch = "aarch64"
+asset = "fixture-grid-{version}-windows-aarch64.zip"
+archive_root = "fixture-grid-{version}-windows-aarch64"
+executable = "fixture-grid.exe"
+legal_files = ["LICENSE", "NOTICE"]
+
+[[targets]]
+os = "windows"
+arch = "x86_64"
+asset = "fixture-grid-{version}-windows-x86_64.zip"
+archive_root = "fixture-grid-{version}-windows-x86_64"
+executable = "fixture-grid.exe"
+legal_files = ["LICENSE", "NOTICE"]

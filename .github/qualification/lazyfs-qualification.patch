@@ -1,0 +1,78 @@
+diff --git a/lazyfs/include/lazyfs/lazyfs.hpp b/lazyfs/include/lazyfs/lazyfs.hpp
+index 0ce11d1..bb2548e 100644
+--- a/lazyfs/include/lazyfs/lazyfs.hpp
++++ b/lazyfs/include/lazyfs/lazyfs.hpp
+@@ -330,6 +330,7 @@ class LazyFS : public Fusepp::Fuse<LazyFS> {
+
+ #endif /* HAVE_SETXATTR */
+
++    static int lfs_fsyncdir (const char*, int, struct fuse_file_info*);
+     static int lfs_fsync (const char* path, int isdatasync, struct fuse_file_info* fi);
+
+     static int lfs_write (const char* path,
+diff --git a/lazyfs/src/lazyfs.cpp b/lazyfs/src/lazyfs.cpp
+index 3a59f01..8d52512 100644
+--- a/lazyfs/src/lazyfs.cpp
++++ b/lazyfs/src/lazyfs.cpp
+@@ -11,6 +11,7 @@
+ #include <cmath>
+ #include <ctime>
+ #include <dirent.h>
++#include <filesystem>
+ #include <iostream>
+ #include <lazyfs/lazyfs.hpp>
+ #include <map>
+@@ -1677,11 +1678,53 @@ int LazyFS::lfs_recursive_rename (const char* from, const char* to, unsigned int
+     return 0;
+ }
+
++int LazyFS::lfs_fsyncdir (const char* path, int, struct fuse_file_info*) {
++    const int fd = open (path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    if (fd < 0)
++        return -errno;
++    const int result = fsync (fd) == 0 ? 0 : -errno;
++    close (fd);
++    return result;
++}
++
+ int LazyFS::lfs_rename (const char* from, const char* to, unsigned int flags) {
+
+     this_ ()->trigger_crash_fault ("rename", "before", from, to, CLEAR);
+     this_ ()->trigger_configured_clear_fault ("rename", "before", from, to);
+
++    if (flags == RENAME_NOREPLACE) {
++        {
++            // Keep path-indexed cache owners synchronized with the kernel rename.
++            // Collect the old names first and change the cache only after success.
++            std::unique_lock<std::shared_mutex> lock (cache_command_lock);
++            std::error_code error;
++            const auto source = std::filesystem::symlink_status (from, error);
++            if (error)
++                return -error.value ();
++            std::vector<string> owners;
++            if (std::filesystem::is_directory (source)) {
++                std::filesystem::recursive_directory_iterator current (from, error), end;
++                for (; !error && current != end; current.increment (error)) {
++                    if (std::filesystem::is_regular_file (current->symlink_status (error)))
++                        owners.push_back (current->path ().string ());
++                    if (error)
++                        break;
++                }
++                if (error)
++                    return -error.value ();
++            } else {
++                owners.emplace_back (from);
++            }
++            if (renameat2 (AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) != 0)
++                return -errno;
++            for (const auto& owner : owners)
++                this_ ()->FSCache->rename_item (owner, string (to) + owner.substr (strlen (from)));
++        }
++        this_ ()->trigger_crash_fault ("rename", "after", from, to, CLEAR);
++        this_ ()->trigger_configured_clear_fault ("rename", "after", from, to);
++        return 0;
++    }
++
+     std::shared_lock<std::shared_mutex> lock (cache_command_lock);
+
+     if (this_ ()->FSConfig->log_all_operations) {

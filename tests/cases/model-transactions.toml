@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+# An operation uses one intent and one done row for each of its effects, then
+# a single commit row. These cases describe fixture effects from the lifecycle
+# contract. They are never populated by inspecting the Rust journal writer.
+
+[[cases]]
+name = "install"
+initial = "absent"
+action = "install"
+requested = "1.2.3"
+moves = 5
+path_edit = true
+
+[[cases]]
+name = "replace-unmanaged"
+initial = "unmanaged"
+action = "install"
+requested = "1.2.3"
+replace_unmanaged = true
+moves = 6
+path_edit = true
+
+[[cases]]
+name = "update"
+initial = "1.2.3"
+action = "update"
+requested = "1.2.4"
+moves = 10
+path_edit = false
+
+[[cases]]
+name = "reinstall"
+initial = "1.2.3"
+action = "install"
+requested = "1.2.3"
+moves = 10
+path_edit = false
+
+[[cases]]
+name = "select-older"
+initial = "1.2.4"
+action = "install"
+requested = "1.2.3"
+moves = 10
+path_edit = false
+
+[[cases]]
+name = "uninstall"
+initial = "1.2.3"
+action = "uninstall"
+requested = "1.2.3"
+moves = 5
+path_edit = true

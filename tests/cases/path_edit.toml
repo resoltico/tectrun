@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[[startup]]
+shell = "/bin/bash"
+existing = ["/home/tool/.bash_login", "/home/tool/.profile"]
+files = ["/home/tool/.bashrc", "/home/tool/.bash_login"]
+
+[[startup]]
+shell = "/bin/bash"
+existing = ["/home/tool/.bash_profile", "/home/tool/.bash_login"]
+files = ["/home/tool/.bashrc", "/home/tool/.bash_profile"]
+
+[[startup]]
+shell = "/bin/bash"
+existing = []
+files = ["/home/tool/.bashrc", "/home/tool/.profile"]
+
+[[startup]]
+shell = "/bin/zsh"
+existing = []
+zdotdir = "/config/zsh"
+files = ["/config/zsh/.zshrc"]
+
+[[startup]]
+shell = "/bin/sh"
+existing = []
+fish_directory = true
+config = "/config"
+files = ["/home/tool/.profile", "/config/fish/conf.d/tool.fish"]
+
+[[startup]]
+shell = "/bin/fish"
+existing = []
+files = ["/home/tool/.config/fish/conf.d/tool.fish"]
+
+[[startup]]
+shell = ""
+existing = []
+files = ["/home/tool/.profile"]
+
+[[unix_line]]
+# Unix path '/x/é/ת/decomposed-é/\'', with an invalid UTF-8 byte in place of é.
+directory = [47, 120, 47, 233, 47, 215, 170, 47, 101, 204, 129, 47, 92, 39]
+quoted_posix = [39, 47, 120, 47, 233, 47, 215, 170, 47, 101, 204, 129, 47, 92, 39, 92, 39, 39, 39]
+quoted_fish = [39, 47, 120, 47, 233, 47, 215, 170, 47, 101, 204, 129, 47, 92, 92, 92, 39, 39]
+
+[[windows_path]]
+value = [37, 88, 37, 59, 59, 55296, 59, 65, 59, 65, 59]
+entry = [67, 58, 92, 84]
+with_entry = [67, 58, 92, 84, 59, 37, 88, 37, 59, 59, 55296, 59, 65, 59, 65, 59]
+
+[[admission]]
+os = "unix"
+directory = "/path/with:colon"
+modify = true
+shared = false
+present = false
+result = "unrepresentable"
+
+[[admission]]
+os = "unix"
+directory = "/path/with:colon"
+modify = false
+shared = false
+present = false
+result = "disabled"
+
+[[admission]]
+os = "windows"
+directory = 'C:\normal-path'
+modify = true
+shared = false
+present = false
+result = "edit"
+
+[[admission]]
+os = "windows"
+directory = 'C:\%variable%'
+modify = true
+shared = false
+present = false
+result = "unrepresentable"
+
+[[admission]]
+os = "windows"
+directory = 'C:\path;with-semicolon'
+modify = true
+shared = false
+present = false
+result = "unrepresentable"
+
+[[admission]]
+os = "unix"
+directory = "/shared/bin"
+modify = true
+shared = true
+present = false
+result = "shared"
+
+[[admission]]
+os = "windows"
+directory = 'C:\already-in-path'
+modify = true
+shared = false
+present = true
+result = "present"

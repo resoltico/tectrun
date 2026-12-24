@@ -1,29 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Ervins Strauhmanis
-"""Validate tagged release notes and recover qualified test bundles."""
+
+"""Bind the tagged release version and notes to the checked-out source."""
 
 import argparse
-import json
 import os
 import re
 import shutil
 import subprocess
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Iterator
 
-from tectrun.profile import release_version
-from tectrun.render import tectrun_version
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
+_COMPONENT = r"(?:0|[1-9][0-9]{0,8})"
+_VERSION = re.compile(rf"{_COMPONENT}\.{_COMPONENT}\.{_COMPONENT}")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+_HEADING = re.compile(r"^##[ \t]+(.+)$")
 
 
-def _unfenced_lines(markdown: str) -> Iterator[str]:
+def stable_version(value: str) -> str:
+    """Accept only the release version used as a path or command operand."""
+    if not _VERSION.fullmatch(value):
+        msg = "Expected a stable version in X.Y.Z form."
+        raise ValueError(msg)
+    return value
+
+
+def _unfenced_lines(markdown: str) -> Iterator[tuple[int, str]]:
     fence = ""
-    for line in markdown.splitlines():
+    for number, line in enumerate(markdown.splitlines()):
         match = _FENCE.fullmatch(line)
         if fence:
             if match and match[1].startswith(fence) and not match[2].strip():
@@ -31,140 +36,73 @@ def _unfenced_lines(markdown: str) -> Iterator[str]:
         elif match and (match[1].startswith("~") or "`" not in match[2]):
             fence = match[1]
         else:
-            yield line
+            yield number, line
+
+
+def release_notes(changelog: str, version: str) -> str:
+    """Extract the dated release's exact prose, with headings and fenced examples intact."""
+    heading = f"[{stable_version(version)}]"
+    headings = [
+        (line_no, match[1])
+        for line_no, line in _unfenced_lines(changelog)
+        if (match := _HEADING.fullmatch(line))
+    ]
+    sections = [index for index, (_, title) in enumerate(headings) if title.startswith(heading)]
+    if len(sections) != 1:
+        msg = f"Expected exactly one CHANGELOG.md section for {version}."
+        raise ValueError(msg)
+    index = sections[0]
+    start, title = headings[index]
+    lines = changelog.splitlines(keepends=True)
+    end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
+    notes = "".join(lines[start + 1 : end]).strip()
+    stamp = re.fullmatch(re.escape(heading) + r" - ([0-9]{4}-[0-9]{2}-[0-9]{2})", title)
+    if stamp is None or not any(re.match(r"^-[ \t]+\S", line) for _, line in _unfenced_lines(notes)):
+        msg = f"Expected a dated CHANGELOG.md section with at least one note bullet for {version}."
+        raise ValueError(msg)
+    try:
+        date.fromisoformat(stamp[1])
+    except ValueError as error:
+        msg = f"Invalid CHANGELOG.md date for {version}: {stamp[1]}."
+        raise ValueError(msg) from error
+    return notes + "\n"
 
 
 def validate_release_notes(changelog: str, version: str) -> None:
-    """Require one dated release section with at least one note bullet outside code fences."""
-    heading = f"[{version}]"
-    visible = "\n".join(_unfenced_lines(changelog))
-    sections = re.split(r"^##[ \t]+", visible, flags=re.MULTILINE)[1:]
-    matches = [section for section in sections if section.startswith(heading)]
-    if len(matches) != 1:
-        message = f"Expected exactly one CHANGELOG.md section for {version}."
-        raise ValueError(message)
-    title, _, notes = matches[0].partition("\n")
-    match = re.fullmatch(re.escape(heading) + r" - ([0-9]{4}-[0-9]{2}-[0-9]{2})", title)
-    if match is None or not re.search(r"^-[ \t]+\S", notes, flags=re.MULTILINE):
-        message = f"Expected a dated CHANGELOG.md section with at least one note bullet for {version}."
-        raise ValueError(message)
-    try:
-        date.fromisoformat(match[1])
-    except ValueError as error:
-        message = f"Invalid CHANGELOG.md date for {version}: {match[1]}."
-        raise ValueError(message) from error
+    """Refuse invalid tagged notes before any release action runs."""
+    release_notes(changelog, version)
 
 
-def check_tagged_notes() -> None:
-    """Match the selected tag to VERSION and read release notes from the tagged commit."""
-    selected = release_version(os.environ["GITHUB_REF_NAME"])
-    expected = tectrun_version()
-    if selected != expected:
-        message = f"Tag v{selected} does not match VERSION ({expected})."
-        raise ValueError(message)
+def _file_at_head(filename: str) -> str:
     git = shutil.which("git")
     if git is None:
-        message = "Git is required to read the tagged changelog."
-        raise FileNotFoundError(message)
-    changelog = subprocess.run(
-        [git, "show", "HEAD:CHANGELOG.md"], capture_output=True, encoding="utf-8", check=False
-    )
-    if changelog.returncode:
-        message = "The tagged commit must contain CHANGELOG.md."
-        raise ValueError(message)
-    validate_release_notes(changelog.stdout, selected)
-    print(f"Qualifying Tectrun v{expected} at {os.environ['GITHUB_SHA']}.")
+        msg = "Git is required to read tagged source."
+        raise FileNotFoundError(msg)
+    result = subprocess.run([git, "show", f"HEAD:{filename}"], capture_output=True, check=False)
+    if result.returncode:
+        msg = f"The tagged commit must contain {filename}."
+        raise ValueError(msg)
+    return result.stdout.decode("utf-8")
 
 
-def select_artifact() -> None:
-    """Resolve an unexpired artifact from a successful qualification of this commit."""
-    run_id = os.environ["QUALIFIED_RUN_ID"]
-    if not re.fullmatch(r"[1-9][0-9]*", run_id):
-        message = "The qualified run ID must be a positive decimal integer."
-        raise ValueError(message)
-    gh = shutil.which("gh")
-    if gh is None:
-        message = "GitHub CLI is required to look up qualification artifacts."
-        raise FileNotFoundError(message)
-    scope = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
-    run_path = f"runs/{run_id}"
-
-    def api(path: str, *options: str) -> dict | list:
-        return json.loads(subprocess.check_output([gh, "api", *options, f"{scope}/{path}"]))
-
-    run = api(run_path)
-    workflow = api("workflows/release-qualification.yml")
-    if (
-        str(run["id"]) != run_id
-        or run["workflow_id"] != workflow["id"]
-        or str((run.get("head_repository") or {}).get("id")) != os.environ["GITHUB_REPOSITORY_ID"]
-        or run["head_sha"] != os.environ["GITHUB_SHA"]
-        or run["event"] not in ("push", "workflow_dispatch")
-        or run["status"] != "completed"
-        or run["conclusion"] != "success"
-    ):
-        message = "Expected a successful release qualification run for this commit and repository."
-        raise ValueError(message)
-
-    attempt = run["run_attempt"]
-    if type(attempt) is not int or attempt < 1:
-        message = "The qualified run has no valid attempt number."
-        raise ValueError(message)
-
-    job_pages = api(f"{run_path}/attempts/{attempt}/jobs?per_page=100", "--paginate", "--slurp")
-    gates = [
-        job
-        for page in job_pages
-        for job in page["jobs"]
-        if job["name"] == "qualification / Required qualification"
-    ]
-    if len(gates) != 1 or gates[0]["status"] != "completed" or gates[0]["conclusion"] != "success":
-        message = "The selected attempt did not pass Required qualification."
-        raise ValueError(message)
-
-    name = f"qualification-bundles-{attempt}"
-    artifacts = api(f"{run_path}/artifacts?name={name}")["artifacts"]
-    if len(artifacts) != 1 or artifacts[0]["name"] != name or artifacts[0]["expired"] is not False:
-        message = "The selected attempt must have one unexpired qualification bundle artifact."
-        raise ValueError(message)
-    artifact = artifacts[0]
-    artifact_id = artifact["id"]
-    if (
-        type(artifact_id) is not int
-        or artifact_id < 1
-        or not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or "")
-    ):
-        message = "The qualification artifact has no valid ID or SHA-256 digest."
-        raise ValueError(message)
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        print(f"artifact_id={artifact_id}", file=output)
-    print(f"Reusing artifact {artifact_id} from run {run_id}, attempt {attempt}.")
-
-
-def check_bundle_layout(directory: Path) -> None:
-    """Require exactly the two fixture directories in a recovered artifact."""
-    contents = list(directory.iterdir())
-    if {item.name for item in contents} != {"fixture", "unix-fixture"} or any(
-        item.is_symlink() or not item.is_dir() for item in contents
-    ):
-        message = "The artifact must contain exactly the Windows and Unix fixture directories."
-        raise ValueError(message)
+def check_tagged_notes(output: Path) -> None:
+    """Validate the tag and write only the dated notes to the job's output file."""
+    tag = os.environ["GITHUB_REF_NAME"]
+    expected = stable_version(_file_at_head("VERSION").removesuffix("\n"))
+    if tag != f"v{expected}":
+        msg = f"Tag {tag} does not match VERSION ({expected})."
+        raise ValueError(msg)
+    notes = release_notes(_file_at_head("CHANGELOG.md"), expected)
+    output.write_text(notes, encoding="utf-8", newline="\n")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as github_output:
+        print(f"version={expected}", file=github_output)
 
 
 def main() -> None:
-    """Run the selected release qualification check."""
+    """Run the tagged-source check in a release workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="check", required=True)
-    commands.add_parser("notes")
-    commands.add_parser("artifact")
-    commands.add_parser("layout").add_argument("directory", type=Path)
-    args = parser.parse_args()
-    if args.check == "notes":
-        check_tagged_notes()
-    elif args.check == "artifact":
-        select_artifact()
-    else:
-        check_bundle_layout(args.directory)
+    parser.add_argument("output", type=Path)
+    check_tagged_notes(parser.parse_args().output)
 
 
 if __name__ == "__main__":

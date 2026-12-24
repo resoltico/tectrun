@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+name: Linux qualification
+on:
+  workflow_call:
+    inputs:
+      nightly:
+        description: Run the 20,000 fixed model seeds across the Linux architectures
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE: linux-${{ inputs.nightly && 'nightly' || 'regular' }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  binaries:
+    name: Build native Linux fixtures
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Build musl engines and native fixture programs
+        env:
+          DURABILITY: ${{ ! inputs.nightly && runner.arch == 'X64' }}
+        run: |
+          rust_version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          mkdir "$RUNNER_TEMP/qualification"
+          docker build --target rust -t tectrun-qualification-rust -f .github/qualification/Dockerfile .
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/out" \
+            --env "RUSTUP_TOOLCHAIN=$rust_version" --workdir /source \
+            tectrun-qualification-rust sh .github/qualification/linux-build.sh /out "$DURABILITY"
+          (
+            cd "$RUNNER_TEMP/qualification"
+            sh "$GITHUB_WORKSPACE/.github/qualification/check-static-linux.sh" \
+              tectrun tectrun-engine tectrun-engine-fault argv-spy
+          )
+          cc -o "$RUNNER_TEMP/dynamic-linux-elf" tests/gates/dynamic_linux_elf.c
+          if sh .github/qualification/check-static-linux.sh "$RUNNER_TEMP/dynamic-linux-elf"; then
+            printf '%s\n' 'The static executable gate accepted a dynamically linked ELF.' >&2
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Publish local product fixtures for stock userland tests
+        if: ${{ ! inputs.nightly }}
+        run: |
+          docker build --target python -t tectrun-qualification-python -f .github/qualification/Dockerfile .
+          docker run --rm --network none \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/out" \
+            --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/out --workdir /source \
+            tectrun-qualification-python python -m tests.stock_fixtures /out/stock
+      - name: Archive artifacts with Unix file modes intact
+        run: tar -C "$RUNNER_TEMP/qualification" -cf "$RUNNER_TEMP/tectrun-linux.tar" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/tectrun-linux.tar
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 2
+
+  ubuntu:
+    name: Ubuntu glibc lifecycle and launcher shells
+    if: ${{ ! inputs.nightly }}
+    needs: binaries
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}
+      - name: Unpack verified run artifacts
+        run: |
+          mkdir "$RUNNER_TEMP/qualification"
+          tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
+          {
+            echo "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification"
+            echo "TECTRUN_TEST_BOOT_SPY=$RUNNER_TEMP/qualification/argv-spy"
+            echo "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault"
+          } >> "$GITHUB_ENV"
+      - name: Native E2E and seeded model with every journal fault row
+        run: |
+          python -m tests.engine_qualification --lane e2e
+          python -m tests.engine_qualification --lane model
+      - name: Bash POSIX mode and dash
+        run: |
+          dpkg-query -W bash dash
+          for shell in bash dash; do
+            TECTRUN_TEST_BOOT_SH="$shell" python -m tests.engine_qualification --lane boot-sh
+          done
+      - name: ENOSPC, read-only bind mount, and noexec TMPDIR
+        run: sh .github/qualification/linux-filesystems.sh
+
+  alpine:
+    name: Alpine musl lifecycle and model
+    if: ${{ ! inputs.nightly }}
+    needs: binaries
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}
+      - name: Test native ARM64 or x64 musl in the pinned qualification image
+        run: |
+          mkdir "$RUNNER_TEMP/qualification"
+          tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
+          docker build --target python-shells -t tectrun-qualification-shells -f .github/qualification/Dockerfile .
+          docker run --rm --network none \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
+            --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/artifacts \
+            --env TECTRUN_TEST_BOOT_SPY=/artifacts/argv-spy \
+            --env TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault --workdir /source \
+            tectrun-qualification-shells sh -ec '
+              busybox | head -n 1
+              mksh -c "echo \$KSH_VERSION"
+              curl --version | head -n 1
+              for shell in mksh busybox; do
+                TECTRUN_TEST_BOOT_SH="$shell" python -m tests.engine_qualification --lane boot-sh
+              done
+              python -m tests.engine_qualification --lane e2e
+              python -m tests.engine_qualification --lane model
+            '
+
+  stock:
+    name: Stock ${{ matrix.distribution }}
+    if: ${{ ! inputs.nightly }}
+    needs: binaries
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        distribution: [alpine, alpine-gcompat, void-musl, fedora, debian, ubuntu, amazon, nix-like]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}
+      - name: Launch, install, reject the other libc, and uninstall offline
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+          EXPECTED_LIBC: ${{ contains(fromJSON('["alpine","alpine-gcompat","void-musl"]'), matrix.distribution) && 'musl' || 'gnu' }}
+        run: |
+          mkdir "$RUNNER_TEMP/qualification"
+          tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
+          docker build --target "$DISTRIBUTION" -t tectrun-stock -f .github/qualification/Dockerfile .
+          mount_args=(
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/qualification,target=/qualification,readonly"
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly"
+          )
+          if [[ "$DISTRIBUTION" == nix-like ]]; then
+            docker run --rm --network none --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+              "${mount_args[@]}" --entrypoint /bin/sh tectrun-stock /qualification/nix-like-smoke.sh /artifacts
+          else
+            docker run --rm --network none "${mount_args[@]}" \
+              --entrypoint /bin/sh tectrun-stock /qualification/stock-smoke.sh /artifacts "$EXPECTED_LIBC"
+          fi
+
+  lazyfs:
+    name: Linux storage-loss qualification
+    if: ${{ ! inputs.nightly }}
+    needs: binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}
+      - name: Require two unused NBD devices before storage qualification
+        run: |
+          if [[ ! -d /sys/module/nbd ]]; then
+            sudo modprobe nbd nbds_max=2
+            sudo udevadm settle
+          fi
+          devices=(/dev/nbd0 /dev/nbd1)
+          for device in "${devices[@]}"; do
+            if [[ ! -b "$device" ]]; then
+              printf 'Storage qualification requires both NBD block devices. Missing %s.\n' "$device" >&2
+              exit 1
+            fi
+          done
+          python - "${devices[@]}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from tests.model.durability import _require_unused_device
+
+          devices = [Path(name) for name in sys.argv[1:]]
+          for device in devices:
+              _require_unused_device(device)
+          if len({device.stat().st_rdev for device in devices}) != len(devices):
+              sys.exit("Storage qualification requires distinct NBD block devices.")
+          PY
+      - name: Drop unsynced writes and verify the durable journal boundary
+        run: |
+          mkdir "$RUNNER_TEMP/qualification"
+          tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$RUNNER_TEMP/qualification"
+          docker build --target lazyfs -t tectrun-qualification-lazyfs -f .github/qualification/Dockerfile .
+          if [[ ! -c /dev/fuse ]]; then
+            sudo modprobe fuse
+          fi
+          test -c /dev/fuse
+          docker run --rm --network none \
+            --cap-add SYS_ADMIN --device /dev/fuse --security-opt apparmor=unconfined \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/tests/lazyfs.sh,target=/qualification/lazyfs.sh,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
+            --entrypoint /bin/sh tectrun-qualification-lazyfs /qualification/lazyfs.sh /artifacts/tectrun-lazyfs-test
+      - name: Recover every journal cut after LazyFS cache loss
+        run: |
+          docker build --target lazyfs-matrix -t tectrun-qualification-lazyfs-matrix -f .github/qualification/Dockerfile .
+          docker run --rm --network none --ulimit core=0 \
+            --cap-add SYS_ADMIN --device /dev/fuse --security-opt apparmor=unconfined \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/artifacts,readonly" \
+            --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/artifacts \
+            --env TECTRUN_TEST_FAULT_ENGINE=/artifacts/tectrun-engine-fault --workdir /source \
+            --entrypoint /bin/sh tectrun-qualification-lazyfs-matrix tests/lazyfs.sh --matrix
+      - name: Recover every journal cut from an ext4 storage image
+        run: |
+          trap 'sudo dmesg | tail -120' ERR
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nbdkit nbd-client e2fsprogs
+          dpkg-query -W nbdkit nbd-client e2fsprogs
+          ulimit -c 0
+          sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
+            "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
+            "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault" \
+            "$(command -v python)" -m tests.model.durability /dev/nbd0
+      - name: Recover after device renumbering and reject substituted identities
+        run: |
+          trap 'sudo dmesg | tail -120' ERR
+          ulimit -c 0
+          sudo unshare --mount --propagation private env PYTHONDONTWRITEBYTECODE=1 \
+            "TECTRUN_TEST_BIN_DIR=$RUNNER_TEMP/qualification" \
+            "TECTRUN_TEST_FAULT_ENGINE=$RUNNER_TEMP/qualification/tectrun-engine-fault" \
+            "$(command -v python)" -m tests.model.device_identity /dev/nbd0 /dev/nbd1
+
+  nightly-model:
+    name: Native Linux nightly model shard ${{ matrix.shard }}
+    if: ${{ inputs.nightly }}
+    needs: binaries
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    timeout-minutes: 60
+    env:
+      TECTRUN_MODEL_NIGHTLY: '1'
+      TECTRUN_MODEL_SHARDS: '20'
+      SHARD_PAIR: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.PACKAGE }}-${{ runner.arch }}
+          path: ${{ runner.temp }}
+      - name: Verify the assigned fixed seeds with fault interleaving
+        env:
+          TECTRUN_TEST_BIN_DIR: ${{ runner.temp }}/qualification
+          TECTRUN_TEST_FAULT_ENGINE: ${{ runner.temp }}/qualification/tectrun-engine-fault
+          ARCH_SHARD: ${{ runner.arch == 'X64' && '0' || '1' }}
+        run: |
+          mkdir "$TECTRUN_TEST_BIN_DIR"
+          tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$TECTRUN_TEST_BIN_DIR"
+          TECTRUN_MODEL_SHARD=$((SHARD_PAIR * 2 + ARCH_SHARD)) \
+            python -m tests.engine_qualification --lane model-nightly

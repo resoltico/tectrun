@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+name: Build independent native copies
+
+on:
+  workflow_call:
+    inputs:
+      kind:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      targets:
+        type: string
+        required: true
+      rust_channel:
+        type: string
+        required: true
+      source_date_epoch:
+        type: string
+        required: true
+      engine_manifest:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ inputs.kind }} ${{ matrix.triple }} copy ${{ matrix.replica }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.targets) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      BUILD_KIND: ${{ inputs.kind }}
+      BUILD_VERSION: ${{ inputs.version }}
+      TARGET: ${{ matrix.triple }}
+      SYSTEM: ${{ matrix.system }}
+      ARCH: ${{ matrix.arch }}
+      RUST_CHANNEL: ${{ inputs.rust_channel }}
+      SOURCE_DATE_EPOCH: ${{ inputs.source_date_epoch }}
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.kind == 'builder'
+        with:
+          name: ${{ inputs.engine_manifest }}
+          path: ${{ runner.temp }}/input
+          digest-mismatch: error
+      - name: Build a native Linux musl binary in the pinned container
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$BUILD_KIND" in
+            engine) binary=tectrun-engine ;;
+            builder) binary=tectrun; test -s "$RUNNER_TEMP/input/engines.json" ;;
+            *) exit 2 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/input" "$RUNNER_TEMP/package"
+          docker build --target rust --tag tectrun-repro-rust \
+            -f .github/qualification/Dockerfile .github/qualification
+          docker run --rm --env SOURCE_DATE_EPOCH --env CARGO_INCREMENTAL --env "BINARY=$binary" --env "BUILD_KIND=$BUILD_KIND" \
+            --env "RUST_CHANNEL=$RUST_CHANNEL" --env "TARGET=$TARGET" \
+            --env "ASSET=$binary-$BUILD_VERSION-$SYSTEM-$ARCH" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/input,target=/input,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/package,target=/package" \
+            --workdir /src tectrun-repro-rust sh -ec '
+              installed=$(rustc +"$RUST_CHANNEL" --version)
+              case "$installed" in "rustc $RUST_CHANNEL "*) ;; *) exit 1 ;; esac
+              export CARGO_TARGET_DIR=/compile
+              unset TECTRUN_BUILDER_RELEASE_JSON RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+              if [ "$BUILD_KIND" = builder ]; then export TECTRUN_BUILDER_RELEASE_JSON=/input/engines.json; fi
+              cargo +"$RUST_CHANNEL" --config "target.$TARGET.rustflags=[\"--remap-path-prefix=/src=/tectrun\",\"--remap-path-prefix=/compile=/tectrun-target\"]" \
+                build --locked --release --no-default-features --target "$TARGET" --bin "$BINARY"
+              cp "/compile/$TARGET/release/$BINARY" "/package/$ASSET"
+              printf "%s\n" /src /compile > /package/build-paths.txt
+            '
+      - name: Build a native macOS binary
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset MACOSX_DEPLOYMENT_TARGET TECTRUN_BUILDER_RELEASE_JSON RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          case "$BUILD_KIND" in
+            engine) binary=tectrun-engine ;;
+            builder)
+              binary=tectrun
+              export TECTRUN_BUILDER_RELEASE_JSON="$RUNNER_TEMP/input/engines.json"
+              test -s "$TECTRUN_BUILDER_RELEASE_JSON"
+              ;;
+            *) exit 2 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/package" "$RUNNER_TEMP/compile"
+          source_path=$(pwd -P)
+          CARGO_TARGET_DIR=$(cd "$RUNNER_TEMP/compile" && pwd -P)
+          export CARGO_TARGET_DIR
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --target "$TARGET"
+          cargo +"$RUST_CHANNEL" --config "target.$TARGET.rustflags=['--remap-path-prefix=$source_path=/tectrun','--remap-path-prefix=$CARGO_TARGET_DIR=/tectrun-target','-C','link-arg=-Wl,-reproducible']" \
+            build --locked --release --no-default-features --target "$TARGET" --bin "$binary"
+          cp "$CARGO_TARGET_DIR/$TARGET/release/$binary" "$RUNNER_TEMP/package/$binary-$BUILD_VERSION-$SYSTEM-$ARCH"
+          printf '%s\n' "$source_path" "$CARGO_TARGET_DIR" > "$RUNNER_TEMP/package/build-paths.txt"
+      - name: Build a native Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:TECTRUN_BUILDER_RELEASE_JSON, Env:RUSTFLAGS, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
+          switch ($env:BUILD_KIND) {
+              'engine' { $binary = 'tectrun-engine' }
+              'builder' {
+                  $binary = 'tectrun'
+                  $env:TECTRUN_BUILDER_RELEASE_JSON = Join-Path $env:RUNNER_TEMP 'input/engines.json'
+                  if (-not (Test-Path -LiteralPath $env:TECTRUN_BUILDER_RELEASE_JSON -PathType Leaf)) {
+                      throw 'The verified engine manifest is missing.'
+                  }
+              }
+              default { throw 'Unknown native release build phase.' }
+          }
+          $package = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'package')
+          $compile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'compile')
+          $source = (Resolve-Path -LiteralPath .).ProviderPath
+          $env:CARGO_TARGET_DIR = (Resolve-Path -LiteralPath $compile.FullName).ProviderPath
+          $remapConfig = "target.$env:TARGET.rustflags=['--remap-path-prefix=$source=/tectrun','--remap-path-prefix=$env:CARGO_TARGET_DIR=/tectrun-target']"
+          & rustup toolchain install $env:RUST_CHANNEL --profile minimal --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cargo "+$env:RUST_CHANNEL" --config $remapConfig build --locked --release --no-default-features --target $env:TARGET --bin $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $name = "$binary-$env:BUILD_VERSION-$env:SYSTEM-$env:ARCH.exe"
+          Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/$env:TARGET/release/$binary.exe" -Destination (Join-Path $package.FullName $name)
+          [IO.File]::WriteAllText((Join-Path $package.FullName 'build-paths.txt'), "$source`n$env:CARGO_TARGET_DIR`n")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repro-${{ inputs.kind }}-${{ matrix.triple }}-${{ matrix.replica }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

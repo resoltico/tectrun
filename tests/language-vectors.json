@@ -26,5 +26,19 @@
     "de-DE-1901-1901": "en", "de-DE-rozaj-ROZAJ": "en",
     "zh-TW-u-ca-a-foo-a-bar": "en", "de-DE-x-one-u-a": "de",
     "de ch": "en", "de-$$": "en", "%%%%%%%%%%%%%%%%%%%%": "en"
-  }
+  },
+  "selection": [
+    {"id":"cli-precedes-environment","cli":"ja-JP","environment":"lv-LV","locale":{"platform":"windows","preferred":["en-US"]},"allowed":["ja","lv"],"expected":"ja"},
+    {"id":"explicit-unopted-selects-English","environment":"ar-SA","locale":{"platform":"windows","preferred":["ja-JP"]},"allowed":["ja"],"expected":"en"},
+    {"id":"invalid-cli-precedes-environment","cli":"de-","environment":"ja-JP","locale":{"platform":"windows","preferred":[]},"allowed":["ja","de"],"expected":"en"},
+    {"id":"empty-environment-yields-to-preferences","environment":"","locale":{"platform":"windows","preferred":["lv-LV"]},"allowed":["lv"],"expected":"lv"},
+    {"id":"windows-first-enabled-preference","locale":{"platform":"windows","preferred":["fr-FR","ar-SA","ja-JP","lv-LV"]},"allowed":["ja","lv"],"expected":"ja"},
+    {"id":"mac-category-before-system-preferences","locale":{"platform":"macos","lc_all":"ja_JP","lc_messages":"lv_LV","preferred":["lv-LV"],"lang":"ar_SA"},"allowed":["ja","lv","ar"],"expected":"ja"},
+    {"id":"mac-fallback-after-preferences","locale":{"platform":"macos","preferred":["de-AT"],"lang":"lv_LV"},"allowed":["lv"],"expected":"lv"},
+    {"id":"linux-language-priority","locale":{"platform":"linux","language":"fr_FR:ja_JP:lv_LV","lc_all":"lv_LV","lc_messages":"ar_SA","lang":"ar_SA"},"allowed":["ja","lv","ar"],"expected":"ja"},
+    {"id":"linux-lc-all-priority","locale":{"platform":"linux","lc_all":"lv_LV","lc_messages":"ja_JP","lang":"ar_SA"},"allowed":["ja","lv","ar"],"expected":"lv"},
+    {"id":"linux-posix-disables-language-list","locale":{"platform":"linux","language":"lv_LV","lc_all":"C.UTF-8"},"allowed":["lv"],"expected":"en"},
+    {"id":"linux-lc-messages-priority","locale":{"platform":"linux","lc_all":"","lc_messages":"ja_JP","lang":"ar_SA"},"allowed":["ja","ar"],"expected":"ja"},
+    {"id":"implicit-English-opt-in","locale":{"platform":"windows","preferred":["en-GB","ja-JP"]},"allowed":["ja"],"expected":"en"}
+  ]
 }

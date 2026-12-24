@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[workspace]
+
+[package]
+name = "core-wildcard"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "fixture.rs"
+
+[dependencies]
+tectrun-core = { path = "../../../crates/core" }

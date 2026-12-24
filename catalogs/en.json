@@ -1,0 +1,812 @@
+{
+  "publisher-built": {
+    "arguments": {"output": "inline"},
+    "english_fallback": true,
+    "text": "Built the release bundle at {output}."
+  },
+  "publisher-verified": {
+    "arguments": {"output": "inline"},
+    "english_fallback": true,
+    "text": "Verified the release bundle at {output}."
+  },
+  "publisher-development-engines-required": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "This development publisher requires --engines with a directory of local engine builds."
+  },
+  "publisher-profile-schema": {
+    "arguments": {"schema_version": "block"},
+    "english_fallback": true,
+    "text": "Use a profile with schema_version = {schema_version}."
+  },
+  "argument-conflict": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Choose one installation action."
+  },
+  "argument-duplicate": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "Specify {option} only once."
+  },
+  "argument-inapplicable": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} cannot be used with this action."
+  },
+  "argument-invalid": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "The value for {option} is invalid."
+  },
+  "argument-needs-value": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} requires a value."
+  },
+  "argument-unexpected-value": {
+    "arguments": {"option": "inline"},
+    "english_fallback": true,
+    "text": "{option} does not accept a value."
+  },
+  "release-plan-required": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Start with the product's release installer or run the engine from an installed product."
+  },
+  "a-colon-cannot-be-represented-in": {
+    "arguments": {},
+    "text": "A colon cannot be represented in PATH; startup files left unchanged."
+  },
+  "a-fully-qualified-ordinary-local-drive": {
+    "arguments": {},
+    "text": "A fully qualified ordinary local drive path is required."
+  },
+  "add-a-path-entry-to": {
+    "arguments": {
+      "planned_file": "inline"
+    },
+    "text": "Add a PATH entry to {planned_file}."
+  },
+  "added-an-owned-startup-entry-in": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Added an owned PATH entry in the startup file {file}."
+  },
+  "already-includes": {
+    "arguments": {
+      "install_dir": "inline"
+    },
+    "text": "PATH already includes {install_dir}."
+  },
+  "another-installer-is-changing-user-path": {
+    "arguments": {},
+    "text": "Another installer is changing user PATH. Nothing was changed; run this command after it finishes."
+  },
+  "archive-member-is-empty-or-nonregular": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Archive member is empty or nonregular: {member}"
+  },
+  "archive-member-is-not-a-unique": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Archive member is not a unique regular file: {member}."
+  },
+  "archive-must-contain-exactly-one": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Archive must contain exactly one {member}."
+  },
+  "bootstrap-cannot-execute": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not run the Tectrun engine. Choose an executable temporary directory."
+  },
+  "bootstrap-cleanup-failed": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not remove the private launcher directory."
+  },
+  "bootstrap-digest-mismatch": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The SHA-256 digest differs for the Tectrun engine."
+  },
+  "bootstrap-hash-unavailable": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not compute the Tectrun engine SHA-256 digest. The launcher requires a working inbox Get-FileHash command."
+  },
+  "bootstrap-download-failed": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not download the Tectrun engine."
+  },
+  "bootstrap-missing-curl": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Install curl to download the Tectrun engine."
+  },
+  "bootstrap-missing-digest-tool": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Install sha256sum, shasum or openssl to verify the Tectrun engine."
+  },
+  "bootstrap-missing-utility": {
+    "arguments": {
+      "tool": "block"
+    },
+    "english_fallback": true,
+    "text": "Make {tool} available on PATH to run the Tectrun launcher."
+  },
+  "bootstrap-no-latest": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not select the latest stable release."
+  },
+  "bootstrap-retained-stage": {
+    "arguments": {
+      "path": "block"
+    },
+    "english_fallback": true,
+    "text": "The installer retained {path}."
+  },
+  "bootstrap-retry": {
+    "arguments": {
+      "command": "block"
+    },
+    "english_fallback": true,
+    "text": "Installation could not be confirmed. Retry with this command.\n{command}"
+  },
+  "bootstrap-temp-directory-failed": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not create a private directory for the Tectrun engine."
+  },
+  "bootstrap-unsupported-platform": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Tectrun does not support this platform."
+  },
+  "cannot-read-tar-gz-archive": {
+    "arguments": {},
+    "text": "Cannot read tar.gz archive."
+  },
+  "choose-a-user-install-directory-below": {
+    "arguments": {},
+    "text": "Choose a user install directory below the filesystem root."
+  },
+  "cleanup-path-detail": {
+    "arguments": {
+      "detail": "block",
+      "path": "inline"
+    },
+    "text": "Cleanup at {path} failed: {detail}"
+  },
+  "could-not-activate-the-program": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Could not activate the program: {binary}"
+  },
+  "could-not-copy": {
+    "arguments": {
+      "item": "inline"
+    },
+    "text": "Could not copy {item}."
+  },
+  "could-not-create-a-temporary-directory": {
+    "arguments": {},
+    "text": "Could not create a temporary directory."
+  },
+  "could-not-create-fish-configuration-directory": {
+    "arguments": {
+      "file_parent": "inline"
+    },
+    "text": "Could not create Fish configuration directory: {file_parent}"
+  },
+  "could-not-create-private-staging-beside": {
+    "arguments": {},
+    "text": "Could not create private staging beside the destination."
+  },
+  "could-not-create-the-install-directory": {
+    "arguments": {},
+    "text": "Could not create the install directory."
+  },
+  "could-not-download": {
+    "arguments": {
+      "item": "inline"
+    },
+    "text": "Could not download {item}."
+  },
+  "could-not-extract": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Could not extract {member}."
+  },
+  "could-not-identify-install-directory": {
+    "arguments": {
+      "install_dir": "inline"
+    },
+    "text": "Could not identify install directory: {install_dir}"
+  },
+  "could-not-inspect": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Could not inspect {member}."
+  },
+  "could-not-prepare-program-version-probe": {
+    "arguments": {},
+    "text": "Could not prepare the downloaded program’s version check."
+  },
+  "could-not-prepare-startup-file": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Could not prepare startup file: {file}"
+  },
+  "could-not-preserve-the-unmanaged-executable": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Could not preserve the unmanaged executable: {binary}"
+  },
+  "could-not-read-startup-file": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Could not read startup file: {file}"
+  },
+  "could-not-remove-owned-path-entry": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Could not remove owned PATH entry: {file}"
+  },
+  "could-not-resolve-install-directory": {
+    "arguments": {
+      "install_dir": "inline"
+    },
+    "text": "Could not resolve install directory: {install_dir}"
+  },
+  "could-not-select-the-latest-stable": {
+    "arguments": {},
+    "text": "Could not select the latest stable release."
+  },
+  "duplicate-archive-member": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Duplicate archive member: {member}"
+  },
+  "error-help": {
+    "arguments": {
+      "url": "inline"
+    },
+    "text": "Help: {url}"
+  },
+  "expected-the-downloaded-program-to-report": {
+    "arguments": {
+      "command_name": "inline",
+      "version": "inline"
+    },
+    "text": "Expected the downloaded program to report {command_name} {version}."
+  },
+  "explicit-replacement-selected-for-the-original": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Explicit replacement selected for {binary}; the original will be retained outside the install directory."
+  },
+  "explorer-notification-failed": {
+    "arguments": {
+      "detail": "block"
+    },
+    "text": "PATH was saved, but Explorer notification failed: {detail}"
+  },
+  "has-been-uninstalled": {
+    "arguments": {
+      "name": "inline"
+    },
+    "text": "{name} has been uninstalled."
+  },
+  "home-is-not-set": {
+    "arguments": {},
+    "text": "HOME is not set."
+  },
+  "install-active-cleanup-incomplete": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "The installation is active at {path}. Cleanup is incomplete."
+  },
+  "install-dir-needs-a-nonempty-directory": {
+    "arguments": {},
+    "text": "--install-dir needs a nonempty directory."
+  },
+  "installed-at": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Installed at {binary}."
+  },
+  "installer-failed": {
+    "arguments": {
+      "detail": "block"
+    },
+    "text": "Installer failed: {detail}"
+  },
+  "installer-help": {
+    "arguments": {
+      "product_name": "inline"
+    },
+    "text": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions."
+  },
+  "installer-owned-file-is-missing-nonregular": {
+    "arguments": {
+      "item": "inline"
+    },
+    "text": "Installer-owned file is missing, nonregular or unreadable: {item}"
+  },
+  "installer-system": {
+    "arguments": {
+      "system": "inline"
+    },
+    "text": "System: {system}"
+  },
+  "installer-title": {
+    "arguments": {
+      "product_name": "inline"
+    },
+    "text": "{product_name} installer"
+  },
+  "invalid-https-release-mirror-authority": {
+    "arguments": {},
+    "text": "Invalid HTTPS release mirror authority."
+  },
+  "invalid-https-release-mirror-url": {
+    "arguments": {},
+    "text": "Invalid HTTPS release mirror URL."
+  },
+  "keep-backup": {
+    "arguments": {},
+    "text": "The installer prints the backup location. Keep it until you have verified the replacement."
+  },
+  "keep-the-existing-shell-startup-configuration": {
+    "arguments": {},
+    "text": "Keep the existing shell startup configuration."
+  },
+  "keep-the-original-executable-at": {
+    "arguments": {
+      "command_name": "inline",
+      "recovery": "inline"
+    },
+    "text": "Keep the original executable at {recovery}/{command_name}."
+  },
+  "keep-user-path-the-owned-entry": {
+    "arguments": {
+      "entry": "inline"
+    },
+    "text": "The exact entry from the installation record was not found in user PATH: {entry}"
+  },
+  "left-unchanged-because-other-files-share": {
+    "arguments": {},
+    "text": "PATH was left unchanged because other files share this directory."
+  },
+  "left-unchanged-by-no-modify-path": {
+    "arguments": {},
+    "text": "PATH was left unchanged by request (--no-modify-path or its environment equivalent)."
+  },
+  "machine-translation-notice": {
+    "arguments": {},
+    "text": "This translation is machine-assisted and has not been reviewed."
+  },
+  "managed-executable-was-modified": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Managed executable was modified: {binary}"
+  },
+  "managed-legal-file-has-changed": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "A managed legal file has changed: {path}"
+  },
+  "multiple-identical-startup-entries-were-left": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Multiple identical startup entries were left in {file}; inspect them before removing any."
+  },
+  "no-managed-install": {
+    "arguments": {
+      "install_dir": "inline",
+      "product_name": "inline"
+    },
+    "text": "{product_name} is not installed in {install_dir}. Nothing was changed."
+  },
+  "no-recorded-path-edit": {
+    "arguments": {},
+    "text": "The installation record listed no PATH edit."
+  },
+  "no-release-target-for": {
+    "arguments": {
+      "system": "inline"
+    },
+    "text": "No release target for {system}."
+  },
+  "no-startup-entry-was-added-use": {
+    "arguments": {},
+    "text": "No startup entry was added; use the full path or configure PATH manually."
+  },
+  "open-a-new-terminal-after-path-change": {
+    "arguments": {},
+    "text": "Open a new terminal to use the updated PATH."
+  },
+  "operation-failed": {
+    "arguments": {
+      "detail": "block"
+    },
+    "english_fallback": true,
+    "text": "The operation failed. {detail}"
+  },
+  "operation-locked": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Another Tectrun operation holds the installation lock. Try again when it finishes."
+  },
+  "operation-lock-missing": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The installation lock is missing. Run an install, update or uninstall operation to restore it."
+  },
+  "operation-needs-recovery": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "An unfinished installation operation needs recovery. Run a verified installer or an installed engine operation to recover it."
+  },
+  "path-edit-busy": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Another Tectrun operation is editing PATH. Try again when it finishes."
+  },
+  "path-was-saved-explorer-notification-did": {
+    "arguments": {},
+    "text": "PATH was saved; Explorer notification did not complete. Open a new terminal."
+  },
+  "paths-containing-newline-or-carriage-return": {
+    "arguments": {},
+    "text": "Paths containing newline or carriage return cannot be managed."
+  },
+  "plan-install": {
+    "arguments": {
+      "path": "inline",
+      "product_name": "inline",
+      "version": "inline"
+    },
+    "text": "Install {product_name} {version} at {path}."
+  },
+  "plan-invalid": {
+    "arguments": {
+      "detail": "block"
+    },
+    "english_fallback": true,
+    "text": "Tectrun refused the release plan. {detail}"
+  },
+  "plan-reinstall": {
+    "arguments": {
+      "path": "inline",
+      "product_name": "inline",
+      "version": "inline"
+    },
+    "text": "Reinstall {product_name} {version} at {path}."
+  },
+  "plan-replace": {
+    "arguments": {
+      "path": "inline",
+      "product_name": "inline",
+      "version": "inline"
+    },
+    "text": "Replace with {product_name} {version} at {path}."
+  },
+  "plan-version-change": {
+    "arguments": {
+      "old_version": "inline",
+      "path": "inline",
+      "product_name": "inline",
+      "version": "inline"
+    },
+    "text": "Change {product_name} from {old_version} to {version} at {path}."
+  },
+  "probe-timed-out": {
+    "arguments": {
+      "seconds": "inline"
+    },
+    "count": "seconds",
+    "text": {
+      "one": "The version probe timed out after {seconds} second.",
+      "other": "The version probe timed out after {seconds} seconds."
+    }
+  },
+  "receipt-location": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "Installation record location differs from requested physical directory: {path}. Run the installer with the option below."
+  },
+  "receiptless-target-is-not-a-readable": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "The target has no installation record and is not a readable executable: {binary}"
+  },
+  "record-format-obsolete": {
+    "arguments": {
+      "format": "inline"
+    },
+    "english_fallback": true,
+    "text": "Tectrun cannot use installation records in format {format}. Remove the old installation with its original installer before installing again."
+  },
+  "record-format-unsupported": {
+    "arguments": {
+      "format": "inline"
+    },
+    "english_fallback": true,
+    "text": "Tectrun cannot read installation records in format {format}. Use a newer Tectrun engine."
+  },
+  "record-invalid": {
+    "arguments": {
+      "detail": "block"
+    },
+    "english_fallback": true,
+    "text": "Could not verify the installation record. {detail}"
+  },
+  "recorded-startup-entry-was-edited-or": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Recorded startup entry was edited or removed; left alone: {file}"
+  },
+  "recorded-startup-path": {
+    "arguments": {
+      "file": "inline",
+      "marker": "inline"
+    },
+    "text": "The installation record listed a PATH edit in {file} with marker {marker}. Check the current file. Remove the line only if it is an exact, unique match you can attribute to this installation and no other command needs it. Leave duplicate, edited or ambiguous entries in place."
+  },
+  "recorded-user-path-entry": {
+    "arguments": {
+      "entry": "inline"
+    },
+    "text": "The installation record listed this user PATH entry: {entry}. Check the current user PATH and remove the exact segment only if it is still unique and no other command needs it."
+  },
+  "reinstalled": {
+    "arguments": {
+      "binary": "inline",
+      "new_version": "inline"
+    },
+    "text": "{binary} (reinstalled {new_version})"
+  },
+  "remove-the-owned-path-entry-from": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Remove the owned PATH entry from {file}."
+  },
+  "removed-this-installation-s-exact-entry": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Removed this installation's exact PATH entry from {file}."
+  },
+  "reparse-point-in-installer-state": {
+    "arguments": {},
+    "text": "The installation state contains a reparse point."
+  },
+  "replace-unmanaged-is-install-only": {
+    "arguments": {},
+    "text": "--replace-unmanaged is install-only."
+  },
+  "replacement-command": {
+    "arguments": {},
+    "text": "To replace only this executable and preserve its original bytes in a recovery backup, run:"
+  },
+  "required-archive-member-is-empty": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Required archive member is empty: {member}."
+  },
+  "required-archive-member-missing": {
+    "arguments": {
+      "member": "inline"
+    },
+    "text": "Required archive member missing: {member}"
+  },
+  "required-command-is-missing": {
+    "arguments": {
+      "required_command": "inline"
+    },
+    "text": "Required command is missing: {required_command}."
+  },
+  "required-managed-file-is-missing": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "Required managed file is missing: {path}"
+  },
+  "retained-path-after-uninstall": {
+    "arguments": {},
+    "text": "Uninstall discarded the installation record. A later uninstall cannot clean up any PATH entry left in place."
+  },
+  "run-with-help-for-options": {
+    "arguments": {},
+    "text": "Run with --help for options."
+  },
+  "runs-on-this-system": {
+    "arguments": {
+      "command_name": "inline",
+      "new_version": "inline"
+    },
+    "text": "{command_name} {new_version} runs on this system."
+  },
+  "startup-directory-is-not-writable": {
+    "arguments": {
+      "file_parent": "inline"
+    },
+    "text": "Startup directory is not writable: {file_parent}"
+  },
+  "startup-entry-no-longer-matches": {
+    "arguments": {
+      "directory": "inline",
+      "file": "inline",
+      "marker": "inline"
+    },
+    "text": "Left {file} unchanged because the recorded PATH line could not be matched uniquely. Review the file if it still adds {directory} ({marker})."
+  },
+  "startup-file-changed-or-became-unreadable": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Startup file changed or became unreadable: {file}"
+  },
+  "startup-file-preserved-after-removal": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Kept installer-created startup file {file} after removing the PATH entry. It may now be empty."
+  },
+  "startup-path-is-not-a-regular": {
+    "arguments": {
+      "file": "inline"
+    },
+    "text": "Startup path is not a regular file: {file}"
+  },
+  "startup-paths-must-be-absolute-use": {
+    "arguments": {},
+    "text": "Startup paths must be absolute; use --no-modify-path."
+  },
+  "target-is-not-an-ordinary-file": {
+    "arguments": {
+      "binary": "inline"
+    },
+    "text": "Target is not an ordinary file: {binary}"
+  },
+  "temporary-files-retained": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "The installer retained {path}."
+  },
+  "the-install-directory-must-be-absolute": {
+    "arguments": {},
+    "text": "The install directory must be absolute."
+  },
+  "the-installer-session-finds-another": {
+    "arguments": {
+      "command_name": "inline",
+      "found": "inline"
+    },
+    "text": "The installer session finds another {command_name}: {found}"
+  },
+  "the-release-mirror-must-be-https": {
+    "arguments": {},
+    "text": "The release mirror must be HTTPS or an absolute local directory."
+  },
+  "the-sha-256-digest-differs-for": {
+    "arguments": {
+      "item": "inline"
+    },
+    "text": "The SHA-256 digest differs for {item}."
+  },
+  "the-verified-program-could-not-run": {
+    "arguments": {
+      "status": "inline"
+    },
+    "text": "The verified program could not run (exit {status})."
+  },
+  "this-installer-is-for-v-obtain": {
+    "arguments": {
+      "release_version": "inline"
+    },
+    "text": "This installer is for v{release_version}. Obtain the installer from the requested release."
+  },
+  "unexpected-receipt-member": {
+    "arguments": {
+      "name": "inline"
+    },
+    "text": "Unexpected installation record entry: {name}"
+  },
+  "uninstall-at": {
+    "arguments": {
+      "binary": "inline",
+      "old_version": "inline",
+      "product_name": "inline"
+    },
+    "text": "Uninstall {product_name} {old_version} at {binary}."
+  },
+  "uninstall-committed-cleanup-incomplete": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "The installation at {path} was removed. Cleanup is incomplete."
+  },
+  "unknown-option": {
+    "arguments": {
+      "item": "inline"
+    },
+    "text": "Unknown option: {item}"
+  },
+  "unmanaged-replace": {
+    "arguments": {},
+    "text": "Replacement requires your explicit choice. No program or PATH entry was changed."
+  },
+  "unmanaged-target": {
+    "arguments": {
+      "path": "inline"
+    },
+    "text": "Existing executable has no installation record: {path}"
+  },
+  "unmanaged-uninstall": {
+    "arguments": {},
+    "text": "Use the method that installed this executable to remove it. If its origin is unknown, preserve and inspect it. No program or PATH entry was changed."
+  },
+  "use-explicit-uninstall": {
+    "arguments": {
+      "variable": "inline"
+    },
+    "english_fallback": true,
+    "text": "Remove {variable} from the environment. To uninstall, run the installed Tectrun engine with --uninstall."
+  },
+  "user-path-is-not-a-string": {
+    "arguments": {},
+    "text": "User PATH is not a string value; it was left untouched."
+  },
+  "version-changed": {
+    "arguments": {
+      "old_version": "inline",
+      "path": "inline",
+      "product_name": "inline",
+      "version": "inline"
+    },
+    "text": "{product_name} changed from {old_version} to {version} at {path}."
+  },
+  "version-needs-a-nonempty-value": {
+    "arguments": {},
+    "text": "--version needs a nonempty value."
+  },
+  "windows-reserved-component": {
+    "arguments": {
+      "component": "inline"
+    },
+    "text": "Windows reserves this path component: {component}."
+  }
+}

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+name: Build a Tectrun release bundle
+description: Build and verify installers and engine assets for a product release
+inputs:
+  tectrun-tag:
+    description: Published Tectrun tag such as v0.4.0
+    required: true
+  profile:
+    description: Path to the product profile
+    default: tectrun.toml
+  tag:
+    description: Product release tag
+    required: true
+  product-revision:
+    description: Commit from which the product archives were built
+    default: ${{ github.sha }}
+  archives:
+    description: Directory containing the product archives
+    required: true
+  output:
+    description: New directory for the verified release bundle
+    required: true
+  immutable-releases-token:
+    description: Optional token with Administration read for the product repository's immutable release setting
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Check the product repository setting when requested
+      if: ${{ inputs.immutable-releases-token != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.immutable-releases-token }}
+      run: bash "${GITHUB_ACTION_PATH}/.github/actions/build-release.sh" check-immutable
+    - name: Acquire the verified publisher and build the bundle
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TECTRUN_TAG: ${{ inputs.tectrun-tag }}
+        PRODUCT_PROFILE: ${{ inputs.profile }}
+        PRODUCT_TAG: ${{ inputs.tag }}
+        PRODUCT_REVISION: ${{ inputs.product-revision }}
+        PRODUCT_ARCHIVES: ${{ inputs.archives }}
+        BUNDLE_OUTPUT: ${{ inputs.output }}
+      run: bash "${GITHUB_ACTION_PATH}/.github/actions/build-release.sh" build

@@ -144,7 +144,7 @@ namespace Tectrun.Qualification
         private static extern uint ResumeThread(IntPtr thread);
 
         private static ProcessInformation StartSuspended(
-            bool system, string user, IntPtr secret, string executable, string arguments, string directory,
+            bool system, bool loadProfile, string user, IntPtr secret, string executable, string arguments, string directory,
             ref IntPtr token, ref IntPtr profileHandle)
         {
             var commandLine = new StringBuilder("\"" + executable + "\" " + arguments);
@@ -153,7 +153,8 @@ namespace Tectrun.Qualification
             ProcessInformation process;
             if (!system)
             {
-                if (!CreateProcessWithLogonW(user, ".", secret, LogonWithProfile, executable,
+                uint logonFlags = loadProfile ? LogonWithProfile : 0;
+                if (!CreateProcessWithLogonW(user, ".", secret, logonFlags, executable,
                     commandLine, flags, IntPtr.Zero, directory, ref startup, out process))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not start the standard-user worker.");
                 return process;
@@ -161,15 +162,18 @@ namespace Tectrun.Qualification
 
             if (!LogonUser(user, ".", secret, LogonInteractive, 0, out token))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not log on the disposable account.");
-            var profile = new ProfileInfo
+            if (loadProfile)
             {
-                Size = (uint)Marshal.SizeOf(typeof(ProfileInfo)),
-                Flags = 1, // PI_NOUI
-                UserName = user,
-            };
-            if (!LoadUserProfileW(token, ref profile))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not load the disposable account profile.");
-            profileHandle = profile.Profile;
+                var profile = new ProfileInfo
+                {
+                    Size = (uint)Marshal.SizeOf(typeof(ProfileInfo)),
+                    Flags = 1, // PI_NOUI
+                    UserName = user,
+                };
+                if (!LoadUserProfileW(token, ref profile))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not load the disposable account profile.");
+                profileHandle = profile.Profile;
+            }
             IntPtr desktop = IntPtr.Zero;
             IntPtr environment = IntPtr.Zero;
             try
@@ -216,7 +220,7 @@ namespace Tectrun.Qualification
             }
         }
 
-        public static int Run(bool system, string user, SecureString password, string executable,
+        public static int Run(bool system, bool loadProfile, string user, SecureString password, string executable,
             string arguments, string directory, uint timeoutMilliseconds)
         {
             IntPtr job = CreateJobObject(IntPtr.Zero, null);
@@ -237,7 +241,7 @@ namespace Tectrun.Qualification
                 IntPtr secret = Marshal.SecureStringToGlobalAllocUnicode(password);
                 try
                 {
-                    process = StartSuspended(system, user, secret, executable, arguments, directory,
+                    process = StartSuspended(system, loadProfile, user, secret, executable, arguments, directory,
                         ref token, ref profile);
                 }
                 finally { Marshal.ZeroFreeGlobalAllocUnicode(secret); }

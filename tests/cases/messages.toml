@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+install = "Install \u2068Demo\u2069 \u20682.0.0\u2069 at \u2068/tmp/bin\u2069."
+inline_rtl_in_english = "Install \u2068Demo\u2069 \u20682.0.0\u2069 at \u2068/tmp/مرحبا\u2069."
+bootstrap_unsupported = 'Tectrun does not support this platform.'
+japanese_help = "現在のユーザー用に \u2068Demo\u2069 をインストール、更新、またはアンインストールします。\n使い方: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nバージョンを切り替えるには、インストール済みのエンジンを update [--version vX.Y.Z] で実行してください。"
+
+[[probe_timeout]]
+language = 'en'
+seconds = 1
+message = 'The version probe timed out after 1 second.'
+
+[[probe_timeout]]
+language = 'en'
+seconds = 15000
+message = 'The version probe timed out after 15,000 seconds.'
+
+[[probe_timeout]]
+language = 'lv'
+seconds = 11
+message = 'Versijas pārbaudes laiks beidzās pēc 11 sekundēm.'
+
+# CLDR's ar locale uses Latin digits by default.
+[[probe_timeout]]
+language = 'ar'
+seconds = 3
+message = "\u200Fانتهت مهلة التحقق من الإصدار بعد \u20683\u2069 ثوانٍ."

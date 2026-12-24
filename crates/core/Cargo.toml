@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[package]
+name = "tectrun-core"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+mutant-skip-path-rollback = []
+
+[dependencies]
+icu_decimal = "=2.4.0"
+icu_locale_core = "=2.4.0"
+icu_plurals = "=2.4.0"
+unicode-general-category = "=1.1.0"
+unicode-normalization = { version = "=0.1.26", default-features = false }
+
+[build-dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+
+[dev-dependencies]
+proptest = "=1.12.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+toml = "=1.2.3"
+trybuild = "=1.0.128"
+
+[lints]
+workspace = true

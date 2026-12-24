@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+$bootstrapStatus = & {
+    $ErrorActionPreference = 'Stop'
+$tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWNvcyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEifSx7ImFyY2giOiJhYXJjaDY0Iiwib3MiOiJtYWNvcyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifSx7ImFyY2giOiJ4ODZfNjQiLCJvcyI6ImxpbnV4Iiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyJ9LHsiYXJjaCI6ImFhcmNoNjQiLCJvcyI6ImxpbnV4Iiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNCJ9LHsiYXJjaCI6Ing4Nl82NCIsIm9zIjoid2luZG93cyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDUifSx7ImFyY2giOiJhYXJjaDY0Iiwib3MiOiJ3aW5kb3dzIiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNiJ9XSwiZm9ybWF0IjoidGVjdHJ1bi1wbGFuLTEiLCJsYW5ndWFnZXMiOlsiZW4iLCJsdiIsImphIl0sInByb2R1Y3QiOnsiY29tbWFuZCI6ImZpeHR1cmUiLCJlbnZpcm9ubWVudF9wcmVmaXgiOiJGSVhUVVJFIiwiaWQiOiJmaXh0dXJlIiwibmFtZSI6Ik1hxaHEq25hICckIGAgzqkg2LnYsdio2YoiLCJ3aW5kb3dzX2ZvbGRlciI6bnVsbH0sInByb2R1Y3RfcmV2aXNpb24iOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3IiwicHJvZHVjdF90YWciOiJ2MS4yLjMiLCJyZXBvc2l0b3J5Ijp7Im5hbWUiOiIuZ2l0aHViIiwib3duZXIiOiJGaXh0dXJlIn0sInRhcmdldHMiOlt7ImFyY2giOiJ4ODZfNjQiLCJhcmNoaXZlX3Jvb3QiOiJmaXh0dXJlLTEuMi4zIiwiYXJjaGl2ZV9zaGEyNTYiOiJhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0IiwiYXNzZXQiOiJmaXh0dXJlLTEuMi4zLWxpbnV4LnRhci5neiIsImV4ZWN1dGFibGUiOiJmaXh0dXJlIiwibGVnYWxfZmlsZXMiOlsiTk9USUNFIiwiTElDRU5TRSJdLCJsaWJjIjoibXVzbCIsIm9zIjoibGludXgifV0sInRlY3RydW5fcmV2aXNpb24iOiJhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5IiwidGVjdHJ1bl92ZXJzaW9uIjoiMC40LjAifQo='
+    $unsupported = 'Tectrun does not support this platform.'
+    $download_failed = 'Could not download the Tectrun engine.'
+    $digest_failed = 'The SHA-256 digest differs for the Tectrun engine.'
+    $cannot_execute = 'Could not run the Tectrun engine. Choose an executable temporary directory.'
+    $missing_curl = 'Install curl to download the Tectrun engine.'
+    $temp_failed = 'Could not create a private directory for the Tectrun engine.'
+    $hash_unavailable = 'Could not compute the Tectrun engine SHA-256 digest. The launcher requires a working inbox Get-FileHash command.'
+    $retained_stage = 'The installer retained @.'
+    $cleanup_failed = 'Could not remove the private launcher directory.'
+
+    function Write-BootstrapError([string]$Text) {
+        Write-Error -Message $Text -ErrorAction Continue
+    }
+
+    function ConvertTo-NativeArgumentLine([object[]]$Values) {
+        $parts = foreach ($value in $Values) {
+            # The CRT treats backslashes specially immediately before a quote.
+            $quoted = ([string]$value) -replace '(\\*)"', '$1$1\"'
+            $quoted = $quoted -replace '(\\+)\z', '$1$1'
+            '"' + $quoted + '"'
+        }
+        $parts -join ' '
+    }
+
+    function Invoke-NativeProgram([string]$Program, [object[]]$Values) {
+        $line = ConvertTo-NativeArgumentLine $Values
+        Start-Process -FilePath $Program -ArgumentList $line -Wait -PassThru -NoNewWindow
+    }
+
+    if ($env:OS -cne 'Windows_NT') { Write-BootstrapError $unsupported; return 1 }
+    $work = $null
+    $verified = $false
+    $code = 1
+    $failure = $unsupported
+    try {
+        $native = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' `
+            -Name 'PROCESSOR_ARCHITECTURE'
+        switch -Exact ($native) {
+            'AMD64' { $asset = 'tectrun-engine-0.4.0-windows-x86_64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000005'; break }
+            'ARM64' { $asset = 'tectrun-engine-0.4.0-windows-aarch64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000006'; break }
+            default { Write-BootstrapError $unsupported; return 1 }
+        }
+        $failure = $temp_failed
+        # LOCALAPPDATA is the user-scoped temp parent. The random leaf is
+        # created without Force so even a pre-existing directory is refused.
+        if (!$env:LOCALAPPDATA) { Write-BootstrapError $temp_failed; return 1 }
+        $parent = Join-Path $env:LOCALAPPDATA 'Temp'
+        $leaf = 'tectrun-' + [guid]::NewGuid().ToString('N')
+        $candidate = Join-Path $parent $leaf
+        $null = New-Item -Path $candidate -ItemType Directory
+        $work = $candidate
+        $engine = Join-Path $work 'engine.exe'
+        $planFile = Join-Path $work 'plan'
+
+        $base = $env:FIXTURE_DOWNLOAD_BASE
+        if (!$base) { $base = 'https://github.com/Fixture/.github/releases/download/v1.2.3' }
+        $failure = $download_failed
+        if ($base -cmatch '^https://') {
+            if ($base -notmatch '^https://[^/@]+(?:/|$)' -or $base -match '[\s\p{Cc}?#\\]') {
+                Write-BootstrapError $download_failed
+                return 1
+            }
+            $curl = Join-Path $env:SystemRoot 'Sysnative\curl.exe'
+            if (!(Test-Path -LiteralPath $curl -PathType Leaf)) {
+                $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+            }
+            if (!(Test-Path -LiteralPath $curl -PathType Leaf)) {
+                Write-BootstrapError $missing_curl
+                return 1
+            }
+            $url = $base.TrimEnd('/') + '/' + $asset
+            $transfer = Invoke-NativeProgram $curl @('-q', '--globoff', '--proto', '=https', '--proto-redir', '=https',
+                '--tlsv1.2', '--fail', '--silent', '--connect-timeout', '20', '--max-time', '180',
+                '--location', '--max-redirs', '10', '--output', $engine, '--', $url)
+            if ($transfer.ExitCode -ne 0) { Write-BootstrapError $download_failed; return 1 }
+        } elseif ($base -match '^[A-Za-z]:[\\/]' -or $base.StartsWith('\\')) {
+            Copy-Item -LiteralPath (Join-Path $base $asset) -Destination $engine
+        } else {
+            Write-BootstrapError $download_failed
+            return 1
+        }
+        $failure = $hash_unavailable
+        Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -Scope Local
+        $actual = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash
+        if ($actual -isnot [string] -or $actual -cnotmatch '\A[0-9A-Fa-f]{64}\z') { Write-BootstrapError $failure; return 1 }
+        if ($actual.ToLowerInvariant() -cne $expected) { Write-BootstrapError $digest_failed; return 1 }
+        $failure = $temp_failed
+        Set-Content -LiteralPath $planFile -Value ($tectrunPlan + "`n") -Encoding Ascii -NoNewline
+        $verified = $true
+        $failure = $cannot_execute
+        $forward = @('--plan-file', $planFile)
+        if ($false) { $forward += '--quick' }
+        $forward += $args
+        $code = $null
+        $process = Invoke-NativeProgram $engine $forward
+        $code = $process.ExitCode
+    } catch {
+        Write-BootstrapError $failure
+        return 1
+    } finally {
+        if ($work) {
+            $committed = $false
+            try {
+                $committed = $verified -and $code -in @(0, 1) -and
+                    (Test-Path -LiteralPath (Join-Path $work 'committed') -PathType Leaf)
+                $marker = Join-Path $work 'retain'
+                $hasMarker = Test-Path -LiteralPath $marker -PathType Leaf
+                $retry = $code -eq 1 -and $hasMarker
+                $unconfirmed = $code -notin @(0, 1, 2, 3)
+                if ($verified -and ($retry -or $unconfirmed)) {
+                    foreach ($name in @('retain', 'committed')) {
+                        $owned = Join-Path $work $name
+                        if (Test-Path -LiteralPath $owned -PathType Leaf) {
+                            Remove-Item -LiteralPath $owned -Force -Confirm:$false
+                        }
+                    }
+                    if ($unconfirmed) { Write-BootstrapError ($retained_stage.Replace('@', $work)) }
+                } else {
+                    foreach ($name in @('engine.exe', 'plan', 'retain', 'committed')) {
+                        $owned = Join-Path $work $name
+                        if (Test-Path -LiteralPath $owned -PathType Leaf) {
+                            Remove-Item -LiteralPath $owned -Force -Confirm:$false
+                        }
+                    }
+                    if (Get-ChildItem -LiteralPath $work -Force | Select-Object -First 1) {
+                        throw $cleanup_failed
+                    }
+                    Remove-Item -LiteralPath $work -Force -Confirm:$false
+                }
+            } catch {
+                if ($committed) { $code = 3 } elseif ($code -eq 0) { $code = 1 }
+                Write-BootstrapError $cleanup_failed
+                if (Test-Path -LiteralPath $work -PathType Container) {
+                    Write-BootstrapError ($retained_stage.Replace('@', $work))
+                }
+            }
+        }
+    }
+    return $code
+} @args
+
+# Running the saved script reports its native status. An evaluated script
+# publishes the same status without exiting the surrounding PowerShell host.
+$global:LASTEXITCODE = $bootstrapStatus
+if ($MyInvocation.MyCommand.CommandType -eq 'ExternalScript') { exit $bootstrapStatus }

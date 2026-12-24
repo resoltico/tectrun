@@ -1,0 +1,7 @@
+error[E0559]: variant `Message<'_>::RequiredCommandIsMissing` has no field named `command`
+ --> $WORKSPACE/tests/gates/catalogs/wrong_argument.rs
+  |
+  |     let _ = Message::RequiredCommandIsMissing { command: "curl" };
+  |                                                 ^^^^^^^ `Message<'_>::RequiredCommandIsMissing` does not have this field
+  |
+  = note: available fields are: `required_command`

@@ -33,6 +33,8 @@
 
 - Re-running failed jobs now recovers the reproducible lane across attempts.
 
+- Qualification pins macos-26, serialises runs per ref, and shards the macOS nightly two ways per architecture.
+
 - Ported Qualification trigger deduplication and macOS environment assertions from `main`.
 
 - Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.

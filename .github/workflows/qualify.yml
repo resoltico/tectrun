@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qualify-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: qualify-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, macos-latest]
+        runner: [macos-15, macos-15-intel, macos-26]
         include:
           - runner: macos-15
             expected_macos_major: '15'
@@ -137,8 +137,8 @@ jobs:
             expected_macos_major: '15'
             expected_uname_arch: x86_64
             expected_runner_arch: X64
-          - runner: macos-latest
-            expected_macos_major: ''
+          - runner: macos-26
+            expected_macos_major: '26'
             expected_uname_arch: arm64
             expected_runner_arch: ARM64
     runs-on: ${{ matrix.runner }}
@@ -288,7 +288,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, macos-15-intel]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [0, 1]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
@@ -296,7 +296,7 @@ jobs:
       TECTRUN_TEST_FAULT_ENGINE: target/qualification-bin/tectrun-engine-fault
       TECTRUN_TEST_BUILD_PROFILE: release
       TECTRUN_MODEL_NIGHTLY: '1'
-      TECTRUN_MODEL_SHARDS: '10'
+      TECTRUN_MODEL_SHARDS: '2'
       TECTRUN_MODEL_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -339,6 +339,7 @@ jobs:
     name: Required qualification
     if: always() && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: [lint, core, linux, windows, reproducible, macos]
     steps:
       - name: Require a pass from every qualification lane

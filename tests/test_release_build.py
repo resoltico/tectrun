@@ -176,3 +176,46 @@ class ReleaseBuildTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, code, result.stderr)
                     self.assertIn(diagnostic.encode(), result.stderr)
+
+    def test_mixed_attempts_after_rerunning_failed_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = root / "raw"
+            output = root / "output"
+            output.mkdir()
+            _builds(raw, "engine", "tectrun-engine")
+            # One slot only succeeded on a later attempt; another was rebuilt.
+            late = raw / "repro-engine-aarch64-apple-darwin-2-1"
+            late.rename(raw / "repro-engine-aarch64-apple-darwin-2-3")
+            duplicate = raw / "repro-engine-x86_64-apple-darwin-1-3"
+            shutil.copytree(raw / "repro-engine-x86_64-apple-darwin-1-1", duplicate)
+            hashes = compare("engine", _VERSION, 3, raw, output)
+            self.assertEqual(len(hashes), 6)
+
+    def test_rejects_divergent_or_foreign_attempt_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = root / "raw"
+            output = root / "output"
+            output.mkdir()
+            _builds(raw, "engine", "tectrun-engine")
+            name = "tectrun-engine-0.4.0-macos-aarch64"
+            duplicate = raw / "repro-engine-aarch64-apple-darwin-1-3"
+            shutil.copytree(raw / "repro-engine-aarch64-apple-darwin-1-1", duplicate)
+            (duplicate / name).write_bytes(b"rebuilt differently")
+            with self.assertRaisesRegex(ValueError, "Independent builds differ"):
+                compare("engine", _VERSION, 3, raw, output)
+            (duplicate / name).write_bytes(name.encode("ascii"))
+            (duplicate / "build-paths.txt").write_bytes(b"/elsewhere\n/compile\n")
+            with self.assertRaisesRegex(ValueError, "build paths differ"):
+                compare("engine", _VERSION, 3, raw, output)
+            shutil.rmtree(duplicate)
+            future = raw / "repro-engine-aarch64-apple-darwin-1-4"
+            shutil.copytree(raw / "repro-engine-aarch64-apple-darwin-1-1", future)
+            with self.assertRaisesRegex(ValueError, "Unexpected artifact directory"):
+                compare("engine", _VERSION, 3, raw, output)
+            shutil.rmtree(future)
+            (raw / "repro-engine-assets-3").mkdir()
+            with self.assertRaisesRegex(ValueError, "Unexpected artifact directory"):
+                compare("engine", _VERSION, 3, raw, output)
+

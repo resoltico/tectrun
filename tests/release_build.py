@@ -125,30 +125,81 @@ def _leaf(kind: Kind, target: Target, replica: int, attempt: int) -> str:
     return f"repro-{kind}-{target['triple']}-{replica}-{attempt}"
 
 
+def _candidates(kind: Kind, attempt: int, downloaded: Path) -> dict[tuple[str, int], list[Path]]:
+    """Group downloaded leaves by slot, rejecting anything unparseable.
+
+    Re-running failed jobs preserves artifacts from earlier attempts, so a
+    slot may hold several attempts. The current attempt is an upper bound:
+    a leaf from a later attempt cannot belong to this run's evidence.
+    """
+    if downloaded.is_symlink() or not downloaded.is_dir():
+        msg = f"Not a regular artifact directory: {downloaded}"
+        raise ValueError(msg)
+    triples = {target["triple"] for target in TARGETS}
+    grouped: dict[tuple[str, int], list[Path]] = {}
+    for item in sorted(downloaded.iterdir()):
+        parts = item.name.rsplit("-", 2)
+        parsed = None
+        if len(parts) == 3:
+            prefix, replica, leaf_attempt = parts
+            if (
+                prefix.startswith(f"repro-{kind}-")
+                and prefix.removeprefix(f"repro-{kind}-") in triples
+                and replica in ("1", "2")
+                and leaf_attempt.isdigit()
+                and str(int(leaf_attempt)) == leaf_attempt
+                and 1 <= int(leaf_attempt) <= attempt
+            ):
+                parsed = (prefix.removeprefix(f"repro-{kind}-"), int(replica))
+        if parsed is None or item.is_symlink() or not item.is_dir():
+            msg = f"Unexpected artifact directory: {item.name}"
+            raise ValueError(msg)
+        grouped.setdefault(parsed, []).append(item)
+    expected = {(target["triple"], replica) for target in TARGETS for replica in (1, 2)}
+    if set(grouped) != expected:
+        msg = (
+            "Artifact slots mismatch. "
+            f"Missing {sorted(expected - set(grouped))}, extra {sorted(set(grouped) - expected)}."
+        )
+        raise ValueError(msg)
+    return grouped
+
+
 def compare(kind: Kind, version: str, attempt: int, downloaded: Path, assets: Path) -> dict[str, str]:
-    """Select bytes only after both independently built copies match for all targets."""
-    directories = frozenset(_leaf(kind, target, replica, attempt) for target in TARGETS for replica in (1, 2))
-    _inventory(downloaded, set(), directories=directories)
+    """Select bytes only after every independently built copy matches.
+
+    Copies may come from different run attempts after re-running failed
+    jobs; every candidate for a target must be byte-identical, so mixing
+    attempts cannot silently supersede a divergent build.
+    """
+    grouped = _candidates(kind, attempt, downloaded)
     hashes = {}
     for target in TARGETS:
         name = asset_name(kind, version, target)
-        first = downloaded / _leaf(kind, target, 1, attempt)
-        second = downloaded / _leaf(kind, target, 2, attempt)
-        _inventory(first, {name, "build-paths.txt"})
-        _inventory(second, {name, "build-paths.txt"})
-        first_paths = (first / "build-paths.txt").read_bytes()
-        if (
-            len(first_paths.splitlines()) != _BUILD_PATH_COUNT
-            or first_paths != (second / "build-paths.txt").read_bytes()
-        ):
-            msg = f"Independent build paths differ or are invalid for {name}."
-            raise ValueError(msg)
-        digest = _file_hash(first / name)
-        if digest != _file_hash(second / name):
-            msg = f"Independent builds differ for {name}."
-            raise ValueError(msg)
-        _reject_fault_support(first / name)
-        shutil.copyfile(first / name, assets / name)
+        leaves = grouped[(target["triple"], 1)] + grouped[(target["triple"], 2)]
+        paths = None
+        digest = None
+        for leaf in leaves:
+            _inventory(leaf, {name, "build-paths.txt"})
+            leaf_paths = (leaf / "build-paths.txt").read_bytes()
+            if len(leaf_paths.splitlines()) != _BUILD_PATH_COUNT:
+                msg = f"Independent build paths differ or are invalid for {name}."
+                raise ValueError(msg)
+            if paths is None:
+                paths = leaf_paths
+            elif leaf_paths != paths:
+                msg = f"Independent build paths differ or are invalid for {name}."
+                raise ValueError(msg)
+            leaf_digest = _file_hash(leaf / name)
+            if digest is None:
+                digest = leaf_digest
+            elif leaf_digest != digest:
+                msg = f"Independent builds differ for {name}."
+                raise ValueError(msg)
+        assert digest is not None
+        staged = grouped[(target["triple"], 1)][-1]
+        _reject_fault_support(staged / name)
+        shutil.copyfile(staged / name, assets / name)
         if digest != _file_hash(assets / name):
             msg = f"Compared artifact changed during staging: {name}."
             raise ValueError(msg)

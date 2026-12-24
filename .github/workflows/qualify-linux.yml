@@ -69,6 +69,7 @@ jobs:
         with:
           name: ${{ env.PACKAGE }}-${{ runner.arch }}
           path: ${{ runner.temp }}/tectrun-linux.tar
+          overwrite: true
           if-no-files-found: error
           retention-days: 2
 

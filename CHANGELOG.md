@@ -31,6 +31,8 @@
 
 ### Contributors
 
+- Re-running failed jobs now recovers the reproducible lane across attempts.
+
 - Ported Qualification trigger deduplication and macOS environment assertions from `main`.
 
 - Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.

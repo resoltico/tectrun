@@ -96,6 +96,7 @@ all = [
 ]
 unix = [
     "tests.model.test_handoff.HandoffTests.test_installed_latest_and_explicit_version",
+    "tests.model.test_handoff.HandoffTests.test_outer_timeout_stops_the_handoff_descendant",
 ]
 
 [boot-sh]

@@ -11,13 +11,14 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
@@ -106,15 +107,43 @@ def run_argv(
     input_bytes: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a trusted program with an argument vector and capture independent streams."""
-    return subprocess.run(
+    limit = timeout(seconds)
+    if sys.platform == "win32":
+        return subprocess.run(
+            argv,
+            env=env,
+            cwd=cwd,
+            input=input_bytes,
+            capture_output=True,
+            timeout=limit,
+            check=False,
+        )
+    with subprocess.Popen(
         argv,
         env=env,
         cwd=cwd,
-        input=input_bytes,
-        capture_output=True,
-        timeout=timeout(seconds),
-        check=False,
-    )
+        stdin=subprocess.PIPE if input_bytes is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as child:
+        try:
+            output, error = child.communicate(input_bytes, timeout=limit)
+        except subprocess.TimeoutExpired, KeyboardInterrupt:
+            # A handed-off engine can still own the transaction after its
+            # launcher stops. Give it a chance to cancel before removing the
+            # workspace. Preserve the command's original timeout or interrupt.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGTERM)
+            try:
+                child.communicate(timeout=timeout(5))
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                with suppress(subprocess.TimeoutExpired):
+                    child.communicate(timeout=timeout(2))
+            raise
+        return subprocess.CompletedProcess(child.args, child.returncode, output, error)
 
 
 def run_windows_image(

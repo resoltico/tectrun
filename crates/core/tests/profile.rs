@@ -6,7 +6,7 @@ use tectrun_core::grammar::{GrammarError, Revision, Sha256, Version};
 use tectrun_core::language::Language;
 use tectrun_core::profile::{
     Arch, EngineAsset, Field, Libc, Os, Plan, PlanTarget, Platform, Product, ProfileDraft,
-    ProfileError, TargetDraft, select_target,
+    ProfileError, Repository, TargetDraft, select_target,
 };
 
 const LIBC: &str = include_str!("../../../tests/cases/profiles/valid/libc.toml");
@@ -105,6 +105,11 @@ fn profile_contract() -> Result<(), toml::de::Error> {
     };
     assert_eq!(profile.repository.owner, "Owner");
     assert_eq!(profile.repository.name, ".github");
+    assert_eq!(profile.product.executable_name(Os::Linux), "test-product");
+    assert_eq!(
+        profile.product.executable_name(Os::Windows),
+        "test-product.exe"
+    );
     assert_eq!(
         profile.languages,
         [Language::En, Language::Lv, Language::Ja]
@@ -196,6 +201,142 @@ fn invalid_profile_cases() -> Result<(), toml::de::Error> {
     for (raw, expected) in rows {
         assert_eq!(draft(raw)?.validate(version()), Err(expected));
     }
+    Ok(())
+}
+
+#[test]
+fn repository_route_grammar_and_identity() {
+    let longest = format!("{}/{}", "o".repeat(39), "r".repeat(100));
+    for route in [longest.as_str(), "Owner-name/.github", "Owner/repo_2-beta"] {
+        assert!(route.parse::<Repository>().is_ok(), "{route}");
+    }
+    let long_owner = format!("{}/repo", "o".repeat(40));
+    let long_name = format!("Owner/{}", "r".repeat(101));
+    for route in [
+        "/repo",
+        "-Owner/repo",
+        "Owner-/repo",
+        "Own--er/repo",
+        "Own_er/repo",
+        "Owner/",
+        "Owner/repo.",
+        "Owner/repo.GiT",
+        "Owner/repo/name",
+        "Owner/répo",
+        &long_owner,
+        &long_name,
+    ] {
+        assert_eq!(
+            route.parse::<Repository>(),
+            Err(ProfileError::InvalidRepository),
+            "{route}"
+        );
+    }
+
+    let Ok(repository) = "Owner/.github".parse::<Repository>() else {
+        panic!("valid source route");
+    };
+    for (route, same) in [
+        ("owner/.GITHUB", true),
+        ("other/.GITHUB", false),
+        ("owner/other", false),
+    ] {
+        let Ok(other) = route.parse::<Repository>() else {
+            panic!("valid compared route {route}");
+        };
+        assert_eq!(repository.same_origin(&other), same, "{route}");
+    }
+}
+
+#[test]
+fn target_matrix_requires_at_least_one_and_accepts_all_ten_variants() -> Result<(), toml::de::Error>
+{
+    let mut profile = draft(LIBC)?;
+    let mut template = profile.targets.remove(0);
+    profile.targets.clear();
+    assert_eq!(
+        profile.clone().validate(version()),
+        Err(ProfileError::EmptyTargets)
+    );
+    profile.product.windows_folder = None;
+    profile.targets.push(template.clone());
+    assert!(profile.clone().validate(version()).is_ok());
+    profile.targets.clear();
+
+    profile.product.windows_folder = Some("Test Product".into());
+    for arch in ["x86_64", "aarch64"] {
+        for (os, libc, extension) in [
+            ("linux", Some("gnu"), "tar.gz"),
+            ("linux", Some("musl"), "tar.gz"),
+            ("linux", Some("static"), "tar.gz"),
+            ("macos", None, "tar.gz"),
+            ("windows", None, "zip"),
+        ] {
+            template.os = os.into();
+            template.arch = arch.into();
+            template.libc = libc.map(str::to_owned);
+            template.asset = format!("{os}-{arch}-{}.{extension}", libc.unwrap_or("native"));
+            template.executable = if os == "windows" { "tool.exe" } else { "tool" }.into();
+            profile.targets.push(template.clone());
+        }
+    }
+    assert_eq!(
+        profile
+            .clone()
+            .validate(version())
+            .map(|valid| valid.targets.len()),
+        Ok(10)
+    );
+    profile.targets.push(template);
+    assert_eq!(
+        profile.validate(version()),
+        Err(ProfileError::TooManyTargets)
+    );
+    Ok(())
+}
+
+#[test]
+fn target_rules_check_extensions_and_size_boundaries() -> Result<(), toml::de::Error> {
+    let mut profile = draft(LIBC)?;
+    profile.targets[2].asset = "win.tar.gz".into();
+    assert_eq!(
+        profile.clone().validate(version()),
+        Err(ProfileError::InvalidAssetExtension)
+    );
+    profile.targets[2].asset = "win.zip".into();
+    profile.targets[2].executable = "tool".into();
+    assert_eq!(
+        profile.clone().validate(version()),
+        Err(ProfileError::InvalidExecutableExtension)
+    );
+    profile.targets[2].executable = "tool.EXE".into();
+
+    profile.targets[0].legal_files = (1..=16).map(|index| format!("LICENSE-{index}")).collect();
+    assert!(profile.clone().validate(version()).is_ok());
+    profile.targets[0].legal_files.push("NOTICE".into());
+    assert_eq!(
+        profile.clone().validate(version()),
+        Err(ProfileError::TooManyLegalFiles)
+    );
+    profile.targets[0].legal_files.pop();
+
+    let template = format!("{}{}.tar.gz", "a".repeat(9), "{version}".repeat(16));
+    profile.targets[0].asset.clone_from(&template);
+    assert_eq!(
+        profile
+            .clone()
+            .validate(version())
+            .map(|valid| valid.targets[0].asset.clone()),
+        Ok(format!("{}{}.tar.gz", "a".repeat(9), "1.2.3".repeat(16))),
+    );
+    profile.targets[0].asset = format!("a{template}");
+    assert_eq!(
+        profile.validate(version()),
+        Err(ProfileError::Invalid {
+            field: Field::Asset,
+            reason: GrammarError::InvalidToken
+        }),
+    );
     Ok(())
 }
 

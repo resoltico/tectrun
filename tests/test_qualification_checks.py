@@ -45,6 +45,19 @@ class QualificationChecksTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "python container disagrees"):
             image_pins(read("tests/gates/image-pin-broken.txt"), "3.15.3", "1.100.1")
 
+        source = read(".github/qualification/Dockerfile")
+        image_pins(source + "\nfrom --platform=linux/arm64 PYTHON\n", "3.15.3", "1.100.1")
+        for extra in (
+            "from alpine:latest",
+            " FROM --platform=linux/arm64 busybox AS extra",
+            "# comment \\\nFROM busybox",
+        ):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "pinned by digest"):
+                image_pins(f"{source}\n{extra}\n", "3.15.3", "1.100.1")
+        stale = source.replace("python:3.15.3-slim-trixie", "python:3.15.2-slim-trixie")
+        with self.assertRaisesRegex(ValueError, "python-debian container disagrees"):
+            image_pins(stale, "3.15.3", "1.100.1")
+
     def test_dependency_boundary_refuses_an_adapter_in_core(self) -> None:
         with self.assertRaisesRegex(ValueError, "tectrun-core.*tectrun-os"):
             dependency_boundary(read("tests/gates/metadata-broken.json"))

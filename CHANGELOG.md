@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Action required
 
 - Build release bundles with the Rust `tectrun` publisher or GitHub Action. The published builder needs neither Python nor a source checkout.
@@ -31,16 +33,9 @@
 
 ### Contributors
 
-- Regular macOS qualification and its reproduction lane wait for lint before requesting runners. Each Mac job reports separate timings for its native checks.
-
-- Re-running failed jobs now recovers the reproducible lane across attempts.
-
-- Qualification pins macos-26, serialises runs per ref, and shards the macOS nightly two ways per architecture.
-
-- Ported Qualification trigger deduplication and macOS environment assertions from `main`.
-
 - Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.
-- The owner adopted the engine and publisher commands and the GitHub Action on 2026-12-22.
+- Dispatch release qualification once on the release tag with `publish=true` to qualify, attest and publish the same candidate.
+- Qualification verifies native runner identity and compares independent builds. Failed jobs can be retried using verified replicas from earlier attempts.
 
 ## [0.3.0] - 2026-12-22
 

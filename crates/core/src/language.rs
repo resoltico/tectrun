@@ -135,9 +135,7 @@ fn candidate(input: &str) -> Option<Language> {
         return None;
     }
     let (primary, mut rest) = parts.split_first()?;
-    if primary.len() < 2 || !alphabetic(primary) {
-        return None;
-    }
+    let primary_language = catalog_tag(primary).or_else(|| Language::from_alias(primary))?;
     if primary.len() <= 3 {
         for _ in 0..3 {
             if let Some((_, tail)) = take_subtag(rest, |tag| tag.len() == 3 && alphabetic(tag)) {
@@ -182,7 +180,7 @@ fn candidate(input: &str) -> Option<Language> {
             }
         }
     }
-    catalog_tag(primary).or_else(|| Language::from_alias(primary))
+    Some(primary_language)
 }
 
 fn catalog_tag(tag: &str) -> Option<Language> {

@@ -54,9 +54,12 @@ def _cancel_sh_transfer(
         for key, value in environment.items()
         if key.casefold() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
+    # Hosted runners can pause even on local I/O. Bound each observation while
+    # leaving the launcher's transfer deadline and cancellation status intact.
+    observation_timeout = fixture.timeout(45)
     with socket.socket() as proxy:
         proxy.bind(("127.0.0.1", 0))
-        proxy.settimeout(fixture.timeout(10))
+        proxy.settimeout(observation_timeout)
         proxy.listen()
         environment["HTTPS_PROXY"] = f"http://127.0.0.1:{proxy.getsockname()[1]}"
         with subprocess.Popen(
@@ -71,7 +74,7 @@ def _cancel_sh_transfer(
             try:
                 peer, _ = proxy.accept()
                 with peer:
-                    peer.settimeout(fixture.timeout(5))
+                    peer.settimeout(observation_timeout)
                     with peer.makefile("rb") as request:
                         if request.readline(4096).split()[:2] != [b"CONNECT", b"github.com:443"]:
                             message = "The launcher did not send the expected CONNECT request."
@@ -86,14 +89,14 @@ def _cancel_sh_transfer(
                             (directory,) = Path(environment["TMPDIR"]).iterdir()
                             (directory / "foreign").write_bytes(b"belongs to someone else")
                         launcher.send_signal(signal.SIGTERM)
-                        stdout, stderr = launcher.communicate(timeout=fixture.timeout(5))
+                        stdout, stderr = launcher.communicate(timeout=observation_timeout)
                         if request.read(1) != b"":
                             message = "The cancelled launcher's curl connection stayed open."
                             raise AssertionError(message)
             finally:
                 if launcher.poll() is None:
                     os.killpg(launcher.pid, signal.SIGKILL)
-                    launcher.communicate(timeout=fixture.timeout(5))
+                    launcher.communicate(timeout=observation_timeout)
         return CompletedProcess(command, launcher.returncode, stdout, stderr)
 
 

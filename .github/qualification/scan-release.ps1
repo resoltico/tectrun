@@ -27,7 +27,16 @@ $scanner = if ($null -ne $platform) {
 if (-not (Test-Path -LiteralPath $scanner -PathType Leaf)) {
     throw 'The Microsoft Defender command-line scanner is missing.'
 }
-Update-MpSignature
+try {
+    Update-MpSignature
+} catch {
+    Write-Warning $_.Exception.Message
+    Write-Output 'Trying the direct Microsoft Defender signature update source.'
+    & $scanner -SignatureUpdate -MMPC
+    if ($LASTEXITCODE -ne 0) {
+        throw "Microsoft Defender direct signature update failed (exit $LASTEXITCODE)."
+    }
+}
 foreach ($prefix in @('tectrun-engine', 'tectrun')) {
     $name = "$prefix-$Version-windows-$Architecture.exe"
     $candidate = Join-Path $Directory $name

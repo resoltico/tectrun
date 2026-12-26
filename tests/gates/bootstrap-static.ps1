@@ -32,15 +32,28 @@ if ($RuntimeProfileDirectory) {
     Import-Module -Name (Join-Path $analyzer.ModuleBase $collector)
     $modulePath = $env:PSModulePath
     try {
-        # Capture the inbox commands for this edition and architecture.
-        $env:PSModulePath = Join-Path $PSHOME 'Modules'
+        # The collector imports each discovered module. The bootstrap uses
+        # Core, Management and Utility. The collector adds Core itself.
+        $inboxModules = Join-Path $PSHOME 'Modules'
+        $env:PSModulePath = $inboxModules
+        $otherModules = @(Get-ChildItem -LiteralPath $inboxModules -Directory |
+            Where-Object Name -NotIn @('Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') |
+            ForEach-Object FullName)
         $runtimeProfile = Join-Path $profileDirectory 'tectrun-runtime.json'
-        New-PSCompatibilityProfile -PlatformId 'tectrun-runtime' -Validate -OutFile $runtimeProfile | Out-Null
+        Write-Output 'Collecting the PowerShell runtime compatibility profile.'
+        $collection = @{
+            PlatformId = 'tectrun-runtime'
+            Validate = $true
+            OutFile = $runtimeProfile
+        }
+        if ($otherModules.Count -gt 0) { $collection.ExcludeModulePathPrefix = $otherModules }
+        New-PSCompatibilityProfile @collection | Out-Null
     } finally {
         $env:PSModulePath = $modulePath
     }
     $targetProfiles += 'tectrun-runtime'
 }
+Write-Output 'Analyzing the rendered PowerShell launchers.'
 $settings = @{
     Rules = @{
         PSUseCompatibleSyntax = @{ Enable = $true; TargetVersions = @('5.1', '7.0') }

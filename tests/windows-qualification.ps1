@@ -102,7 +102,9 @@ if ($Lane -eq 'native') {
         '-RuntimeProfileDirectory', (Join-Path $env:RUNNER_TEMP 'bootstrap-compatibility'))
     $env:TECTRUN_TEST_BOOT_PS = $runtime
     $env:TECTRUN_TEST_BOOT_PS_MODE = 'full'
+    Write-Output 'Running the PowerShell launcher tests in FullLanguage mode.'
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'boot-powershell')
     $env:TECTRUN_TEST_BOOT_PS_MODE = 'constrained'
+    Write-Output 'Running the PowerShell launcher tests in ConstrainedLanguage mode.'
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'boot-powershell')
 }

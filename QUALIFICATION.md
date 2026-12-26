@@ -35,7 +35,11 @@ The hosted job logs identify the tested revision and platform. macOS 15 on both 
 
 Windows x64 and ARM64 passed the native Rust tests, all 26 end-to-end cases, and the 501-sequence model on `034a1e0`. After correcting the console and cleanup fixtures, both hosts passed the six disposable-user cases and abrupt supervisor cancellation on `e856c09`. All seven PowerShell BOOT configurations passed on `0b70ebb`. [Windows runtime baseline](https://github.com/resoltico/tectrun/actions/runs/51046382546) · [Corrected Windows fixtures](https://github.com/resoltico/tectrun/actions/runs/51059235909) · [PowerShell matrix](https://github.com/resoltico/tectrun/actions/runs/51053837633)
 
-Record exact completion of the full hosted gate and reproducibility on the candidate commit. Positive Windows HTTPS installation and update against a trusted downstream fixture, enforced Windows application control, Defender-induced contention, macOS 15 browser provenance, the full nightly suites, and actual publication need their own evidence.
+PR #11 passed Required qualification on `ad98c62` after rerunning the unsuccessful jobs. The comparison accepted all six pairs of engines and all six pairs of publishers, including the macOS ARM64 publisher pair that spanned attempts. This regular run qualified the Windows runtime and launcher lanes, macOS 15 and 26, and the Linux storage-loss lane. [Hosted qualification, attempt 2](https://github.com/resoltico/tectrun/actions/runs/51787785699/attempts/2)
+
+The separate December 25 scheduled run on `f723b9a` reported a Linux x64 version-probe timeout at replay seed `19822` and 73 surviving core mutations. Positive Windows HTTPS installation and update against a trusted downstream fixture, enforced Windows application control, Defender-induced contention, macOS 15 browser provenance, green nightly qualification, and actual publication require separate evidence. [Scheduled qualification](https://github.com/resoltico/tectrun/actions/runs/51774232070)
+
+The post-merge run on `fcc7189` reported another Linux x64 version-probe timeout at seed `410`. Both seeds passed using that run's x64 binaries under local Linux emulation. Native runner timing remains unresolved. GitHub also reported that no hosted macOS ARM64 runner acquired one engine replica. [Post-merge qualification](https://github.com/resoltico/tectrun/actions/runs/51874966063)
 
 ## Set up a clean checkout
 

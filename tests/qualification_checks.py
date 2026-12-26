@@ -65,12 +65,33 @@ def pin_consistency(
 def image_pins(dockerfile: str, python_pin: str, rust_pin: str) -> None:
     """Require immutable base images and match toolchain image tags to their pins."""
     stages: dict[str, str] = {}
-    for base, stage in re.findall(r"^FROM ([^ \n]+) AS ([a-z0-9-]+)$", dockerfile, flags=re.MULTILINE):
-        if base not in stages and not re.fullmatch(r".+@sha256:[0-9a-f]{64}", base):
-            message = f"The {stage} image must be pinned by digest."
+    instructions = re.sub(r"(?m)^[ \t]*#.*\n?", "", dockerfile)
+    for line in re.sub(r"\\\n[ \t]*", " ", instructions).splitlines():
+        if not re.match(r"[ \t]*FROM\s", line, flags=re.IGNORECASE):
+            continue
+        declaration = re.fullmatch(
+            r"[ \t]*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+([\w.-]+))?\s*",
+            line,
+            flags=re.IGNORECASE,
+        )
+        if declaration is None:
+            message = f"Cannot check the Docker base image declaration {line!r}."
             raise ValueError(message)
-        stages[stage] = base
-    expected = {"python": f"python:{python_pin.strip()}-alpine@", "rust": f"rust:{rust_pin}-alpine@"}
+        base, stage = declaration.groups()
+        if (
+            base != "scratch"
+            and base.lower() not in stages
+            and not re.fullmatch(r"[^$]+@sha256:[0-9a-f]{64}", base)
+        ):
+            message = f"The {stage or base} image must be pinned by digest."
+            raise ValueError(message)
+        if stage is not None:
+            stages[stage.lower()] = base
+    expected = {
+        "python": f"python:{python_pin.strip()}-alpine@",
+        "python-debian": f"python:{python_pin.strip()}-slim-trixie@",
+        "rust": f"rust:{rust_pin}-alpine@",
+    }
     for stage, version in expected.items():
         if not stages.get(stage, "").startswith(version):
             message = f"The {stage} container disagrees with the toolchain pin."

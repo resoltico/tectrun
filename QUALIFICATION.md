@@ -4,6 +4,8 @@
 
 The [qualification workflow](.github/workflows/qualify.yml) requires lint and Rust checks, native lifecycle and model runs, launcher cases, and independent release builds. The [test inventory](tests/inventory.toml) names the Python cases expected in each lane. The runner compares discovered IDs with that inventory and checks required completion. A missing, extra, skipped or early-returning required case fails qualification.
 
+Regular macOS qualification and the Qualification workflow's reproduction lane wait for lint to pass before requesting runners. The required verdict still fails when lint blocks either lane. Each macOS target runs its native checks on one runner, with separate timings for the build, adapters, installer, launcher, lifecycle model, and filesystem checks. Scheduled runs do not depend on lint.
+
 | Lane | Configured environments and coverage |
 | --- | --- |
 | Rust and portable tests | Ubuntu 24.04. Zero-retry Rust tests, Python inventory checks, ShellCheck-enabled actionlint, Clippy, cargo-deny, and rejecting fixtures for the build and policy gates. |
@@ -206,4 +208,13 @@ The release workflow verifies that the tag, checkout and workflow identify the s
 
 Tectrun uses GitHub build provenance and the Apple linker's ARM64 ad-hoc signature. The release procedure requires no paid Apple notarization or Microsoft code signing. [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 
-Qualification runs on pull requests, merge groups, pushes to `main`, manual dispatch and workflow calls; a branch without a pull request does not run automatically, so open a draft pull request or dispatch manually. When a macOS job is cancelled without a runner ever being assigned and the run carries GitHub's capacity-constraints notice, re-run the failed jobs; that is capacity shedding, not a qualification result. Re-running failed jobs is safe for the reproducible lane: copies preserved from earlier attempts are compared across attempts and must be byte-identical.
+Qualification runs on pull requests, merge groups, pushes to `main` or to tags not starting with `v`, manual dispatch, workflow calls, and the nightly schedule. For a branch other than `main`, open a draft pull request or dispatch manually.
+
+If GitHub cancels a macOS job without assigning a runner and reports capacity constraints, look up the job's `databaseId` and retry it in the same run:
+
+```sh
+gh run view RUN_ID --json jobs --jq '.jobs[] | {name, databaseId}'
+gh run rerun --job JOB_ID
+```
+
+If several jobs failed, use `gh run rerun RUN_ID --failed`. Successful reproduction copies can carry forward and must still match byte for byte. If a needed artifact has expired, rerun the whole workflow to rebuild it. For a nightly run, rerun the original scheduled run or wait for the next one; a manual dispatch selects regular qualification. Linux fixture binaries are retained for two days and reproduction artifacts for seven.

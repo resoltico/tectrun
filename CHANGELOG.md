@@ -31,6 +31,8 @@
 
 ### Contributors
 
+- Regular macOS qualification and its reproduction lane wait for lint before requesting runners. Each Mac job reports separate timings for its native checks.
+
 - Re-running failed jobs now recovers the reproducible lane across attempts.
 
 - Qualification pins macos-26, serialises runs per ref, and shards the macOS nightly two ways per architecture.

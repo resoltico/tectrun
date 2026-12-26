@@ -118,10 +118,12 @@ jobs:
     uses: ./.github/workflows/qualify-windows.yml
 
   reproducible:
+    needs: lint
     if: github.event_name != 'schedule' && toJSON(inputs.run_reproduction) != 'false'
     uses: ./.github/workflows/reproduce.yml
 
   macos:
+    needs: lint
     if: github.event_name != 'schedule'
     name: macOS (${{ matrix.runner }})
     strategy:
@@ -194,19 +196,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Build the native tools and exercise the adapters
-        run: |
-          sh .github/qualification/build-test-engines.sh "$TECTRUN_TEST_BIN_DIR"
-          cargo test --locked -p tectrun-os
+      - name: Build the native test tools
+        run: sh .github/qualification/build-test-engines.sh "$TECTRUN_TEST_BIN_DIR"
+      - name: Exercise the native adapters
+        run: cargo test --locked -p tectrun-os
       - name: Verify the Apple Silicon linker signature
         if: runner.arch == 'ARM64'
         run: |
           codesign --verify "$TECTRUN_TEST_BIN_DIR/tectrun-engine"
-      - name: Run installer, launcher and model qualification
-        run: |
-          python -m tests.engine_qualification --lane e2e
-          TECTRUN_TEST_BOOT_SH='sh' python -m tests.engine_qualification --lane boot-sh
-          python -m tests.engine_qualification --lane model
+      - name: Qualify the installer
+        run: python -m tests.engine_qualification --lane e2e
+      - name: Qualify the stock sh launcher
+        run: TECTRUN_TEST_BOOT_SH='sh' python -m tests.engine_qualification --lane boot-sh
+      - name: Qualify the lifecycle model
+        run: python -m tests.engine_qualification --lane model
       - name: Exercise install on a case-sensitive APFS volume
         run: |
           image="$RUNNER_TEMP/tectrun-case-sensitive.dmg"

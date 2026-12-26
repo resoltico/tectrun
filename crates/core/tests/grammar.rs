@@ -5,8 +5,9 @@ use proptest::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use tectrun_core::grammar::{
-    ProbeOutput, Revision, Version, classify_probe_output, is_windows_reserved, normalize_display,
-    validate_basename, validate_command, validate_environment_prefix, validate_product_id,
+    GrammarError, MAX_PROFILE_BYTES, ProbeOutput, Revision, Sha256, Version, classify_probe_output,
+    is_windows_reserved, normalize_display, normalize_windows_folder, validate_basename,
+    validate_command, validate_environment_prefix, validate_product_id,
 };
 
 #[derive(Deserialize)]
@@ -76,6 +77,47 @@ fn version_tag_basename_and_display_boundaries() {
     assert!(normalize_display(&"é".repeat(120)).is_ok());
     assert!(normalize_display(&"é".repeat(121)).is_err());
     assert_eq!(normalize_display("cafe\u{301}"), Ok("café".into()));
+}
+
+#[test]
+fn profile_document_limit_is_64_kib() {
+    assert_eq!(MAX_PROFILE_BYTES, 65_536);
+}
+
+#[test]
+fn revision_and_digest_preserve_the_validated_text() {
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    let Ok(value) = revision.parse::<Revision>() else {
+        panic!("valid revision fixture");
+    };
+    assert_eq!(value.as_str(), revision);
+    let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let Ok(value) = digest.parse::<Sha256>() else {
+        panic!("valid digest fixture");
+    };
+    assert_eq!(value.as_str(), digest);
+    assert_eq!(
+        "a".repeat(63).parse::<Sha256>(),
+        Err(GrammarError::InvalidDigest)
+    );
+    assert_eq!(
+        "A".repeat(64).parse::<Sha256>(),
+        Err(GrammarError::InvalidDigest)
+    );
+}
+
+#[test]
+fn windows_folder_normalizes_display_and_refuses_path_metacharacters() {
+    assert_eq!(
+        normalize_windows_folder("Cafe\u{301} Tool"),
+        Ok("Café Tool".into())
+    );
+    for folder in [".", "..", "Path;Tool", "Tool%"] {
+        assert_eq!(
+            normalize_windows_folder(folder),
+            Err(GrammarError::InvalidToken)
+        );
+    }
 }
 
 proptest! {

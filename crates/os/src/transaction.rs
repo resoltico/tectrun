@@ -452,7 +452,9 @@ fn undo(location: &Location, manifest: &Manifest, effect: Effect) -> Result<(), 
             rename_effect(location, manifest, asset, from, to, true)
         }
         Effect::RestorePath(index) => {
-            path_work(manifest, index)?.restore()?;
+            if !cfg!(feature = "mutant-skip-path-rollback") {
+                path_work(manifest, index)?.restore()?;
+            }
             Ok(())
         }
         Effect::ApplyPath(_) => Err(Error::InvalidDescriptor),

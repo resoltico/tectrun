@@ -154,4 +154,12 @@ fn committed_uninstall_does_not_restore_retired_state() {
         }),
         None,
     );
+    assert_eq!(
+        plan.recovery(JournalProgress {
+            completed: steps.len() - 1,
+            pending: true,
+            committed: true,
+        }),
+        None,
+    );
 }

@@ -25,7 +25,13 @@
     "de-DE-u-ca-gregory-U-co-phonebk": "en", "de-DE-u-ca-a": "en",
     "de-DE-1901-1901": "en", "de-DE-rozaj-ROZAJ": "en",
     "zh-TW-u-ca-a-foo-a-bar": "en", "de-DE-x-one-u-a": "de",
-    "de ch": "en", "de-$$": "en", "%%%%%%%%%%%%%%%%%%%%": "en"
+    "de ch": "en", "de-$$": "en", "%%%%%%%%%%%%%%%%%%%%": "en",
+    "de-DE-1901": "de", "de-DE-rozaj": "de", "de-DE-abcdefgh": "de",
+    "de-DE-abcdefghi": "en", "de-DE-ab12": "en", "de-DE-12": "en",
+    "de-419": "de", "de-1ab": "en", "de-abc-DE": "de",
+    "de-1-aa-9-bb": "de", "de-x": "en",
+    "de@mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm": "de",
+    "de@mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm": "en"
   },
   "selection": [
     {"id":"cli-precedes-environment","cli":"ja-JP","environment":"lv-LV","locale":{"platform":"windows","preferred":["en-US"]},"allowed":["ja","lv"],"expected":"ja"},

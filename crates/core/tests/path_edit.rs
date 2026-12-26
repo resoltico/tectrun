@@ -7,7 +7,7 @@ use tectrun_core::path_edit::{
     Append, PathAdmission, PathRequest, Removal, StartupEntry, StartupInputs, StartupRefusal,
     WindowsKind, WindowsRemoval, WindowsValue, add_windows_entry, append_startup_line,
     can_edit_unix_path, can_edit_windows_path, path_admission, remove_startup_line,
-    remove_windows_entry, startup_files, startup_line,
+    remove_windows_entry, startup_files, startup_line, unix_path_contains,
 };
 
 #[derive(Deserialize)]
@@ -174,6 +174,73 @@ fn path_edits_leave_user_duplicates_and_later_edits() {
             units: vec![],
             kind: WindowsKind::Expandable
         }))
+    );
+}
+
+#[test]
+fn unix_path_requires_an_exact_segment() {
+    assert!(unix_path_contains(
+        b"/bin:/tools/bin:/usr/bin",
+        b"/tools/bin"
+    ));
+    assert!(!unix_path_contains(b"/bin:/tools/bin:/usr/bin", b"/tools"));
+}
+
+#[test]
+fn startup_append_leaves_present_lines_and_records_only_added_separators() {
+    assert_eq!(
+        append_startup_line(b"other\nmarker", b"marker"),
+        Append::Present
+    );
+    for (before, bytes, inserted_separator) in [
+        (b"".as_slice(), b"marker\n".as_slice(), false),
+        (b"other\n", b"other\nmarker\n", false),
+        (b"other", b"other\nmarker\n", true),
+    ] {
+        assert_eq!(
+            append_startup_line(before, b"marker"),
+            Append::Added {
+                bytes: bytes.to_vec(),
+                inserted_separator
+            },
+        );
+    }
+}
+
+#[test]
+fn windows_path_leaves_existing_entries_and_removes_only_the_owned_segment() {
+    let value = WindowsValue {
+        units: "A;B;C".encode_utf16().collect(),
+        kind: WindowsKind::String,
+    };
+    let entry = [u16::from(b'B')];
+    assert_eq!(add_windows_entry(Some(&value), &entry, false), None);
+    assert_eq!(add_windows_entry(None, &entry, true), None);
+    assert_eq!(add_windows_entry(None, &[u16::from(b';')], false), None);
+    assert_eq!(
+        remove_windows_entry(Some(&value), &entry, false),
+        WindowsRemoval::Changed(Some(WindowsValue {
+            units: "A;C".encode_utf16().collect(),
+            kind: WindowsKind::String,
+        }))
+    );
+    assert_eq!(
+        remove_windows_entry(Some(&value), &[u16::from(b'C')], false),
+        WindowsRemoval::Changed(Some(WindowsValue {
+            units: "A;B".encode_utf16().collect(),
+            kind: WindowsKind::String,
+        }))
+    );
+    let user_recreated = WindowsValue {
+        units: entry.to_vec(),
+        kind: WindowsKind::String,
+    };
+    assert_eq!(
+        remove_windows_entry(Some(&user_recreated), &entry, true),
+        WindowsRemoval::Changed(Some(WindowsValue {
+            units: vec![],
+            kind: WindowsKind::String
+        })),
     );
 }
 

@@ -47,6 +47,20 @@ required = ["sample.exe"]
 members = [{ path = "parent/CONIN$.txt", error = "unsafe-path" }]
 
 [[case]]
+id = "keep an ordinary Windows member"
+windows = true
+required = ["sample.exe"]
+members = [{ path = "sample.exe", bytes = 3, selected = 0 }]
+
+[[case]]
+id = "keep a Unix member whose name is reserved on Windows"
+required = ["sample"]
+members = [
+    { path = "parent/CONIN$.txt", bytes = 3 },
+    { path = "sample", bytes = 3, selected = 0 },
+]
+
+[[case]]
 id = "reject case colliding members on insensitive filesystems"
 case_insensitive = true
 required = ["sample"]

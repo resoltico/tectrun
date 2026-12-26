@@ -41,6 +41,7 @@
 
 - Build the Rust workspace with the pinned toolchain. Python 3.15 runs the qualification harness and independent reference model.
 - Pin external qualification Docker base images by digest and keep both Python image versions aligned with `.python-version`.
+- Windows qualification checks launchers against a compatibility profile collected from each tested PowerShell runtime.
 - The owner adopted the engine and publisher commands and the GitHub Action on 2026-12-22.
 
 ## [0.3.0] - 2026-12-22

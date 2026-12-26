@@ -98,7 +98,8 @@ if ($Lane -eq 'native') {
     Invoke-CheckedProgram $python @('-c', $prepare, $fixture)
     $bundle = Join-Path $fixture 'bundle'
     Invoke-CheckedProgram $runtime @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-        'tests/gates/bootstrap-static.ps1', '-Bundle', $bundle)
+        'tests/gates/bootstrap-static.ps1', '-Bundle', $bundle,
+        '-RuntimeProfileDirectory', (Join-Path $env:RUNNER_TEMP 'bootstrap-compatibility'))
     $env:TECTRUN_TEST_BOOT_PS = $runtime
     $env:TECTRUN_TEST_BOOT_PS_MODE = 'full'
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'boot-powershell')

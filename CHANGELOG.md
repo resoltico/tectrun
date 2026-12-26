@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Action required
 
 - Build release bundles with the Rust `tectrun` publisher or GitHub Action. The published builder needs neither Python nor a source checkout.

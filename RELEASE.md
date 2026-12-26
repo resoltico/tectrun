@@ -11,7 +11,7 @@ Use this guide to publish a product with Tectrun. For the release of Tectrun its
 
 ### Build with GitHub Actions
 
-In the product workflow, check out the product commit and build the archives first. Pin this composite Action to the full reviewed Tectrun commit SHA and replace `REVIEWED_TECTRUN_COMMIT` below. Give the build job `contents: read`. Carry the verified bundle to the product release job for upload.
+In the product workflow, check out the product commit and build the archives first. Pin the Action to a full reviewed Tectrun commit SHA in place of `REVIEWED_TECTRUN_COMMIT`. The build job needs Bash, curl, GitHub CLI with release and attestation verification, and `contents: read`. Pass the verified bundle to the job that uploads the release assets.
 
 ```yaml
 - uses: resoltico/tectrun@REVIEWED_TECTRUN_COMMIT
@@ -24,33 +24,54 @@ In the product workflow, check out the product commit and build the archives fir
     output: installer-bundle
 ```
 
-`tectrun-tag` selects the published Tectrun builder and its engine set. `tag` selects the product release. `profile` defaults to `tectrun.toml` and `product-revision` defaults to the current workflow commit. Set `product-revision` explicitly when the archives came from a different commit. `output` must be a new directory with an existing parent. For an automated setting check, pass `immutable-releases-token` from a secret scoped to the product repository with Administration read access. The Action verifies the Tectrun release and publisher's build attestation, then runs `build` and `verify`. [Action inputs](action.yml) · [Immutable release setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+`tectrun-tag` selects the published Tectrun builder and its engine set. `tag` selects the product release. `profile` defaults to `tectrun.toml` and `product-revision` defaults to the current workflow commit. Set `product-revision` explicitly when the archives came from a different commit. `output` must be a new directory with an existing parent. The Action verifies the Tectrun release and the publisher's build attestation, then runs `build` and `verify`. [Action inputs](action.yml)
+
+For an automated immutability check, run the workflow in the repository that publishes the product and pass a secret with Administration read access for that repository as `immutable-releases-token`. The check uses the repository that runs the workflow. If you publish from a separate repository, verify the release destination's setting there. [Immutable release setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
 
 ### Build with the CLI
 
-Use a verified `tectrun` publisher from the matching Tectrun release. Run both commands against the same final archive directory and release identity.
+Download the publisher for your operating system and architecture from [Tectrun releases](https://github.com/resoltico/tectrun/releases). Choose an asset named `tectrun-<version>-<os>-<arch>`, with `.exe` on Windows. The OS is `linux`, `macos` or `windows`, and the architecture is `x86_64` or `aarch64`. Keep the published basename while verifying the file.
+
+For example, to download and verify the Linux x86-64 publisher for Tectrun `v0.4.0`, run these commands from the product checkout. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) · [Build attestation verification](https://cli.github.com/manual/gh_attestation_verify)
 
 ```sh
-tectrun build --profile tectrun.toml --tag v1.2.3 \
-    --product-revision "$product_revision" --archives dist --output installer-bundle
-tectrun verify --profile tectrun.toml --tag v1.2.3 \
-    --product-revision "$product_revision" --archives dist --output installer-bundle
+tectrun_tag=v0.4.0
+publisher=tectrun-${tectrun_tag#v}-linux-x86_64
+gh release verify "$tectrun_tag" --repo resoltico/tectrun &&
+    gh release download "$tectrun_tag" --repo resoltico/tectrun --pattern "$publisher" &&
+    gh release verify-asset "$tectrun_tag" "./$publisher" --repo resoltico/tectrun &&
+    gh attestation verify "./$publisher" --repo resoltico/tectrun \
+        --signer-workflow resoltico/tectrun/.github/workflows/release-qualification.yml \
+        --source-ref "refs/tags/$tectrun_tag" --deny-self-hosted-runners &&
+    chmod u+x "./$publisher"
+```
+
+After verification succeeds, use the same release identity and final archive directory for both commands. The example uses the current checkout's revision. If another commit produced the archives, use that commit's full Git object ID instead.
+
+```sh
+product_revision=$(git rev-parse --verify HEAD)
+"./$publisher" build --profile tectrun.toml --tag v1.2.3 \
+    --product-revision "$product_revision" --archives dist --output installer-bundle &&
+    "./$publisher" verify --profile tectrun.toml --tag v1.2.3 \
+        --product-revision "$product_revision" --archives dist --output installer-bundle
 ```
 
 A bundle contains the canonical `release-plan.json`, `install.sh`, `install.ps1`, both Quick Install launchers and the six engine binaries. The release plan binds the product archives and engines to their SHA-256 digests. The launchers embed it. The published builder checks the six engine files against the digests embedded in that builder. Use `--engines DIR` to supply all six exact files locally. A builder built for development requires this option and records an all-zero Tectrun revision. [Build and verify implementation](crates/builder-cli/src/builder.rs)
 
 ### Verify a saved installer
 
-In these examples, `product_repo` is the GitHub `owner/repository` that published the asset and `tag` is the exact release tag. Verify each file you intend to run. The same command checks `.ps1` and Quick Install launchers when you supply the saved filename.
+Use the repository and exact tag shown on the product release. Replace the example values below and run the commands from the directory containing the download. Verify each file you plan to run. Use its saved filename for PowerShell or Quick Install launchers.
 
 ```sh
-gh release verify "$tag" --repo "$product_repo"
-gh release verify-asset "$tag" ./install.sh --repo "$product_repo"
+product_repo=my-org/my-tool
+product_tag=v1.2.3
+gh release verify "$product_tag" --repo "$product_repo" &&
+    gh release verify-asset "$product_tag" ./install.sh --repo "$product_repo"
 ```
 
 You can also compare the saved file's SHA-256 with the digest GitHub displays for that release asset. Use `shasum -a 256 ./install.sh` or `Get-FileHash -LiteralPath .\install.ps1 -Algorithm SHA256`. The launcher verifies the engine and the engine verifies the product archive. Review the saved launcher before executing it. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
 
-For a saved-launcher rehearsal, choose an absolute disposable destination. On Unix run `sh ./install.sh --install-dir "$destination"`. On Windows run `.\install.ps1 --install-dir $destination` in PowerShell. Invoke the engine under `.<command>-install/engine/` with `--uninstall` for the offline removal check. [End-user commands](README.md)
+For a saved-launcher rehearsal, choose an absolute disposable destination. On Unix run `sh ./install.sh --install-dir "$destination" --no-modify-path`. On Windows run `.\install.ps1 --install-dir $destination --no-modify-path` in PowerShell. Run `uninstall` with the engine under `.<command>-install/engine/` for the offline removal check. Rehearse PATH changes separately in a disposable account. [End-user commands](README.md)
 
 ## Product integration contract
 
@@ -107,8 +128,6 @@ For a supervised product also rehearse failed stop, activation, start and data h
 
 Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and a local mirror needs `cp`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
 
-For the earlier generated installer, see the [v0.2.0 POSIX requirements](https://github.com/resoltico/tectrun/blob/v0.2.0/RELEASE.md#posix-runtime-requirements).
-
 Choose a writable local filesystem with atomic no-replace renames and working kernel locks. Unix installation on NFS is unsupported. If WSL's drvfs refuses the guarded rename, choose a directory on the distribution's native filesystem, such as `~/.local/bin`. [Filesystem adapter](crates/os/src/fs.rs)
 
 ## Linux compatibility
@@ -127,7 +146,7 @@ On Windows the launcher supports Windows PowerShell 5.1 and PowerShell 7. It use
 
 In ConstrainedLanguage, the launcher requires the inbox Utility module’s `Get-FileHash` to work under the active policy. A cold Windows PowerShell 5.1 session placed manually into ConstrainedLanguage can block that function’s hash implementation. In that case the launcher reports unavailable hashing and stops before running the engine. A digest mismatch is reported after the command supplies a valid SHA-256 value. The installer leaves language mode and application-control policy as configured. [PowerShell language modes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes)
 
-During the initial Windows launcher download, Ctrl+C closes the transfer and the launcher cleans up its scratch directory. Windows PowerShell 5.1 reports host exit status `0` when Ctrl+C interrupts `-File` and `1` when it interrupts `-Command`. This was verified with both saved launchers on Windows ARM64. A host exit status of `0` after Ctrl+C under `-File` is insufficient confirmation of installation. [Windows PowerShell host exit behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe?view=powershell-5.1)
+During the initial Windows launcher download, Ctrl+C stops the transfer and the launcher cleans up its scratch directory. Windows PowerShell 5.1 reports host exit status `0` when Ctrl+C interrupts `-File` and `1` when it interrupts `-Command`. After an interruption, check the installed command and its version before relying on the installation. [Windows PowerShell host exit behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe?view=powershell-5.1)
 
 ## Mirrors and offline use
 
@@ -143,10 +162,10 @@ An interrupted install, update or uninstall recovers on the next operation under
 
 Exit `3` means the operation committed and cleanup needs attention. This includes a saved launcher that cannot remove its own stage after a confirmed commit. Check what changed, resolve the reported filesystem or access failure, and retry the intended operation with the verified launcher or the installed engine. Leave the record, journal and any retained stage in place while resolving it. [Engine exit status](crates/engine-cli/src/exit.rs)
 
-On Linux ext4, new transactions and startup PATH records can use the filesystem UUID and inode-generation handle when the kernel exposes them. Recovery then accepts the same filesystem reattached under a different device number. Existing device-and-inode records and filesystems without the persistent identifiers continue to require the original device number. Older 0.4 development builds refuse the new identity representation. A bit-for-bit disk image clone preserves the original identifiers.
-
-On Windows, an executable that is still in use may be moved to a reported private directory after commit. The installer uses a sibling directory when the parent permits creating it, or a private directory inside the installation when the parent denies that permission. Remove the reported directory after the process using the retired image exits.
+On Linux ext4, transactions and startup PATH records can use the filesystem UUID and inode-generation handle when the kernel exposes them. Recovery then accepts the same filesystem reattached under a different device number. Device-and-inode records and filesystems without persistent identifiers require the original device number. A bit-for-bit disk image clone preserves the original identifiers.
 
 <a id="windows-uninstall-stage-recovery"></a>
 
-The manual stage-recovery instructions cited in the v0.3.0 changelog are in the [v0.3.0 release guide](https://github.com/resoltico/tectrun/blob/v0.3.0/RELEASE.md#windows-uninstall-stage-recovery).
+### Windows cleanup
+
+On Windows, an executable that is still in use may be moved to a reported private directory after commit. The installer uses a sibling directory when the parent permits creating it, or a private directory inside the installation when the parent denies that permission. Remove the reported directory after the process using the retired image exits.

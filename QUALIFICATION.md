@@ -17,29 +17,11 @@ Regular macOS qualification and the Qualification workflow's reproduction lane w
 
 Use the [Linux workflow](.github/workflows/qualify-linux.yml), [Windows workflow](.github/workflows/qualify-windows.yml), and [reproduction workflow](.github/workflows/reproduce.yml) for the current jobs and runner inputs. Docker stages and image digests are pinned in the [qualification Dockerfile](.github/qualification/Dockerfile). Rust tools, PowerShell versions, PSScriptAnalyzer, actionlint, ShellCheck and shfmt are pinned in the [toolchain inventory](tests/toolchains.json).
 
-### Local evidence
+### Read qualification results
 
-| Environment | Exercised |
-| --- | --- |
-| macOS 27.3 ARM64 | Native Rust and publisher tests, 33 end-to-end cases on both default and disposable case-sensitive APFS, and 22 launcher cases with native sh and again under Rosetta. The case-sensitive image held distinct `Case` and `case` names. An earlier model run covered 501 operation sequences with 4,008 actions and 208 before/after journal abort cases. Normal rollback passed and the rollback mutant produced the expected PATH divergence. The managed and fresh process-kill cases passed. |
-| Native Linux ARM64 containers | Alpine and Debian 12 each passed 23 end-to-end cases. A focused Debian 13 run passed three cases. Alpine also passed the full journal fault sweep and a scoped seeded run. Linux filesystem tests exercised noexec, Latin-1 paths, a read-only mount and ENOSPC. The five pinned stock images ran offline on ARM64. |
-| Linux x64 emulated on ARM64 | The pinned musl build and all five offline stock smokes passed. Alpine passed 22 of 23 end-to-end cases. The long-path case failed when emulated `/proc/self/exe` returned a truncated path with embedded NULs, reproduced with a standalone Rust program. The native Alpine x64 job passed the long-path case. |
-| macOS HTTPS and proxy | Real curl 8.14.1 exercised loopback TLS with a test-only trust bundle, HTTPS redirects, CONNECT and `NO_PROXY`. Controls rejected proxy and server errors, untrusted certificates, HTTP downgrade, redirect loops, and altered or truncated responses. A refused HTTPS update preserved the installed bytes. In a separate normal Safari download, the saved launcher kept its Safari-origin quarantine attribute through a local-mirror installation and offline uninstall. |
-| LazyFS on Linux ARM64 | The pinned build ran in Debian with an actual FUSE mount. The journal control lost unsynced data and preserved a synced frame. The guarded no-replace rename refused a vacant destination with `EINVAL`. |
-| Windows 11 ARM64 UTM | Native Windows PowerShell 5.1 installed from a saved launcher. A plan-based update with a live payload and an offline uninstall from the installed engine both returned 0 and cleared their transaction. Offline uninstall also completed when a parent ACL denied sibling creation. The system curl proxy-refusal test preserved the installed release. Native sharing-lock controls verified bounded retry. Six standard-user cases, including console code pages 932 and 936, passed. A separate supervisor cancellation test released the held file, stopped its worker tree, and removed the disposable account. Closed stdout after a committed installation returned status 3 if launcher cleanup also failed. An active Defender scan of local ARM64 test binaries found no threats and preserved their bytes. |
-| macOS ARM64 reproducibility | Two clean engine builds of `ebb5598` at identical logical checkout and output paths produced identical ad-hoc-signed binaries. SHA-256 `a65a942dcf9b3245fc5827cbc0f4b0aad55ebbbeb459f3d29c80221ad4c94858`. Relocated builds differed in the Mach-O UUID and signature. |
+Use the run for the candidate commit and its Required qualification result. Job logs identify the tested operating system, architecture, toolchain and fixture prerequisites. The reproduction jobs compare the two builds for each target before assembling the release assets. The release workflow also scans the Windows candidates with Defender.
 
-### Hosted evidence
-
-The hosted job logs identify the tested revision and platform. macOS 15 on both architectures, both native Alpine and Ubuntu architectures, and the Linux storage-loss suite passed on `49ce105`. The storage job exercised 208 LazyFS cache-loss cuts, 208 ext4 storage cuts, and the device-renumbering and substitution controls. [Hosted qualification](https://github.com/resoltico/tectrun/actions/runs/51050366893)
-
-Windows x64 and ARM64 passed the native Rust tests, all 26 end-to-end cases, and the 501-sequence model on `034a1e0`. After correcting the console and cleanup fixtures, both hosts passed the six disposable-user cases and abrupt supervisor cancellation on `e856c09`. All seven PowerShell BOOT configurations passed on `0b70ebb`. [Windows runtime baseline](https://github.com/resoltico/tectrun/actions/runs/51046382546) · [Corrected Windows fixtures](https://github.com/resoltico/tectrun/actions/runs/51059235909) · [PowerShell matrix](https://github.com/resoltico/tectrun/actions/runs/51053837633)
-
-PR #11 passed Required qualification on `ad98c62` after rerunning the unsuccessful jobs. The comparison accepted all six pairs of engines and all six pairs of publishers, including the macOS ARM64 publisher pair that spanned attempts. This regular run qualified the Windows runtime and launcher lanes, macOS 15 and 26, and the Linux storage-loss lane. [Hosted qualification, attempt 2](https://github.com/resoltico/tectrun/actions/runs/51787785699/attempts/2)
-
-The separate December 25 scheduled run on `f723b9a` reported a Linux x64 version-probe timeout at replay seed `19822` and 73 surviving core mutations. Positive Windows HTTPS installation and update against a trusted downstream fixture, enforced Windows application control, Defender-induced contention, macOS 15 browser provenance, green nightly qualification, and actual publication require separate evidence. [Scheduled qualification](https://github.com/resoltico/tectrun/actions/runs/51774232070)
-
-The post-merge run on `fcc7189` reported another Linux x64 version-probe timeout at seed `410`. Both seeds passed using that run's x64 binaries under local Linux emulation. Native runner timing remains unresolved. GitHub also reported that no hosted macOS ARM64 runner acquired one engine replica. [Post-merge qualification](https://github.com/resoltico/tectrun/actions/runs/51874966063)
+Use a trusted downstream release to qualify positive Windows HTTPS installation and update. Rehearse enforced Windows application control, Defender-induced contention and a browser-saved launch on macOS 15 in environments that exercise those exact conditions. The ordinary Windows lanes exercise local mirrors, HTTPS refusals, controlled sharing violations and simulated language modes.
 
 ## Set up a clean checkout
 
@@ -122,12 +104,7 @@ On a native Linux qualification runner, [the special-filesystem helper](.github/
 
 ### Windows
 
-The [Windows workflow](.github/workflows/qualify-windows.yml) runs `tests/windows-qualification.ps1` on isolated GitHub-hosted runners. It checks CPython and native process architecture, builds the target binaries, and selects either native, boot or nightly cases. Its native lane authorizes registry edits in the disposable account with `TECTRUN_TEST_DISPOSABLE_REGISTRY=1`. The standard-user and cancellation helpers receive `-DisposableVm`, the exact source revision and the tested binaries.
-
-```powershell
-.\tests\windows-qualification.ps1 -Lane native -Target x86_64-pc-windows-msvc
-.\tests\windows-qualification.ps1 -Lane boot -Target aarch64-pc-windows-msvc -Edition sts -PowerShellArch x86_64
-```
+The [Windows workflow](.github/workflows/qualify-windows.yml) runs `tests/windows-qualification.ps1` on isolated GitHub-hosted runners. Run that wrapper only in its hosted job context. It checks CPython and native process architecture, builds the target binaries, and selects either native, boot or nightly cases. Its native lane authorizes registry edits in the disposable account with `TECTRUN_TEST_DISPOSABLE_REGISTRY=1`. The standard-user and cancellation helpers receive `-DisposableVm`, the exact source revision and the tested binaries.
 
 For explicit PowerShell launcher tests, `TECTRUN_TEST_BOOT_PS` names the PowerShell executable and `TECTRUN_TEST_BOOT_PS_MODE` selects `full` or `constrained`. `TECTRUN_TEST_MODULES` identifies the pinned analyzer module. Each Windows launcher job collects a compatibility profile from its tested runtime and its Core, Management and Utility command modules. The analyzer checks the rendered launchers against that profile and the bundled Windows PowerShell 5.1 and PowerShell 7.0 x64 profiles. The matrix tests the pinned modern editions, native ARM64 and x64 emulation separately. The saved unsigned-script AllSigned case expects policy refusal. [PowerShell launcher lane](tests/windows-qualification.ps1) · [Compatibility gate](tests/gates/bootstrap-static.ps1)
 
@@ -186,29 +163,26 @@ The same job reattaches ext4 images to a different NBD device after interrupted 
 
 [Reproduction](.github/workflows/reproduce.yml) builds each engine twice from the same commit, in independent jobs on the target platform. It checks matching SHA-256 values and the logical checkout and output paths, then generates the canonical engine digest manifest. Both independent publisher jobs for each target build with this exact manifest as `TECTRUN_BUILDER_RELEASE_JSON`. The comparison checks the full candidate inventory before handing files to release qualification. It rejects a missing replica, changed bytes, different build paths or the fault-injection marker. [Release build controls](tests/test_release_build.py)
 
-The macOS lane keeps the Mach-O build UUID and the native ARM64 linker ad-hoc signature. Its repeat jobs use matching logical paths, remap prefixes, the same source epoch, disabled incremental compilation and Apple's reproducible linker option. The local ARM64 comparison established reproducibility under those conditions. The separate relocation experiment changed the UUID and the signature page hash. [Apple build UUID guidance](https://developer.apple.com/documentation/technotes/tn3178-checking-for-and-resolving-build-uuid-problems)
+The macOS lane keeps the Mach-O build UUID and the native ARM64 linker ad-hoc signature. Its repeat jobs use matching logical paths, remap prefixes, the same source epoch, disabled incremental compilation and Apple's reproducible linker option. The Mach-O UUID and signature depend on the logical build paths, so use the same paths for both replicas. [Apple build UUID guidance](https://developer.apple.com/documentation/technotes/tn3178-checking-for-and-resolving-build-uuid-problems)
 
 Record the source commit, target triple, runner and OS or image digest, toolchain, shell or PowerShell edition, test inventory and outcome, candidate digest, and relevant filesystem or console conditions. Record any unavailable or failed required checks with the release evidence. [Qualification workflow](.github/workflows/qualify.yml)
 
 ## Qualify and publish a Tectrun source tag
 
-The release workflow verifies that the tag, checkout and workflow identify the same commit in the history of the default branch. `VERSION` and the dated `CHANGELOG.md` section at that commit supply the released version and notes. Keep release preparation, tagging, and publishing separately authorized. [Release workflow](.github/workflows/release-qualification.yml)
+The release workflow binds the tag, checkout and workflow to the same commit on the default branch. `VERSION` and the dated `CHANGELOG.md` section at that commit supply the released version and notes. [Release workflow](.github/workflows/release-qualification.yml)
 
-1. Once release preparation is authorized, set `VERSION` and date the changelog section for the assigned version. Review the dated section as standalone release notes. Once tagging is authorized, put the existing release tag on the reviewed default-branch commit.
-2. A tag push runs verification. To request verification explicitly, dispatch the release workflow on the existing tag with `publish=false`. This runs qualification, reproducibility and Defender checks. The workflow's publish step requires a separate dispatch with an explicit publish opt-in. [Running a workflow manually](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
-
-   ```sh
-   gh workflow run release-qualification.yml --repo resoltico/tectrun --ref "$tag" -f publish=false
-   ```
-
-3. Review the compared, locally verified Windows engine assets from the successful qualification run. Use the free Microsoft Security Intelligence portal as a software developer to submit the exact Windows engine files for each release. Record the digests and submission IDs. The CI scan checks the Windows engines and publishers with active Defender and remediation disabled. A detection or an unavailable scanner fails that gate. [Microsoft software developer submission](https://www.microsoft.com/en-us/wdsi/filesubmission) · [Microsoft Defender scan options](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus)
-4. After publication is explicitly authorized, dispatch on the same tag with `publish=true`. The job needs the `TECTRUN_IMMUTABLE_RELEASES_TOKEN` secret with repository Administration read access to confirm immutable releases. It qualifies and compares fresh candidates, attests those exact files, verifies their provenance and checks the remote tag. It uploads a new draft and verifies the uploaded bytes before making it public. [Repository setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+1. Enable immutable releases in the Tectrun repository. Set the repository Actions secret `TECTRUN_IMMUTABLE_RELEASES_TOKEN` to a credential scoped to that repository with Administration read access. The workflow checks both prerequisites before starting qualification and checks immutability again before publication. [Repository setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+2. Set `VERSION`, date the changelog section for that version, and review it as standalone release notes. Tag the reviewed default-branch commit and push the tag. Dispatch the workflow once for publication.
 
    ```sh
+   tag="v$(cat VERSION)"
    gh workflow run release-qualification.yml --repo resoltico/tectrun --ref "$tag" -f publish=true
    ```
 
-5. Keep the workflow evidence for `gh release verify`, `gh release verify-asset` on all twelve assets, and the live publisher smoke test. The smoke uses the published publisher's embedded digests to fetch its engine set, then installs and removes a synthetic product through a real launcher. If a run leaves an unpublished draft, inspect that draft and its verified assets before authorizing any subsequent release action. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
+3. The run qualifies the tagged source, compares independent builds and scans the Windows engines and publishers with Defender. It attests those exact assets, verifies provenance and the remote tag, then uploads a draft and checks its bytes before publishing. The same run verifies the published immutable release and its twelve assets, then runs the live publisher and bootstrap smoke test. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
+4. Submit the exact Windows engine files through Microsoft's free software developer portal. Keep the digests, submission IDs, qualification run and publication verification with the release evidence. [Microsoft software developer submission](https://www.microsoft.com/en-us/wdsi/filesubmission) · [Microsoft Defender scan options](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus)
+
+For a verification-only rehearsal, dispatch on the version tag with `publish=false`. If publication stops after draft creation, check the draft’s assets and tag before retrying. If the release is already public, verify its published assets and repeat any failed smoke checks against that release.
 
 Tectrun uses GitHub build provenance and the Apple linker's ARM64 ad-hoc signature. The release procedure requires no paid Apple notarization or Microsoft code signing. [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 

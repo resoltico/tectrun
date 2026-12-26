@@ -108,11 +108,12 @@ if ($RuntimeProfileDirectory -and !$desktop) {
     $targetProfiles += 'tectrun-runtime'
 }
 Write-Output 'Analyzing the rendered PowerShell launchers.'
+# Rule settings need a plain string without the provider metadata from Join-Path.
 $settings = @{
     Rules = @{
         PSUseCompatibleSyntax = @{ Enable = $true; TargetVersions = @('5.1', '7.0') }
-        PSUseCompatibleCommands = @{ Enable = $true; TargetProfiles = $targetProfiles; ProfileDirPath = $profileDirectory }
-        PSUseCompatibleTypes = @{ Enable = $true; TargetProfiles = $targetProfiles; ProfileDirPath = $profileDirectory }
+        PSUseCompatibleCommands = @{ Enable = $true; TargetProfiles = $targetProfiles; ProfileDirPath = "$profileDirectory" }
+        PSUseCompatibleTypes = @{ Enable = $true; TargetProfiles = $targetProfiles; ProfileDirPath = "$profileDirectory" }
     }
 }
 foreach ($script in $launchers) {

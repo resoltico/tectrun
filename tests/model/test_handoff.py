@@ -9,6 +9,7 @@ import sys
 import textwrap
 import unittest
 from pathlib import Path
+lazy import fcntl
 
 from tests.model.driver import environment, releases, rules, step
 from tests.model.observation import Observation
@@ -21,27 +22,31 @@ class HandoffTests(unittest.TestCase):
 
     def test_outer_timeout_stops_the_handoff_descendant(self) -> None:
         fixture = textwrap.dedent("""
+            import fcntl
             import os
-            import signal
             import sys
-            from pathlib import Path
 
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             child = os.fork()
             if child:
                 os.waitpid(child, 0)
             else:
-                signal.alarm(15)
-                print("descendant ready", flush=True)
-                signal.sigwait({signal.SIGTERM})
-                Path(sys.argv[1]).write_text("stopped", encoding="ascii")
+                with open(sys.argv[1], "rb") as lock, open(sys.argv[2], "rb") as release:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    print("descendant ready", flush=True)
+                    release.read(1)
             """)
         with workspace() as root:
-            marker = root / "descendant-stopped"
-            with self.assertRaises(subprocess.TimeoutExpired) as trapped:
-                run_argv([sys.executable, "-c", fixture, marker], seconds=2)
-            self.assertEqual(trapped.exception.stdout, b"descendant ready\n")
-            self.assertEqual(marker.read_text(encoding="ascii"), "stopped")
+            active = root / "descendant-active"
+            active.touch()
+            release = root / "release-descendant"
+            os.mkfifo(release)
+            # Closing the writer also releases the fixture if the timeout
+            # implementation leaves the descendant running.
+            with release.open("r+b", buffering=0), active.open("rb") as lock:
+                with self.assertRaises(subprocess.TimeoutExpired) as trapped:
+                    run_argv([sys.executable, "-c", fixture, active, release], seconds=5)
+                self.assertEqual(trapped.exception.stdout, b"descendant ready\n")
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_installed_latest_and_explicit_version(self) -> None:
         if sys.platform == "win32":

@@ -56,8 +56,12 @@ class ReleaseBuildTests(unittest.TestCase):
                     ("api", "--paginate", "--slurp", releases + "?per_page=100"),
                     ("api", "--paginate", "--slurp", f"{releases}/42/assets?per_page=100"),
                 ]
-                responses = [json.dumps({"tag_name": "v0.3.0"}), _REVISION, json.dumps([[draft]]),
-                             json.dumps([assets])]
+                responses = [
+                    json.dumps({"tag_name": "v0.3.0"}),
+                    _REVISION,
+                    json.dumps([[draft]]),
+                    json.dumps([assets]),
+                ]
                 with (
                     self.subTest(assets=assets),
                     patch("tests.release_publish._gh", side_effect=responses) as gh,
@@ -95,25 +99,27 @@ class ReleaseBuildTests(unittest.TestCase):
                 stage = [
                     latest,
                     verify_tag,
-                    (("api", "--paginate", "--slurp", releases + "?per_page=100"),
-                     json.dumps([[dict(draft, draft=not retry, immutable=retry)]])),
+                    (
+                        ("api", "--paginate", "--slurp", releases + "?per_page=100"),
+                        json.dumps([[dict(draft, draft=not retry, immutable=retry)]]),
+                    ),
                 ]
                 if not retry:
                     publish_draft = ("api", endpoint, "--method", "PATCH", "-F", "draft=false")
-                    stage.extend((
-                        (inventory, json.dumps([[uploaded]])),
-                        verify_tag,
-                        latest,
-                        ((*publish_draft, "-f", "make_latest=false"), ""),
-                    ))
+                    stage.extend(
+                        (
+                            (inventory, json.dumps([[uploaded]])),
+                            verify_tag,
+                            latest,
+                            ((*publish_draft, "-f", "make_latest=false"), ""),
+                        )
+                    )
                 stage.append(latest)
                 published = (
                     ("api", endpoint),
                     json.dumps(dict(draft, draft=False, immutable=failure != "mutable")),
                 )
-                remote_inventory = json.dumps(
-                    [[extra if failure == "inventory" else uploaded]]
-                )
+                remote_inventory = json.dumps([[extra if failure == "inventory" else uploaded]])
                 public_checks = [
                     verify_tag,
                     (("release", "verify", tag, "--repo", repo), ""),

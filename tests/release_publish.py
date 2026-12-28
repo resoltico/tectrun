@@ -97,9 +97,9 @@ def _require_inventory(endpoint: str, tag: str, assets: list[Path]) -> None:
         json.loads(_gh("api", "--paginate", "--slurp", endpoint + "/assets?per_page=100")),
     )
     remote = [asset for page in uploaded for asset in page]
-    if any(asset["state"] != "uploaded" for asset in remote) or sorted(
-        asset["name"] for asset in remote
-    ) != [asset.name for asset in assets]:
+    if any(asset["state"] != "uploaded" for asset in remote) or sorted(asset["name"] for asset in remote) != [
+        asset.name for asset in assets
+    ]:
         msg = f"The release asset inventory differs for {tag}."
         raise ValueError(msg)
 

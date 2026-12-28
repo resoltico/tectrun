@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-28
+
 ### Action required
 
 - Remove `immutable-releases-token` from calls to the GitHub Action. Enable immutability in the release repository’s Settings and verify the published release. [Release guide](RELEASE.md)

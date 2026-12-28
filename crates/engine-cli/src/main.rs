@@ -31,7 +31,7 @@ use tectrun_core::{
 };
 use tectrun_os::{
     cancellation::Cancellation,
-    download, fs, host, installed,
+    download, fs, host,
     session::{self, ChildExit},
     transaction::Location,
 };
@@ -363,9 +363,6 @@ fn uninstall_plan(
 ) -> Result<Outcome, Failure> {
     if !present(location.install_dir())? {
         return Err(not_installed(location));
-    }
-    if let Some(format) = installed::legacy_record(location).map_err(Failure::unexpected)? {
-        return Err(Failure::refusal(Refusal::LegacyRecord, format));
     }
     let locked = Locked::acquire(location, presentation)?;
     let record = read_installed(location)?.ok_or_else(|| not_installed(location))?;

@@ -13,8 +13,8 @@ from tests.release_qualification import stable_version
 from tests.tectrun_fixture import host_platform, prepare, require, run_argv, workspace
 
 
-def smoke(version: str, assets: Path) -> None:
-    """Use previously verified release binaries, then install a synthetic product locally."""
+def smoke(version: str, assets: Path, *, local: bool = False) -> None:
+    """Install a synthetic product with verified binaries and the selected engine source."""
     version = stable_version(version)
     system, arch = host_platform()
     target = next(item for item in TARGETS if (item["system"], item["arch"]) == (system, arch))
@@ -44,8 +44,9 @@ def smoke(version: str, assets: Path) -> None:
             "--output",
             online,
         ]
-        # No local engine override: the attested publisher must consume the
-        # six newly published Tectrun release assets against embedded digests.
+        if local:
+            args.extend(["--engines", assets])
+        # The public smoke consumes the newly published engines by exact tag.
         require(run_argv([tools / "tectrun", "build", *args]))
         require(run_argv([tools / "tectrun", "verify", *args]))
         shutil.copyfile(release.archive, online / release.asset)
@@ -67,12 +68,15 @@ def smoke(version: str, assets: Path) -> None:
 
 
 def main() -> None:
-    """Run the post-publication bootstrap check."""
+    """Run the candidate or public bootstrap check."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
     parser.add_argument("assets", type=Path)
+    parser.add_argument(
+        "--local", action="store_true", help="Use the candidate engine assets before publication."
+    )
     args = parser.parse_args()
-    smoke(args.version, args.assets)
+    smoke(args.version, args.assets, local=args.local)
 
 
 if __name__ == "__main__":

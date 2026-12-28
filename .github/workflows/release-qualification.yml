@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -34,14 +34,9 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash .github/qualification/check-release-source.sh
-      - name: Check publication prerequisites
+      - name: Restrict publication to the Tectrun repository
         if: inputs.publish
-        env:
-          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
-        run: |
-          test "$GITHUB_REPOSITORY" = resoltico/tectrun
-          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
-          bash .github/actions/build-release.sh check-immutable
+        run: test "$GITHUB_REPOSITORY" = resoltico/tectrun
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
@@ -119,12 +114,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Require immutable releases before generating public attestations
-        env:
-          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
-        run: |
-          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
-          bash .github/actions/build-release.sh check-immutable
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.reproducibility.outputs.artifact_name }}
@@ -154,6 +143,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -173,52 +163,19 @@ jobs:
           bash .github/qualification/check-release-source.sh
           python -m tests.release_qualification "$RUNNER_TEMP/release-notes.md"
           python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
           test "$tag_sha" = "$GITHUB_SHA"
           for asset in "$RUNNER_TEMP/candidate/assets/"*; do
             gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml" \
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           done
-      - name: Require the repository's immutable release setting
+      - name: Rehearse the qualified candidate before publication
         env:
-          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
-        run: |
-          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
-          bash .github/actions/build-release.sh check-immutable
-      - name: Upload to a new draft and verify uploaded bytes
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+        run: python -m tests.release_smoke "$RELEASE_VERSION" "$RUNNER_TEMP/candidate/assets" --local
+      - name: Verify the draft, smoke-test the public tag, and promote to Latest
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Tectrun $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" \
-            "$GITHUB_REF_NAME" "$RUNNER_TEMP/candidate/assets/"*
-          mkdir -p "$RUNNER_TEMP/draft/assets"
-          cp "$RUNNER_TEMP/candidate/engines.json" "$RUNNER_TEMP/candidate/hashes.json" "$RUNNER_TEMP/draft/"
-          gh release download --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --pattern '*' \
-            --dir "$RUNNER_TEMP/draft/assets"
-          python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/draft"
-      - name: Recheck immutability before publishing the verified draft
-        env:
-          GH_TOKEN: ${{ secrets.TECTRUN_IMMUTABLE_RELEASES_TOKEN }}
-        run: |
-          : "${GH_TOKEN:?Set TECTRUN_IMMUTABLE_RELEASES_TOKEN with repository Administration read access.}"
-          bash .github/actions/build-release.sh check-immutable
-      - name: Publish and verify the immutable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
-          test "$tag_sha" = "$GITHUB_SHA"
-          gh release edit --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --draft=false --latest
-          gh release verify --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
-          for asset in "$RUNNER_TEMP/candidate/assets/"*; do
-            gh release verify-asset --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$asset"
-          done
-      - name: Smoke-test a real bootstrap built with the verified release tools
-        env:
-          RELEASE_VERSION: ${{ needs.source.outputs.version }}
-        run: python -m tests.release_smoke "$RELEASE_VERSION" "$RUNNER_TEMP/candidate/assets"
+        run: python -m tests.release_publish "$RELEASE_VERSION" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/release-notes.md"

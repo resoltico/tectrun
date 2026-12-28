@@ -6,8 +6,8 @@ Use this guide to publish a product with Tectrun. For the release of Tectrun its
 
 1. Commit a [schema-2 profile](CONFIG.md) in the product repository. Build the final archives for every declared target from the same commit, record that full Git object ID, and choose a stable product tag such as `v1.2.3`. [Rehearse the packaged executable](#rehearse-the-packaged-executable) on each supported target.
 2. Enable immutable releases in the product repository. Build installers from the final archive bytes and verify the resulting bundle. Keep the profile, exact archive and bundle bytes, and source revisions with the release evidence. [GitHub immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-3. Create a draft for the product tag, then attach the product archives and the verified bundle. Include the legal notices and corresponding source required by the license. Link the product's operating instructions from the release page. Once the draft contains every asset, publish it. GitHub locks the assets and tag and creates a release attestation. [GitHub draft releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) · [Project notices](PROJECT-NOTICE.md)
-4. Verify the published exact-tag assets and smoke-test install, update and offline uninstall on the supported systems. Check Quick Install against the live release GitHub designates as Latest before sharing its paste block. [Verify a saved installer](#verify-a-saved-installer)
+3. Create a draft for the product tag, then attach the product archives and the verified bundle. Include the legal notices and corresponding source required by the license. Link the product's operating instructions from the release page. Verify the uploaded draft against the qualified bytes, then publish the exact tag without making it Latest. GitHub locks the assets and tag and creates a release attestation when immutability is enabled. [GitHub draft releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) · [Project notices](PROJECT-NOTICE.md)
+4. Verify the release is immutable and check its attestation and exact-tag assets. Smoke-test install, update and offline uninstall on the supported systems before promoting the release to Latest. Check Quick Install against Latest before sharing its paste block. [Verify a saved installer](#verify-a-saved-installer)
 
 ### Build with GitHub Actions
 
@@ -26,7 +26,7 @@ In the product workflow, check out the product commit and build the archives fir
 
 `tectrun-tag` selects the published Tectrun builder and its engine set. `tag` selects the product release. `profile` defaults to `tectrun.toml` and `product-revision` defaults to the current workflow commit. Set `product-revision` explicitly when the archives came from a different commit. `output` must be a new directory with an existing parent. The Action verifies the Tectrun release and the publisher's build attestation, then runs `build` and `verify`. [Action inputs](action.yml)
 
-For an automated immutability check, run the workflow in the repository that publishes the product and pass a secret with Administration read access for that repository as `immutable-releases-token`. The check uses the repository that runs the workflow. If you publish from a separate repository, verify the release destination's setting there. [Immutable release setting API](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+Enable immutable releases once in the destination repository’s Settings. The Action builds and verifies the bundle using the workflow token. Verify actual immutability and the release attestation after publishing the exact tag. [GitHub immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
 
 ### Build with the CLI
 

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Remove `immutable-releases-token` from calls to the GitHub Action. Enable immutability in the release repository’s Settings and verify the published release. [Release guide](RELEASE.md)
+
+### Fixed
+
+- Refuse installations managed by older shell and PowerShell installers without leaving a lock that prevents their original installers from removing them.
+
+### Contributors
+
+- Publish releases with the built-in Actions token. Successful exact-tag verification and smoke are required before promotion to Latest.
+
 ## [0.4.0] - 2026-12-26
 
 ### Action required

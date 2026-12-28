@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Ervins Strauhmanis
 
-"""Exercise fail-closed reproduction comparison and immutable release preflight."""
+"""Exercise fail-closed reproduction comparison and tagged release source."""
 
 import json
 import os
@@ -10,8 +10,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import call, patch
 
 from tests.release_build import ReleaseIdentity, compare, engine_stage, release_stage, verify_stage
+from tests.release_publish import Release, publish
 
 _TARGETS = (
     ("aarch64-apple-darwin", "macos-aarch64"),
@@ -36,6 +38,120 @@ def _builds(raw: Path, phase: str, prefix: str) -> None:
 
 
 class ReleaseBuildTests(unittest.TestCase):
+    def test_incomplete_or_extra_draft_assets_block_publication(self) -> None:
+        repo = "example/disposable"
+        releases = f"repos/{repo}/releases"
+        tag = "v0.4.0"
+        draft = Release(id=42, tag_name=tag, draft=True, immutable=False, prerelease=False)
+        asset = {"name": "qualified", "state": "uploaded"}
+        extra = {"name": "unexpected", "state": "uploaded"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "assets").mkdir()
+            (root / "assets" / asset["name"]).write_bytes(b"fixture")
+            for assets in ([], [asset, extra]):
+                gh_calls = [
+                    ("api", releases + "/latest"),
+                    ("api", f"repos/{repo}/commits/refs/tags/{tag}", "--jq", ".sha"),
+                    ("api", "--paginate", "--slurp", releases + "?per_page=100"),
+                    ("api", "--paginate", "--slurp", f"{releases}/42/assets?per_page=100"),
+                ]
+                responses = [json.dumps({"tag_name": "v0.3.0"}), _REVISION, json.dumps([[draft]]),
+                             json.dumps([assets])]
+                with (
+                    self.subTest(assets=assets),
+                    patch("tests.release_publish._gh", side_effect=responses) as gh,
+                    patch("tests.release_publish.verify_stage"),
+                    self.assertRaisesRegex(ValueError, "inventory"),
+                ):
+                    publish(repo, _VERSION, _REVISION, root, root / "notes")
+                self.assertEqual(gh.call_args_list, [call(*args) for args in gh_calls])
+
+    def test_latest_promotion_requires_verified_publication_and_successful_smoke(self) -> None:
+        repo = "example/disposable"
+        releases = f"repos/{repo}/releases"
+        tag = "v0.4.0"
+        endpoint = f"{releases}/42"
+        draft = Release(id=42, tag_name=tag, draft=True, immutable=False, prerelease=False)
+        prior = json.dumps({"tag_name": "v0.3.0"})
+        latest = (("api", releases + "/latest"), prior)
+        verify_tag = (("api", f"repos/{repo}/commits/refs/tags/{tag}", "--jq", ".sha"), _REVISION)
+        inventory = ("api", "--paginate", "--slurp", endpoint + "/assets?per_page=100")
+        for retry, failure in (
+            (False, "mutable"),
+            (False, "inventory"),
+            (False, "smoke"),
+            (False, ""),
+            (True, "Latest drift"),
+            (True, ""),
+        ):
+            with self.subTest(retry=retry, failure=failure), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                asset = root / "assets" / "qualified"
+                asset.parent.mkdir()
+                asset.write_bytes(b"fixture")
+                uploaded = {"name": asset.name, "state": "uploaded"}
+                extra = {"name": "unexpected", "state": "uploaded"}
+                stage = [
+                    latest,
+                    verify_tag,
+                    (("api", "--paginate", "--slurp", releases + "?per_page=100"),
+                     json.dumps([[dict(draft, draft=not retry, immutable=retry)]])),
+                ]
+                if not retry:
+                    publish_draft = ("api", endpoint, "--method", "PATCH", "-F", "draft=false")
+                    stage.extend((
+                        (inventory, json.dumps([[uploaded]])),
+                        verify_tag,
+                        latest,
+                        ((*publish_draft, "-f", "make_latest=false"), ""),
+                    ))
+                stage.append(latest)
+                published = (
+                    ("api", endpoint),
+                    json.dumps(dict(draft, draft=False, immutable=failure != "mutable")),
+                )
+                remote_inventory = json.dumps(
+                    [[extra if failure == "inventory" else uploaded]]
+                )
+                public_checks = [
+                    verify_tag,
+                    (("release", "verify", tag, "--repo", repo), ""),
+                    (inventory, remote_inventory),
+                    (("release", "verify-asset", tag, str(asset), "--repo", repo), ""),
+                ]
+                promotion = [
+                    verify_tag,
+                    latest,
+                    (("api", endpoint, "--method", "PATCH", "-f", "make_latest=true"), ""),
+                    (("api", releases + "/latest"), json.dumps({"tag_name": tag})),
+                ]
+                expected = [*stage, published]
+                if failure != "mutable":
+                    expected.extend(public_checks[:3] if failure == "inventory" else public_checks)
+                if failure == "Latest drift":
+                    expected.extend((verify_tag, (latest[0], json.dumps({"tag_name": "v0.5.0"}))))
+                elif not failure:
+                    expected.extend(promotion)
+                smoke_status = ValueError("Live smoke failed.") if failure == "smoke" else None
+                with (
+                    patch("tests.release_publish._gh", side_effect=[item[1] for item in expected]) as gh,
+                    patch("tests.release_publish.verify_stage"),
+                    patch("tests.release_publish._verify_assets"),
+                    patch("tests.release_publish.smoke", side_effect=smoke_status) as smoke,
+                ):
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, "immutable|inventory|smoke|Expected Latest"):
+                            publish(repo, _VERSION, _REVISION, root, root / "notes")
+                    else:
+                        before_promotion = len(stage) + 5
+                        smoke.side_effect = lambda *_args, count=before_promotion: self.assertEqual(
+                            gh.call_count, count
+                        )
+                        publish(repo, _VERSION, _REVISION, root, root / "notes")
+                    self.assertEqual(gh.call_args_list, [call(*item[0]) for item in expected])
+                    self.assertEqual(smoke.call_count, int(failure in ("smoke", "Latest drift", "")))
+
     def test_release_binds_exactly_six_engines_and_six_builders(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -87,38 +203,6 @@ class ReleaseBuildTests(unittest.TestCase):
             shutil.rmtree(raw / "repro-engine-aarch64-apple-darwin-2-1")
             with self.assertRaisesRegex(ValueError, r"Missing \[\(\'aarch64-apple-darwin\', 2\)\]"):
                 compare("engine", _VERSION, 1, raw, output)
-
-    def test_immutable_setting_refuses_false_or_unavailable(self) -> None:
-        script = Path(__file__).resolve().parents[1] / ".github/actions/build-release.sh"
-        bash = shutil.which("bash")
-        if bash is None:
-            msg = "Bash is required for the release gate test."
-            raise FileNotFoundError(msg)
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            cli = directory / "gh"
-            cli.write_text(
-                '#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/example/disposable/immutable-releases ] '
-                '&& [ "$3" = --jq ] && [ "$4" = .enabled ] || exit 99\n'
-                'printf "%s\\n" "$MOCK_ENABLED"\nexit "$MOCK_STATUS"\n',
-                encoding="utf-8",
-                newline="\n",
-            )
-            cli.chmod(0o755)
-            for enabled, response, expected in (("true", "0", 0), ("false", "0", 1), ("", "1", 1)):
-                with self.subTest(enabled=enabled, response=response):
-                    environment = os.environ | {
-                        "PATH": str(directory) + os.pathsep + os.environ.get("PATH", os.defpath),
-                        "GITHUB_REPOSITORY": "example/disposable",
-                        "MOCK_ENABLED": enabled,
-                        "MOCK_STATUS": response,
-                    }
-                    actual = subprocess.run(
-                        [bash, script, "check-immutable"], env=environment, capture_output=True, check=False
-                    )
-                    self.assertEqual(actual.returncode, expected, actual.stderr)
-                    if expected:
-                        self.assertIn(b"Could not confirm immutable releases", actual.stderr)
 
     def test_refuses_different_logical_native_build_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

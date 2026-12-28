@@ -7,15 +7,6 @@ export LC_ALL=C
 export GH_HOST=github.com
 
 repository=resoltico/tectrun
-if [[ "${1-}" == check-immutable ]]; then
-	if ! enabled=$(gh api "repos/${GITHUB_REPOSITORY}/immutable-releases" --jq .enabled) ||
-		[[ "$enabled" != true ]]; then
-		printf '%s\n' "Could not confirm immutable releases for ${GITHUB_REPOSITORY}." >&2
-		exit 1
-	fi
-	exit 0
-fi
-
 if [[ "${1-}" != build || "${TECTRUN_TAG-}" != v[0-9]* || "${TECTRUN_TAG#v}" == *[!0-9.]* ]]; then
 	printf '%s\n' 'Provide a published Tectrun version tag.' >&2
 	exit 2

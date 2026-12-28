@@ -40,8 +40,8 @@ pub fn legacy_record(location: &Location) -> Result<Option<&'static str>, Error>
         return Ok(None);
     }
     for (name, format, limit) in [
-        ("format", "tectrun-posix-1", 64),
-        ("receipt.json", "tectrun-windows-1", MAX_RECORD_JSON_BYTES),
+        ("format", "POSIX receipt", 64),
+        ("receipt.json", "Windows receipt", MAX_RECORD_JSON_BYTES),
     ] {
         let path = directory.join(name);
         match fs::read_regular(&path, limit) {

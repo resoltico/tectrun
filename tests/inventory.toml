@@ -21,10 +21,11 @@ all = [
 ]
 
 unix = [
+    "tests.test_release_build.ReleaseBuildTests.test_incomplete_or_extra_draft_assets_block_publication",
+    "tests.test_release_build.ReleaseBuildTests.test_latest_promotion_requires_verified_publication_and_successful_smoke",
     "tests.test_release_build.ReleaseBuildTests.test_release_binds_exactly_six_engines_and_six_builders",
     "tests.test_release_build.ReleaseBuildTests.test_rejects_replicas_that_differ_or_contain_fault_code",
     "tests.test_release_build.ReleaseBuildTests.test_refuses_missing_replica_before_comparing",
-    "tests.test_release_build.ReleaseBuildTests.test_immutable_setting_refuses_false_or_unavailable",
     "tests.test_release_build.ReleaseBuildTests.test_refuses_different_logical_native_build_paths",
     "tests.test_release_build.ReleaseBuildTests.test_tag_commit_and_default_branch_binding_fail_closed",
     "tests.test_release_build.ReleaseBuildTests.test_mixed_attempts_after_rerunning_failed_jobs",

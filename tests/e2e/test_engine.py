@@ -176,6 +176,8 @@ class Portable(_Checks):
             rows = (
                 ("format", b"tectrun-posix-1\n"),
                 ("receipt.json", b'{"format":"tectrun-windows-1"}\n'),
+                ("format", b"1\n"),
+                ("receipt.json", b'{"Schema":1}\n'),
             )
             for index, (name, contents) in enumerate(rows):
                 with self.subTest(format=contents):
@@ -185,10 +187,10 @@ class Portable(_Checks):
                     (install / release.exe).write_bytes(b"old executable")
                     (record / name).write_bytes(contents)
                     before = observe_product_paths(install)
-                    self.refusal(
-                        release.run(install, home, "--no-modify-path"), b"with its original installer"
-                    )
-                    self.assertEqual(observe_product_paths(install), before)
+                    for arguments in (("--no-modify-path",), ("--uninstall",)):
+                        self.refusal(release.run(install, home, *arguments), b"with its original installer")
+                        self.assertEqual(observe_product_paths(install), before)
+                        self.assertFalse((install / f".{release.command}-install.lock").exists())
 
     def test_f_unowned_record_inventory_and_engine_tampering_are_refused(self) -> None:
         with workspace() as root:

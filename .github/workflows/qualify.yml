@@ -59,6 +59,7 @@ jobs:
         run: |
           python -m tests.qualification_checks --all
           python -m tests.engine_qualification --lane portable
+          sh tests/gates/action-release.sh
           sh tests/gates/python-quality.sh "$(command -v ruff)" "$(command -v ty)"
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets

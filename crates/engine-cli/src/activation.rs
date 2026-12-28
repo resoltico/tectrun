@@ -46,6 +46,10 @@ impl Locked {
         location: &Location,
         presentation: &Presentation,
     ) -> Result<Self, Failure> {
+        // The original installer may use the same path for a different lock.
+        if let Some(format) = installed::legacy_record(location).map_err(Failure::unexpected)? {
+            return Err(Failure::refusal(Refusal::LegacyRecord, format));
+        }
         let product = locks::acquire_product_lock(location.install_dir(), location.command())
             .map_err(product_lock_error)?;
         let mut locked = Self {
@@ -389,9 +393,6 @@ pub(crate) fn install(
     let plan = request.plan;
     let physical = resolve_directory(request.requested)?;
     let location = Location::new(physical, &plan.product.command).map_err(Failure::unexpected)?;
-    if let Some(format) = installed::legacy_record(&location).map_err(Failure::unexpected)? {
-        return Err(Failure::refusal(Refusal::LegacyRecord, format));
-    }
     let existed = present(location.install_dir())?;
     let mut locked = if existed {
         Some(Locked::acquire(&location, presentation)?)

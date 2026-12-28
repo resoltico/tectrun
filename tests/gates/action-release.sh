@@ -11,7 +11,6 @@ trap 'rm -f -- "$work/gh" "$work/curl" "$work/publisher" "$work/calls"; rmdir --
 cat >"$work/gh" <<'SH'
 #!/bin/sh
 case "$1 $2" in
-    'api repos/example/product/immutable-releases') printf '%s\n' "$IMMUTABLE" ;;
     'release verify') printf '%s\n' verify-release >>"$CALLS" ;;
     'attestation verify')
         printf '%s\n' verify-provenance >>"$CALLS"
@@ -46,12 +45,6 @@ export RUNNER_OS=Linux RUNNER_ARCH=ARM64 PRODUCT_PROFILE='profile with spaces.to
 export PRODUCT_TAG=v1.2.3 PRODUCT_REVISION=0123456789012345678901234567890123456789
 export PRODUCT_ARCHIVES=archives BUNDLE_OUTPUT='bundle output'
 script=.github/actions/build-release.sh
-
-IMMUTABLE=true bash "$script" check-immutable
-if IMMUTABLE=false bash "$script" check-immutable; then
-	printf '%s\n' 'The immutable-release check accepted a mutable repository.' >&2
-	exit 1
-fi
 
 if ATTESTATION=invalid bash "$script" build; then
 	printf '%s\n' 'The action accepted an unverified publisher.' >&2

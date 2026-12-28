@@ -201,12 +201,19 @@ pub enum RecordError {
 struct FormatHeader {
     format: Option<String>,
     #[serde(rename = "Schema")]
-    schema: Option<String>,
+    schema: Option<LegacySchema>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LegacySchema {
+    Number(u32),
+    Name(String),
 }
 
 /// Identify the format before validating checksum or interpreting its fields.
-/// Accepts the POSIX 0.3 `format` sidecar as input for the legacy check. Only
-/// the format marker is consumed for legacy records.
+/// Accepts legacy POSIX `format` sidecars and Windows receipt discriminators.
+/// Only the format marker is consumed for legacy records.
 ///
 /// # Errors
 /// Distinguishes a recognized legacy record, an unsupported later format, and
@@ -216,14 +223,17 @@ pub fn detect_format(bytes: &[u8]) -> Result<RecordFormat, RecordError> {
         return Err(RecordError::TooLarge);
     }
     let marker = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-    if marker == b"tectrun-posix-1" {
+    if matches!(marker, b"tectrun-posix-1" | b"1") {
         return Err(RecordError::LegacyFormat);
     }
     let header: FormatHeader = serde_json::from_slice(bytes).map_err(|_| RecordError::Malformed)?;
-    match (header.format.as_deref(), header.schema.as_deref()) {
+    match (header.format.as_deref(), header.schema) {
         (Some(FORMAT), None) => Ok(RecordFormat::V1),
         (Some("tectrun-posix-1" | "tectrun-windows-1"), None)
-        | (None, Some("tectrun-windows-1")) => Err(RecordError::LegacyFormat),
+        | (None, Some(LegacySchema::Number(1))) => Err(RecordError::LegacyFormat),
+        (None, Some(LegacySchema::Name(name))) if name == "tectrun-windows-1" => {
+            Err(RecordError::LegacyFormat)
+        }
         (Some(_), None) | (None, Some(_)) => Err(RecordError::UnsupportedFormat),
         (None, None) | (Some(_), Some(_)) => Err(RecordError::Malformed),
     }

@@ -120,6 +120,8 @@ The catalog compiler checks keys, source fingerprints, declared parameter kinds,
 
 The [reference model](tests/model/reference.py) computes expected installation outcomes independently in Python. Its driver reads the executable, record files, legal files, saved engine, native PATH state and lock from outside the engine. A regular replay runs 500 deterministic seeds plus one fresh seed. Set `TECTRUN_MODEL_SEED` to replay the logged seed and `TECTRUN_MODEL_SEQUENCES` to limit a local qualification run. Set `TECTRUN_MODEL_NIGHTLY=1` for the 20,000 fixed seeds, with `TECTRUN_MODEL_SHARDS` and zero-based `TECTRUN_MODEL_SHARD` to partition them. The normal workflow supplies a separately built `TECTRUN_TEST_FAULT_ENGINE` to mix faults into the sequences and to run the exhaustive journal rows. [Model tests](tests/model/test_lifecycle.py)
 
+Model subprocess timeouts report the replay seed and the operations attempted so far.
+
 The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=SEQ:after` for exact row boundaries. Native recovery tests abort the actual process, then observe whether it rolls back or finishes cleanup. The process-kill tests also interrupt a blocked version probe before activation. These cases prove the specified process behavior while the filesystem continues running. The release-binary gate rejects the fault string, using the feature build as a negative control. The separate PATH rollback mutant must produce the specific comparison failure, while the normal fault engine must pass the same scenario. [Fault-feature gate](tests/gates/fault-feature.sh) · [Mutation control](tests/model/mutation.py)
 
 ### LazyFS journal-data check and recovery matrix
@@ -188,11 +190,15 @@ Tectrun uses GitHub build provenance and the Apple linker's ARM64 ad-hoc signatu
 
 Qualification runs on pull requests, merge groups, pushes to `main` or to tags not starting with `v`, manual dispatch, workflow calls, and the nightly schedule. For a branch other than `main`, open a draft pull request or dispatch manually.
 
-If GitHub cancels a macOS job without assigning a runner and reports capacity constraints, look up the job's `databaseId` and retry it in the same run:
+A push to `main` that changes only `VERSION` or `CHANGELOG.md` skips the duplicate post-merge run. The pull request still needs Required qualification. Release qualification still runs the full checks for the exact tag. [GitHub push path filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
+
+A cancelled macOS job with no runner, no steps and a hosted runner acquisition error in its check annotations stopped during runner allocation. GitHub may cancel queued jobs when it cannot supply a runner. The workflow's `timeout-minutes` applies to execution. Check the step logs if a runner started the job. [GitHub runner capacity discussion](https://github.com/actions/runner-images/issues/15291#issuecomment-7035028373) · [Workflow timeouts](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes)
+
+After a runner allocation cancellation, look up the job's `databaseId` and retry it in the same run once the run finishes:
 
 ```sh
 gh run view RUN_ID --json jobs --jq '.jobs[] | {name, databaseId}'
 gh run rerun --job JOB_ID
 ```
 
-If several jobs failed, use `gh run rerun RUN_ID --failed`. Successful reproduction copies can carry forward and must still match byte for byte. If a needed artifact has expired, rerun the whole workflow to rebuild it. For a nightly run, rerun the original scheduled run or wait for the next one; a manual dispatch selects regular qualification. Linux fixture binaries are retained for two days and reproduction artifacts for seven.
+If several jobs failed, use `gh run rerun RUN_ID --failed`. A retry uses the same source revision and runs the dependent jobs again. Successful reproduction copies can carry forward and must still match byte for byte. If runner allocation repeatedly fails, retain the job links and check annotations for GitHub Support. If a needed artifact has expired, rerun the whole workflow to rebuild it. For a nightly run, rerun the original scheduled run or wait for the next one; a manual dispatch selects regular qualification. Linux fixture binaries are retained for two days and reproduction artifacts for seven. [GitHub retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Contributors
+
+- Release metadata pushes that change only `VERSION` or `CHANGELOG.md` skip the duplicate main qualification. PR and tagged release qualification still run. [Qualification](QUALIFICATION.md)
+- Model timeout errors show the replay seed and operation prefix for reproducing the scenario.
+
 ## [0.4.1] - 2026-12-28
 
 ### Action required

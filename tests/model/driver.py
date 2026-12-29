@@ -6,6 +6,7 @@
 import hashlib
 import os
 import random
+import subprocess
 import sys
 from typing import TYPE_CHECKING
 lazy from pathlib import Path
@@ -165,7 +166,7 @@ def replay(
             else:
                 faulted += 1
                 state = sampled
-        except AssertionError as error:
+        except (AssertionError, subprocess.TimeoutExpired) as error:
             error.add_note(f"TECTRUN_MODEL_SEED={seed}; operations={steps!r}")
             raise
     return faulted

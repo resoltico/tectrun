@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import suppress
 from pathlib import Path
+from unittest.mock import Mock
 
 from tests.model.driver import engine_args, environment, releases, replay, rules, step
 from tests.model.faults import cases, commit_row, crash_and_compare, fault_engine, sample
@@ -42,6 +43,21 @@ class LifecycleModelTests(unittest.TestCase):
                         seed, Path(scenario) / "state", images, model_rules, sample if faulty else None
                     )
         sys.stdout.write(f"Completed {faults} sampled crash-and-recovery operations.\n")
+
+    def test_seeded_timeout_retains_replay_context(self) -> None:
+        seed = 342
+        deadline = subprocess.TimeoutExpired(["tectrun-engine"], 120)
+        sampler = Mock(side_effect=(State(), deadline))
+        with workspace() as root, registry_for_disposable_user():
+            images = releases(root)
+            with self.assertRaises(subprocess.TimeoutExpired) as trapped:
+                replay(seed, root / "scenario", images, rules(), sampler)
+        self.assertIs(trapped.exception, deadline)
+        operations = [call.args[2] for call in sampler.call_args_list]
+        self.assertEqual(len(operations), 2)
+        self.assertEqual(
+            getattr(deadline, "__notes__", []), [f"TECTRUN_MODEL_SEED={seed}; operations={operations!r}"]
+        )
 
     def test_exhaustive_journal_faults(self) -> None:
         model_rules = rules()

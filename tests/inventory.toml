@@ -91,6 +91,7 @@ windows = [
 all = [
     "tests.model.test_shared_directory.SharedDirectoryTests.test_two_products_share_one_directory",
     "tests.model.test_lifecycle.LifecycleModelTests.test_seeded_lifecycles",
+    "tests.model.test_lifecycle.LifecycleModelTests.test_seeded_timeout_retains_replay_context",
     "tests.model.test_lifecycle.LifecycleModelTests.test_exhaustive_journal_faults",
     "tests.model.test_lifecycle.LifecycleModelTests.test_concurrent_update_and_uninstall",
     "tests.model.test_lifecycle.LifecycleModelTests.test_forced_process_death_before_activation",

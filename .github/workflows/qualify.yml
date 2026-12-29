@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
     tags-ignore: ['v*']
+    paths-ignore:
+      - VERSION
+      - CHANGELOG.md
   workflow_dispatch:
   workflow_call:
     inputs:

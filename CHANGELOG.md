@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Install into a separate directory when keeping an installation managed by another installer. Tectrun no longer recognizes standalone receipts and can create its own lock before refusing.
+
 ### Contributors
 
 - Release metadata pushes that change only `VERSION` or `CHANGELOG.md` skip the duplicate main qualification. PR and tagged release qualification still run. [Qualification](QUALIFICATION.md)

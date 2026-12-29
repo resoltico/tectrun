@@ -26,7 +26,6 @@ pub enum Refusal {
     InstallationLockMissing,
     InstallationNeedsRecovery,
     PathBusy,
-    LegacyRecord,
     UnsupportedRecordFormat,
     RecordIntegrity,
     JournalIntegrity,

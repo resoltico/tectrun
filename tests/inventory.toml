@@ -43,7 +43,7 @@ all = [
     "tests.e2e.test_engine.Portable.test_c_install_reinstall_update_select_older_and_remove",
     "tests.e2e.test_engine.Portable.test_c_two_distinct_products_share_one_directory",
     "tests.e2e.test_engine.Portable.test_e_uninstall_refuses_a_modified_executable",
-    "tests.e2e.test_engine.Portable.test_f_legacy_formats_are_refused_before_mutation",
+    "tests.e2e.test_engine.Portable.test_f_unverified_record_blocks_replacement_and_removal",
     "tests.e2e.test_engine.Portable.test_f_unowned_record_inventory_and_engine_tampering_are_refused",
     "tests.e2e.test_engine.Portable.test_g_bad_digest_and_archive_members_leave_installed_bytes_intact",
     "tests.e2e.test_engine.Portable.test_h_unmanaged_refusal_and_opt_in_preserve_a_backup",

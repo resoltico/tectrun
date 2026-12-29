@@ -18,7 +18,6 @@ pub enum Error {
     Io(io::Error),
     Invalid(RecordError),
     Inventory(InventoryError),
-    Legacy(&'static str),
 }
 
 impl From<io::Error> for Error {
@@ -27,47 +26,18 @@ impl From<io::Error> for Error {
     }
 }
 
-/// # Errors
-///
-/// Propagates an error while observing the legacy markers.
-pub fn legacy_record(location: &Location) -> Result<Option<&'static str>, Error> {
-    let directory = location.record_dir();
-    if let Some(metadata) = metadata_optional(directory)? {
-        if !metadata.is_dir() || fs::is_alias(&metadata) {
-            return Err(Error::Inventory(InventoryError::WrongKind));
-        }
-    } else {
-        return Ok(None);
-    }
-    for (name, format, limit) in [
-        ("format", "POSIX receipt", 64),
-        ("receipt.json", "Windows receipt", MAX_RECORD_JSON_BYTES),
-    ] {
-        let path = directory.join(name);
-        match fs::read_regular(&path, limit) {
-            Ok(bytes) if record::detect_format(&bytes) == Err(RecordError::LegacyFormat) => {
-                return Ok(Some(format));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::Io(error)),
-        }
-    }
-    Ok(None)
-}
-
 /// Decode the record and verify every declared member while holding the product lock.
 ///
 /// # Errors
 ///
-/// Refuses legacy, invalid, foreign, or altered installations.
+/// Refuses invalid, foreign, or altered installations.
 pub fn load(location: &Location) -> Result<Option<Record>, Error> {
-    if let Some(format) = legacy_record(location)? {
-        return Err(Error::Legacy(format));
-    }
     let directory = location.record_dir();
-    if metadata_optional(directory)?.is_none() {
+    let Some(metadata) = metadata_optional(directory)? else {
         return Ok(None);
+    };
+    if !metadata.is_dir() || fs::is_alias(&metadata) {
+        return Err(Error::Inventory(InventoryError::WrongKind));
     }
     let bytes = fs::read_regular(&directory.join(RECORD_NAME), MAX_RECORD_JSON_BYTES)?;
     let sha256 = fs::read_regular(&directory.join(DIGEST_NAME), DIGEST_BYTES)?;
@@ -200,4 +170,35 @@ pub fn shared(location: &Location) -> io::Result<bool> {
         return Ok(true);
     }
     Ok(false)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use super::*;
+
+    #[test]
+    fn refuses_aliased_record_directory_before_decoding() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let install = root.path().join("bin");
+        let outside = root.path().join("outside");
+        fs::create_dir(&install)?;
+        fs::create_dir(&outside)?;
+        fs::write(
+            outside.join(RECORD_NAME),
+            br#"{"format":"tectrun-record-2"}"#,
+        )?;
+        fs::write(outside.join(DIGEST_NAME), [])?;
+        let Ok(location) = Location::new(&install, "tool") else {
+            panic!("expected a valid fixture location");
+        };
+        symlink(&outside, location.record_dir())?;
+
+        assert!(matches!(
+            load(&location),
+            Err(Error::Inventory(InventoryError::WrongKind))
+        ));
+        Ok(())
+    }
 }

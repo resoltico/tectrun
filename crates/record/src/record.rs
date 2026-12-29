@@ -181,7 +181,6 @@ pub struct EncodedRecord {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecordError {
-    LegacyFormat,
     UnsupportedFormat,
     Malformed,
     TooLarge,
@@ -199,43 +198,21 @@ pub enum RecordError {
 
 #[derive(Deserialize)]
 struct FormatHeader {
-    format: Option<String>,
-    #[serde(rename = "Schema")]
-    schema: Option<LegacySchema>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LegacySchema {
-    Number(u32),
-    Name(String),
+    format: String,
 }
 
 /// Identify the format before validating checksum or interpreting its fields.
-/// Accepts legacy POSIX `format` sidecars and Windows receipt discriminators.
-/// Only the format marker is consumed for legacy records.
 ///
 /// # Errors
-/// Distinguishes a recognized legacy record, an unsupported later format, and
-/// malformed data without any supported record discriminator.
+/// Refuses oversized records, unrecognized formats and malformed headers.
 pub fn detect_format(bytes: &[u8]) -> Result<RecordFormat, RecordError> {
     if bytes.len() > MAX_RECORD_JSON_BYTES {
         return Err(RecordError::TooLarge);
     }
-    let marker = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-    if matches!(marker, b"tectrun-posix-1" | b"1") {
-        return Err(RecordError::LegacyFormat);
-    }
     let header: FormatHeader = serde_json::from_slice(bytes).map_err(|_| RecordError::Malformed)?;
-    match (header.format.as_deref(), header.schema) {
-        (Some(FORMAT), None) => Ok(RecordFormat::V1),
-        (Some("tectrun-posix-1" | "tectrun-windows-1"), None)
-        | (None, Some(LegacySchema::Number(1))) => Err(RecordError::LegacyFormat),
-        (None, Some(LegacySchema::Name(name))) if name == "tectrun-windows-1" => {
-            Err(RecordError::LegacyFormat)
-        }
-        (Some(_), None) | (None, Some(_)) => Err(RecordError::UnsupportedFormat),
-        (None, None) | (Some(_), Some(_)) => Err(RecordError::Malformed),
+    match header.format.as_str() {
+        FORMAT => Ok(RecordFormat::V1),
+        _ => Err(RecordError::UnsupportedFormat),
     }
 }
 
@@ -280,8 +257,8 @@ pub fn encode(record: &Record) -> Result<EncodedRecord, RecordError> {
     Ok(EncodedRecord { json, sha256 })
 }
 
-/// Verify the checksum and read the complete canonical record. Legacy
-/// records and later formats are refused before the checksum is interpreted.
+/// Verify the checksum and read the complete canonical record. The format is
+/// checked before the checksum is interpreted.
 ///
 /// # Errors
 /// Returns a format, integrity or validation refusal for unsupported, damaged,

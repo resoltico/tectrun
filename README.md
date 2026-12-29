@@ -44,6 +44,8 @@ The installer prints the installed executable’s path. Add `--help` to see the 
 
 The saved installer uses its own release. An explicit `--version vX.Y.Z` or the product’s `*_VERSION` must match that release. A command-line version takes priority over the environment. If the destination already contains an unmanaged executable, the installer refuses by default. It prints a separate command for explicit `--replace-unmanaged`, which preserves the original outside the install directory.
 
+If the installation record directory exists and Tectrun cannot verify its record, the operation is refused. Choose a separate directory or remove the existing installation before reusing its directory.
+
 Use `--install-dir` to override the product’s `*_INSTALL_DIR`. With neither set, macOS and Linux use `$XDG_BIN_HOME` when nonempty and otherwise `$HOME/.local/bin`. Windows uses `%LOCALAPPDATA%\Programs\<windows_folder>`. The publisher’s folder name can differ from the installed command. Use an absolute path below the root of a local filesystem. Directory names cannot contain line breaks. Windows also requires an ordinary drive path with no junction or other reparse-point ancestor.
 
 PATH is the list of folders your terminal searches for commands. Set `--no-modify-path` or `*_NO_MODIFY_PATH=1` to leave it alone. The engine also leaves it alone when other files share the directory. Automatic edits require directories without colons on Unix and without percent signs or semicolons on Windows. If the command is unavailable, open a new terminal after a PATH change or use the full path the installer printed after `Installed at`.

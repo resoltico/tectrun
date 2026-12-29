@@ -46,10 +46,6 @@ impl Locked {
         location: &Location,
         presentation: &Presentation,
     ) -> Result<Self, Failure> {
-        // The original installer may use the same path for a different lock.
-        if let Some(format) = installed::legacy_record(location).map_err(Failure::unexpected)? {
-            return Err(Failure::refusal(Refusal::LegacyRecord, format));
-        }
         let product = locks::acquire_product_lock(location.install_dir(), location.command())
             .map_err(product_lock_error)?;
         let mut locked = Self {
@@ -119,7 +115,6 @@ fn journal_error(error: transaction::Error) -> Failure {
 
 pub(crate) fn read_installed(location: &Location) -> Result<Option<Record>, Failure> {
     installed::load(location).map_err(|error| match error {
-        installed::Error::Legacy(format) => Failure::refusal(Refusal::LegacyRecord, format),
         installed::Error::Invalid(record::RecordError::UnsupportedFormat) => {
             Failure::refusal(Refusal::UnsupportedRecordFormat, "unknown")
         }

@@ -125,7 +125,6 @@ impl Presentation {
                     Refusal::RequestedReleaseMismatch => Message::ThisInstallerIsForVObtain {
                         release_version: &detail,
                     },
-                    Refusal::LegacyRecord => Message::RecordFormatObsolete { format: &detail },
                     Refusal::UnsupportedRecordFormat => {
                         Message::RecordFormatUnsupported { format: &detail }
                     }

@@ -161,7 +161,7 @@ fn installs_reinstalls_updates_and_uninstalls_with_one_record()
 }
 
 #[test]
-fn legacy_refusal_and_unmanaged_retry_leave_the_original_bytes_before_opt_in()
+fn unmanaged_replacement_preserves_the_original_after_opt_in()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -176,21 +176,6 @@ fn legacy_refusal_and_unmanaged_retry_leave_the_original_bytes_before_opt_in()
     let original = b"#!/bin/sh\nprintf 'owned by the user\\n'\n";
     fs::write(&executable, original)?;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
-    let old = fixture.install.join(".fixture-install");
-    fs::create_dir(&old)?;
-    fs::write(old.join("format"), b"tectrun-posix-1\n")?;
-    let refusal = fixture
-        .command(Path::new(ENGINE))
-        .args(["--no-modify-path", "--plan-file"])
-        .arg(&plan)
-        .output()?;
-    assert_eq!(refusal.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refusal.stderr).contains("original installer"));
-    assert!(!fixture.install.join(".fixture-install.lock").exists());
-    assert_eq!(fs::read(&executable)?, original);
-
-    fs::remove_file(old.join("format"))?;
-    fs::remove_dir(old)?;
     let refusal = fixture
         .command(Path::new(ENGINE))
         .args(["--no-modify-path", "--plan-file"])

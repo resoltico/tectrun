@@ -61,19 +61,14 @@ fn golden_records_preserve_native_paths_and_canonical_bytes() {
 }
 
 #[test]
-fn detects_legacy_and_unknown_formats_before_reading_their_storage_schema() {
-    let posix_marker = include_bytes!("../../../tests/cases/records/posix-format");
-    let windows_receipt = include_bytes!("../../../tests/cases/records/windows-receipt.json");
-    assert_eq!(detect_format(posix_marker), Err(RecordError::LegacyFormat));
+fn refuses_unsupported_and_malformed_formats_before_reading_the_checksum() {
     assert_eq!(
-        detect_format(windows_receipt),
-        Err(RecordError::LegacyFormat)
-    );
-    assert_eq!(decode(windows_receipt, b""), Err(RecordError::LegacyFormat));
-    assert_eq!(
-        detect_format(br#"{"format":"tectrun-record-2"}"#),
+        decode(br#"{"format":"tectrun-record-2"}"#, b""),
         Err(RecordError::UnsupportedFormat)
     );
+    for malformed in [b"unstructured".as_slice(), b"{}", br#"{"format":1}"#] {
+        assert_eq!(decode(malformed, b""), Err(RecordError::Malformed));
+    }
 }
 
 #[test]

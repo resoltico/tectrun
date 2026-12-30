@@ -548,13 +548,6 @@
     },
     "text": "The target has no installation record and is not a readable executable: {binary}"
   },
-  "record-format-obsolete": {
-    "arguments": {
-      "format": "inline"
-    },
-    "english_fallback": true,
-    "text": "Tectrun cannot use installation records in format {format}. Remove the old installation with its original installer before installing again."
-  },
   "record-format-unsupported": {
     "arguments": {
       "format": "inline"

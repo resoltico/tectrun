@@ -169,28 +169,32 @@ class Portable(_Checks):
             self.refusal(result, b"Could not verify the installation record")
             self.assertEqual(observe_product_paths(install), before)
 
-    def test_f_legacy_formats_are_refused_before_mutation(self) -> None:
+    def test_f_unverified_record_blocks_replacement_and_removal(self) -> None:
         with workspace() as root:
             release = prepare(root / "release")
             home = root / "home"
+            home.mkdir()
             rows = (
-                ("format", b"tectrun-posix-1\n"),
-                ("receipt.json", b'{"format":"tectrun-windows-1"}\n'),
-                ("format", b"1\n"),
-                ("receipt.json", b'{"Schema":1}\n'),
+                ({"unknown.json": b"unrecognized data"}, b"Could not verify the installation record"),
+                (
+                    {"record.json": b'{"format":"tectrun-record-2"}\n', "record.sha256": b""},
+                    b"Tectrun cannot read installation records",
+                ),
             )
-            for index, (name, contents) in enumerate(rows):
-                with self.subTest(format=contents):
-                    install = root / f"old-{index}"
+            for index, (files, message) in enumerate(rows):
+                with self.subTest(files=files):
+                    install = root / f"install-{index}"
                     record = release.record(install)
                     record.mkdir(parents=True)
-                    (install / release.exe).write_bytes(b"old executable")
-                    (record / name).write_bytes(contents)
-                    before = observe_product_paths(install)
-                    for arguments in (("--no-modify-path",), ("--uninstall",)):
-                        self.refusal(release.run(install, home, *arguments), b"with its original installer")
-                        self.assertEqual(observe_product_paths(install), before)
-                        self.assertFalse((install / f".{release.command}-install.lock").exists())
+                    executable = install / release.exe
+                    executable.write_bytes(b"existing executable")
+                    executable.chmod(0o755)
+                    for name, contents in files.items():
+                        (record / name).write_bytes(contents)
+                    before = observe_product_paths(executable, record, home)
+                    for arguments in (("--no-modify-path", "--replace-unmanaged"), ("--uninstall",)):
+                        self.refusal(release.run(install, home, *arguments), message)
+                        self.assertEqual(observe_product_paths(executable, record, home), before)
 
     def test_f_unowned_record_inventory_and_engine_tampering_are_refused(self) -> None:
         with workspace() as root:

@@ -8,9 +8,6 @@ on:
   push:
     branches: [main]
     tags-ignore: ['v*']
-    paths-ignore:
-      - VERSION
-      - CHANGELOG.md
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -25,12 +22,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: qualify-${{ github.ref }}
+  # A newer PR run replaces that PR's prior revision. Other lanes retain their
+  # own runs so a queued merge, release rehearsal or nightly cannot cancel one.
+  group: qualify-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  plan:
+    name: Classify qualification
     if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Choose lanes from the exact event commits
+        id: plan
+        run: |
+          scope=$(python -m tests.qualification_plan "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_EVENT_PATH")
+          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+          printf 'Qualification scope: %s\n' "$scope" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check documentation and source pins
+        if: steps.plan.outputs.scope == 'docs'
+        run: python -m tests.qualification_checks
+
+  lint:
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
     name: Lint and rejecting controls
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -65,6 +91,7 @@ jobs:
           sh tests/gates/action-release.sh
           sh tests/gates/python-quality.sh "$(command -v ruff)" "$(command -v ty)"
           cargo fmt --all --check
+          cargo fmt --manifest-path tests/fuzz/Cargo.toml --check
           cargo clippy --locked --workspace --all-targets
           sh tests/gates/cli-boundary.sh
           sh tests/gates/dependencies.sh
@@ -79,7 +106,8 @@ jobs:
           sh tests/gates/bootstrap-static.sh "$bundle" "$RUNNER_TEMP/tectrun-tools/shellcheck" "$RUNNER_TEMP/tectrun-tools/shfmt"
 
   core:
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
     name: Rust test suite and feature controls
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -114,21 +142,23 @@ jobs:
           test "$result" -eq 1
 
   linux:
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
     uses: ./.github/workflows/qualify-linux.yml
 
   windows:
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
     uses: ./.github/workflows/qualify-windows.yml
 
   reproducible:
-    needs: lint
-    if: github.event_name != 'schedule' && toJSON(inputs.run_reproduction) != 'false'
+    needs: [plan, lint]
+    if: needs.plan.outputs.scope == 'full' && toJSON(inputs.run_reproduction) != 'false'
     uses: ./.github/workflows/reproduce.yml
 
   macos:
-    needs: lint
-    if: github.event_name != 'schedule'
+    needs: [plan, lint]
+    if: needs.plan.outputs.scope == 'full'
     name: macOS (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -314,7 +344,19 @@ jobs:
           python-version-file: .python-version
       - name: Replay this shard of the lifecycle model
         run: |
+          {
+            echo '### Native macOS replay environment'
+            echo
+            sw_vers
+            uname -srm
+            printf 'Runner image: %s (%s)\n' "$ImageOS" "$ImageVersion"
+            xcodebuild -version
+            xcrun --show-sdk-version
+            rustc -vV
+            python --version
+          } >> "$GITHUB_STEP_SUMMARY"
           sh .github/qualification/build-test-engines.sh "$TECTRUN_TEST_BIN_DIR"
+          wc -c "$TECTRUN_TEST_BIN_DIR/tectrun" "$TECTRUN_TEST_BIN_DIR/tectrun-engine" >> "$GITHUB_STEP_SUMMARY"
           python -m tests.engine_qualification --lane model-nightly
 
   core-mutation:
@@ -342,19 +384,82 @@ jobs:
           path: mutants.out
           if-no-files-found: error
 
+  parser-fuzz:
+    if: github.event_name == 'schedule'
+    name: Bounded parser fuzzing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install the pinned fuzz toolchain
+        run: |
+          nightly=$(python -c 'import tomllib; print(tomllib.load(open("tests/fuzz/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          version=$(python -c 'import json; print(json.load(open("tests/toolchains.json"))["rust_tools"]["cargo-fuzz"])')
+          rustup toolchain install "$nightly" --profile minimal
+          cargo "+$nightly" install --locked --version "$version" cargo-fuzz
+      - name: Exercise the production parsers with a bounded corpus
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/tectrun-parser-fuzz.XXXXXXXX")
+          # Fuzzer diagnostics can contain crash inputs. Retain them only in
+          # the disposable environment; the qualification summary records the outcome.
+          if ! sh tests/fuzz/run.sh "$work" >"$work/log" 2>&1; then
+            echo '::error::Parser fuzzing failed. Rehearse this exact revision privately with tests/fuzz/run.sh.'
+            exit 1
+          fi
+          grep -E '^Done [1-9][0-9]* runs in ' "$work/log" | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff --exit-code -- tests/fuzz/Cargo.lock
+
+  nightly-required:
+    name: Nightly qualification
+    if: always() && github.event_name == 'schedule'
+    needs: [linux-nightly, windows-nightly, macos-nightly, core-mutation, parser-fuzz]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Record queue and execution evidence for completed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m tests.nightly_report "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+      - name: Require each nightly lane to pass
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'all(to_entries[]; .value.result == "success")' <<<"$NEEDS"
+
   required:
     name: Required qualification
     if: always() && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [lint, core, linux, windows, reproducible, macos]
+    needs: [plan, lint, core, linux, windows, reproducible, macos]
     steps:
-      - name: Require a pass from every qualification lane
+      - name: Require exactly the selected qualification lanes to pass
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.plan.outputs.scope }}
           ALLOW_REPRO_SKIP: ${{ toJSON(inputs.run_reproduction) == 'false' }}
         run: |
-          if ! jq -e --arg skip "$ALLOW_REPRO_SKIP" 'all(to_entries[]; .value.result == "success" or (.key == "reproducible" and .value.result == "skipped" and $skip == "true"))' <<<"$NEEDS"; then
-            printf '%s\n' "$NEEDS" >&2
-            exit 1
-          fi
+          jq -e --arg scope "$SCOPE" --arg repro "$ALLOW_REPRO_SKIP" '
+            .plan.result == "success" and
+            ($scope == "docs" or $scope == "full") and
+            (del(.plan) | all(to_entries[];
+              .value.result == (if $scope == "docs" or (.key == "reproducible" and $repro == "true")
+                                then "skipped" else "success" end)))
+          ' <<<"$NEEDS"

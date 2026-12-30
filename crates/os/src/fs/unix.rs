@@ -126,12 +126,13 @@ pub(super) fn open_regular(path: &Path, append: bool) -> io::Result<File> {
     )
 }
 
-pub(crate) fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
+pub(crate) fn open_lock_file(path: &Path, mode: crate::locks::OpenMode) -> io::Result<File> {
     ensure_regular(
         OpenOptions::new()
             .read(true)
-            .write(create)
-            .create(create)
+            .write(mode != crate::locks::OpenMode::Existing)
+            .create(mode == crate::locks::OpenMode::Create)
+            .create_new(mode == crate::locks::OpenMode::FirstWriter)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?,

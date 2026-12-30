@@ -6,7 +6,7 @@
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::grammar::is_windows_reserved;
+use crate::{grammar::is_windows_reserved, profile::Os};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArchiveError {
@@ -24,26 +24,19 @@ pub enum MemberKind {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Names {
-    SensitiveUnix,
-    InsensitiveUnix,
-    Windows,
-}
-
 /// One pass over archive names. The caller streams a body only when it receives
 /// the index of a configured member. No observed archive path becomes a destination.
 pub struct ArchiveMembers<'a> {
-    names: Names,
+    os: Os,
     required: Vec<(&'a [u8], bool)>,
     observed: BTreeSet<Vec<u8>>,
 }
 
 impl<'a> ArchiveMembers<'a> {
     /// `required` contains the exact paths declared by the validated release plan.
-    pub fn new(required: impl IntoIterator<Item = &'a [u8]>, names: Names) -> Self {
+    pub fn new(required: impl IntoIterator<Item = &'a [u8]>, os: Os) -> Self {
         Self {
-            names,
+            os,
             required: required.into_iter().map(|name| (name, false)).collect(),
             observed: BTreeSet::new(),
         }
@@ -74,17 +67,13 @@ impl<'a> ArchiveMembers<'a> {
                 || component == b"."
                 || component == b".."
                 || component.contains(&0)
-                || (self.names == Names::Windows
+                || (self.os == Os::Windows
                     && core::str::from_utf8(component).map_or(true, is_windows_reserved))
         }) {
             return Err(ArchiveError::UnsafePath);
         }
 
-        let key = match self.names {
-            Names::SensitiveUnix => path.to_vec(),
-            Names::InsensitiveUnix | Names::Windows => case_key(path),
-        };
-        if !self.observed.insert(key) {
+        if !self.observed.insert(case_key(path)) {
             return Err(ArchiveError::Duplicate);
         }
         let Some((index, (_, found))) = self

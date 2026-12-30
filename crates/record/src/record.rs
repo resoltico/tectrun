@@ -26,6 +26,35 @@ pub const FORMAT: &str = "tectrun-record-1";
 pub const MAX_RECORD_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const DIGEST_BYTES: usize = 65;
 
+const DIRECTORY_PREFIX: &str = ".";
+const DIRECTORY_SUFFIX: &str = "-install";
+
+#[must_use]
+pub fn directory_name(command: &str) -> String {
+    format!("{DIRECTORY_PREFIX}{command}{DIRECTORY_SUFFIX}")
+}
+
+/// Recover the command component of a record directory name. Location
+/// construction validates the command before using it.
+#[must_use]
+pub fn directory_command(name: &str) -> Option<&str> {
+    name.strip_prefix(DIRECTORY_PREFIX)?
+        .strip_suffix(DIRECTORY_SUFFIX)
+}
+
+#[must_use]
+pub const fn engine_basename(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "tectrun-engine.exe",
+        Os::Macos | Os::Linux => "tectrun-engine",
+    }
+}
+
+#[must_use]
+pub fn engine_relative_path(os: Os) -> String {
+    format!("{ENGINE_DIRECTORY}/{}", engine_basename(os))
+}
+
 // Linux PATH_MAX minus NUL; Windows takes a four-unit extended prefix.
 const MAX_UNIX_PATH_BYTES: usize = 4095;
 const MAX_WINDOWS_PATH_UNITS: usize = 32_763;
@@ -371,7 +400,7 @@ impl Record {
         }
         let extension = os.executable_extension();
         let executable_name = format!("{}{extension}", self.product.command);
-        let engine_path = format!("{ENGINE_DIRECTORY}/tectrun-engine{extension}");
+        let engine_path = engine_relative_path(os);
         let legal_prefix = format!("{LEGAL_DIRECTORY}/");
         let mut names = BTreeSet::new();
         let mut has_executable = false;

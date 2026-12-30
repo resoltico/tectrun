@@ -7,17 +7,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tectrun_core::{
     grammar::{Revision, Sha256, Version},
-    profile::Platform,
+    profile::{MAX_ENGINE_BYTES, Platform},
 };
 
-const FORMAT: &str = "tectrun-engine-digests-1";
+const FORMAT: &str = "tectrun-engine-digests-2";
 pub const MAX_BYTES: usize = 4096;
 
 // Declared in sorted-key order; the BTreeMap sorts engine basenames.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
-    pub engines: BTreeMap<String, String>,
+    pub engines: BTreeMap<String, Engine>,
     format: String,
     pub revision: String,
     pub version: String,
@@ -33,6 +33,14 @@ pub enum Error {
     Revision,
     Engines,
     Digest,
+    Size,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Engine {
+    pub sha256: String,
+    pub size: u64,
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Release, Error> {
@@ -59,12 +67,11 @@ pub fn parse(bytes: &[u8]) -> Result<Release, Error> {
     }
     for platform in Platform::ALL {
         let name = platform.engine_asset(version);
-        release
-            .engines
-            .get(&name)
-            .ok_or(Error::Engines)?
-            .parse::<Sha256>()
-            .map_err(|_| Error::Digest)?;
+        let engine = release.engines.get(&name).ok_or(Error::Engines)?;
+        engine.sha256.parse::<Sha256>().map_err(|_| Error::Digest)?;
+        if !(1..=MAX_ENGINE_BYTES).contains(&engine.size) {
+            return Err(Error::Size);
+        }
     }
     let mut canonical = serde_json::to_vec(&release).map_err(|_| Error::Malformed)?;
     canonical.push(b'\n');

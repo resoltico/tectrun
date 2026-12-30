@@ -4,6 +4,7 @@
 use std::{
     io::{self, Read},
     process::ChildStdout,
+    time::Instant,
 };
 
 use crate::cancellation::Cancellation;
@@ -12,7 +13,8 @@ use super::CANCELLATION_INTERVAL;
 
 pub(super) struct Output<'a> {
     pub(super) stdout: ChildStdout,
-    pub(super) cancellation: &'a Cancellation,
+    pub(super) cancellation: Option<&'a Cancellation>,
+    pub(super) deadline: Instant,
 }
 
 impl Read for Output<'_> {
@@ -21,10 +23,13 @@ impl Read for Output<'_> {
             return Ok(0);
         }
         loop {
-            if self.cancellation.signal().is_some() {
+            if self.cancellation.and_then(Cancellation::signal).is_some() {
                 // Read helpers retry Interrupted. The transfer boundary maps this
                 // failure to the recorded signal before terminating and reaping curl.
                 return Err(io::Error::other("The release transfer was interrupted."));
+            }
+            if Instant::now() >= self.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
             }
             match ready(&self.stdout)? {
                 Readiness::Pending => {}

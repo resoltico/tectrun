@@ -24,6 +24,7 @@ Scenario = Literal[
     "root-mirror",
     "corrupt",
     "truncated",
+    "oversized",
     "html",
     "missing",
     "http",
@@ -329,9 +330,11 @@ class BootstrapTests(unittest.TestCase):
             data = candidate.read_bytes()
             match scenario:
                 case "corrupt":
-                    data += b"controlled corruption"
+                    data = bytes([data[0] ^ 1]) + data[1:]
                 case "truncated":
                     data = data[: len(data) // 2]
+                case "oversized":
+                    data += b"!"
                 case "html":
                     data = b"<html><title>Proxy placeholder</title></html>\n"
                 case _:

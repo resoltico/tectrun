@@ -163,3 +163,31 @@ fn committed_uninstall_does_not_restore_retired_state() {
         None,
     );
 }
+
+#[test]
+fn latest_can_never_decrease_either_installed_version() {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    use tectrun_core::lifecycle::{Selection, Versions};
+    let versions = |product: &str, engine: &str| Versions {
+        product: product
+            .parse()
+            .unwrap_or_else(|_| panic!("fixture product version")),
+        engine: engine
+            .parse()
+            .unwrap_or_else(|_| panic!("fixture engine version")),
+    };
+    let current = versions("2.0.0", "2.0.0");
+    for candidate in [versions("1.0.0", "3.0.0"), versions("3.0.0", "1.0.0")] {
+        assert_eq!(
+            Selection::Latest.compare(candidate, current),
+            Err(Refusal::ImplicitDowngrade)
+        );
+        assert_eq!(Selection::Exact.compare(candidate, current), Ok(Less));
+        assert_eq!(Selection::Saved.compare(candidate, current), Ok(Less));
+    }
+    assert_eq!(Selection::Latest.compare(current, current), Ok(Equal));
+    assert_eq!(
+        Selection::Latest.compare(versions("2.0.0", "3.0.0"), current),
+        Ok(Greater)
+    );
+}

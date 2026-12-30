@@ -4,50 +4,45 @@
 #![cfg(unix)]
 
 use flate2::{Compression, write::GzEncoder};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
-use tectrun_core::{
-    grammar::Version,
-    profile::{Libc, Os, Plan, Platform},
-};
+use tectrun_core::grammar::Version;
 
 const ENGINE: &str = env!("CARGO_BIN_EXE_tectrun-engine");
 const BASE: &[u8] = include_bytes!("../../../tests/cases/plans/release.json");
 
+fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        assert!(write!(hex, "{byte:02x}").is_ok());
+    }
+    hex
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     install: PathBuf,
-    platform: Platform,
 }
 
 impl Fixture {
     fn new() -> io::Result<Self> {
         let root = tempfile::tempdir()?;
         let install = root.path().join("bin");
-        let platform = tectrun_os::host::platform()?;
-        Ok(Self {
-            root,
-            install,
-            platform,
-        })
+        Ok(Self { root, install })
     }
 
     fn build_plan(&self, version: Version) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let mut plan: Plan = tectrun_plan::decode_json(BASE)
-            .unwrap_or_else(|error| panic!("Golden input: {error:?}"));
-        plan.product_version = version;
-        plan.targets.truncate(1);
-        let row = &mut plan.targets[0];
-        row.target.key.platform = self.platform;
-        row.target.key.libc = (self.platform.os == Os::Linux).then_some(Libc::Static);
-        row.target.asset = format!("fixture-{version}.tar.gz");
-        row.target.archive_root = None;
-        row.target.executable = "fixture".into();
-        row.target.legal_files = vec!["NOTICE".into()];
-        let archive = self.root.path().join(&row.target.asset);
+        let mut plan: Value = serde_json::from_slice(BASE)?;
+        let os = std::env::consts::OS;
+        let arch = std::env::consts::ARCH;
+        let asset = format!("fixture-{version}.tar.gz");
+        let archive = self.root.path().join(&asset);
         let mut output = tar::Builder::new(GzEncoder::new(
             fs::File::create(&archive)?,
             Compression::default(),
@@ -66,18 +61,31 @@ impl Fixture {
             output.append_data(&mut header, name, bytes.as_bytes())?;
         }
         output.into_inner()?.finish()?;
-        row.archive_sha256 = tectrun_os::download::hash_file(&archive)?;
-        for engine in &mut plan.engines {
-            if engine.platform == self.platform {
-                engine.sha256 = tectrun_os::download::hash_file(Path::new(ENGINE))?;
-            }
-        }
+        plan["product_tag"] = json!(format!("v{version}"));
+        let archive_bytes = fs::read(&archive)?;
+        let executable = fs::read(ENGINE)?;
+        plan["targets"] = json!([{
+            "arch": arch,
+            "archive_root": null,
+            "archive_sha256": digest(&archive_bytes),
+            "archive_size": archive_bytes.len(),
+            "asset": asset,
+            "executable": "fixture",
+            "legal_files": ["NOTICE"],
+            "libc": (os == "linux").then_some("static"),
+            "os": os,
+        }]);
+        let engines = plan["engines"].as_array_mut().ok_or("fixture engines")?;
+        let native = engines
+            .iter_mut()
+            .find(|row| row["arch"] == arch && row["os"] == os)
+            .ok_or("native fixture engine")?;
+        native["size"] = json!(executable.len());
+        native["sha256"] = json!(digest(&executable));
         let source = self.root.path().join(format!("{version}.plan"));
-        fs::write(
-            &source,
-            tectrun_plan::encode_json(&plan)
-                .unwrap_or_else(|error| panic!("Encode fixture: {error:?}")),
-        )?;
+        let mut bytes = serde_json::to_vec(&plan)?;
+        bytes.push(b'\n');
+        fs::write(&source, bytes)?;
         Ok(source)
     }
 

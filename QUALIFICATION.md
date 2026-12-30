@@ -21,7 +21,27 @@ Use the [Linux workflow](.github/workflows/qualify-linux.yml), [Windows workflow
 
 Use the run for the candidate commit and its Required qualification result. Job logs identify the tested operating system, architecture, toolchain and fixture prerequisites. The reproduction jobs compare the two builds for each target before assembling the release assets. The release workflow also scans the Windows candidates with Defender.
 
-Use a trusted downstream release to qualify positive Windows HTTPS installation and update. Rehearse enforced Windows application control, Defender-induced contention and a browser-saved launch on macOS 15 in environments that exercise those exact conditions. The ordinary Windows lanes exercise local mirrors, HTTPS refusals, controlled sharing violations and simulated language modes.
+Use neutral product bundles for native release smoke and transition checks. Separately rehearse an installed-engine HTTPS update across two compatible immutable tags and offline removal on native Windows. Publishing a fixture requires authorization for the fixture repository. A downstream release may corroborate results independently.
+
+For the installed Windows HTTPS rehearsal, set `$fixture_repo` to an authorized neutral repository with two immutable Plan-2 product tags. Start with a new rehearsal directory on a disposable native Windows host.
+
+```powershell
+python -m tests.release_windows_https online $fixture_repo v1.2.3 v1.2.4 $rehearsal_dir
+```
+
+Disconnect the rehearsal host before verifying offline removal. Retain the resulting `result.json` with the native qualification evidence.
+
+```powershell
+python -m tests.release_windows_https offline $rehearsal_dir
+```
+
+Record the OS build, CPU architecture, Windows edition, PowerShell versions, transfer route and exact asset digests. For real WDAC or AppLocker, record the effective allow or refuse policy and the application-control event or verifier outcome. Use approved environments and retain architecture-specific evidence. The ordinary Windows lanes exercise local mirrors, HTTPS refusals, controlled sharing violations and simulated language modes.
+
+On macOS 15, obtain the exact verified asset through a browser and record its quarantine attribute and Gatekeeper result along with the match against published asset verification. Test native macOS 26 Intel separately. Retain access to macOS 15 hardware or an approved native runner after hosted floor retirement. Qualification tracks the tested OS versions and architectures in each run.
+
+For a browser-saved floor run, save the launcher from the exact published tag in Safari and retain the original download. Verify the release and that file as described in the [saved installer guide](RELEASE.md#verify-a-saved-installer). Capture `sw_vers`, `uname -m`, and `xattr -p com.apple.quarantine ./install.sh`. Run the saved command with a disposable absolute destination under the account’s existing policy, then capture its exit result, diagnostics and installed engine signature. A terminal download is a separate transfer path.
+
+For the Windows policy run, use separately provisioned disposable hosts or policy profiles with an applicable allow rule and with an applicable deny rule. Run the same verified saved launcher with the host’s configured policy. Capture the effective policy identity and the relevant Code Integrity or AppLocker event for the exact executable, along with stdout, stderr, exit result and before/after installation state. Check that the refused run leaves no active installation and that the allowed run exercises status and offline removal.
 
 ## Set up a clean checkout
 
@@ -108,6 +128,13 @@ The [Windows workflow](.github/workflows/qualify-windows.yml) runs `tests/window
 
 For explicit PowerShell launcher tests, `TECTRUN_TEST_BOOT_PS` names the PowerShell executable and `TECTRUN_TEST_BOOT_PS_MODE` selects `full` or `constrained`. `TECTRUN_TEST_MODULES` identifies the pinned analyzer module. The analyzer checks the rendered launchers against the bundled Windows PowerShell 5.1 and PowerShell 7.0 x64 profiles. PowerShell 7 jobs add a profile collected from the tested runtime and its Core, Management and Utility modules. Windows PowerShell 5.1 jobs resolve the launchers’ literal commands and types directly in the tested Desktop runtime. The matrix tests the pinned modern editions, native ARM64 and x64 emulation separately. The saved unsigned-script AllSigned case expects policy refusal. [PowerShell launcher lane](tests/windows-qualification.ps1) · [Compatibility gate](tests/gates/bootstrap-static.ps1)
 
+The PowerShell launcher lane also runs a native argument round trip for copyable commands. It invokes a fixture through the selected shell and compares the executable path, plan file and arguments containing Unicode, whitespace and quotation marks. To replay this check on a host with PowerShell installed, set `TECTRUN_TEST_BOOT_PS` to the executable under test and run:
+
+```sh
+cargo test --locked -p tectrun-engine --bin tectrun-engine \
+  shell::tests::powershell_round_trips_native_path_and_arguments -- --ignored --exact
+```
+
 The operational Windows PowerShell 5.1 constrained fixture models a host whose policy trusts the inbox Utility module. It imports the module from `$PSHOME` before setting ConstrainedLanguage, then runs the saved or evaluated launcher in that mode. It performs no hash before entering ConstrainedLanguage. PowerShell 7 runs the same cases without that import. Separate cold saved and evaluated cases leave the module unloaded and check provider availability in an independent process. They require a visible hashing refusal with no engine launch when the cold provider is unavailable. The production launcher imports the inbox module in its current language mode. These runs exercise simulated language constraints. Qualification under enforced WDAC or AppLocker remains separate. [PowerShell test driver](tests/bootstrap/driver.py) · [Microsoft App Control behavior](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-app-control-works)
 
 The evaluation fixture uses a script block to model interactive Quick Install paste without inheriting the invocation metadata of its saved test wrapper. It supplies no caller arguments and observes the Quick Install flag and continued host execution. The saved launcher cases cover the full argument vector and the broken forwarding control.
@@ -123,6 +150,10 @@ The [reference model](tests/model/reference.py) computes expected installation o
 Model subprocess timeouts report the replay seed and the operations attempted so far.
 
 The test fault engine recognizes `TECTRUN_FAULT=SEQ:before` and `TECTRUN_FAULT=SEQ:after` for exact row boundaries. Native recovery tests abort the actual process, then observe whether it rolls back or finishes cleanup. The process-kill tests also interrupt a blocked version probe before activation. These cases prove the specified process behavior while the filesystem continues running. The release-binary gate rejects the fault string, using the feature build as a negative control. The separate PATH rollback mutant must produce the specific comparison failure, while the normal fault engine must pass the same scenario. [Fault-feature gate](tests/gates/fault-feature.sh) · [Mutation control](tests/model/mutation.py)
+
+### Bounded parser checks
+
+Install the nightly compiler pinned in [the fuzz toolchain](tests/fuzz/rust-toolchain.toml) and the cargo-fuzz version in [the tool inventory](tests/toolchains.json). Run `sh tests/fuzz/run.sh "$(mktemp -d)"` on a supported host. The address-sanitized run seeds the production plan, record, journal and archive parsers and stops at the configured input and time limits. Handle any crash artifact privately. The independent fault oracle also checks journal frames and visible filesystem and PATH effects before recovery.
 
 ### LazyFS journal-data check and recovery matrix
 
@@ -163,9 +194,24 @@ The same job reattaches ext4 images to a different NBD device after interrupted 
 
 ## Reproduction and release controls
 
-[Reproduction](.github/workflows/reproduce.yml) builds each engine twice from the same commit, in independent jobs on the target platform. It checks matching SHA-256 values and the logical checkout and output paths, then generates the canonical engine digest manifest. Both independent publisher jobs for each target build with this exact manifest as `TECTRUN_BUILDER_RELEASE_JSON`. The comparison checks the full candidate inventory before handing files to release qualification. It rejects a missing replica, changed bytes, different build paths or the fault-injection marker. [Release build controls](tests/test_release_build.py)
+[Reproduction](.github/workflows/reproduce.yml) prepares one source archive from the reviewed commit. The preparation job uses the pinned Cargo version and the committed `Cargo.lock` to vendor crate sources. Every build job identifies the exact same archive by SHA-256, extracts it into a fresh workspace and invokes the reviewed recipe with empty Cargo state, `--frozen` and default features disabled. Linux uses the pinned Rust container without networking. The macOS and Windows jobs use their native compiler and SDK. [Build recipe](tests/release_recipe.py)
 
-The macOS lane keeps the Mach-O build UUID and the native ARM64 linker ad-hoc signature. Its repeat jobs use matching logical paths, remap prefixes, the same source epoch, disabled incremental compilation and Apple's reproducible linker option. The Mach-O UUID and signature depend on the logical build paths, so use the same paths for both replicas. [Apple build UUID guidance](https://developer.apple.com/documentation/technotes/tn3178-checking-for-and-resolving-build-uuid-problems)
+The two independent copies of each engine must match byte for byte before the comparison job creates `engines.json`. Both independent publisher jobs for each target build with this exact manifest as `TECTRUN_BUILDER_RELEASE_JSON`. The two publisher copies must match as well. Each build receipt records the archive and recipe digests, the toolchain and environment, compiler-artifact observations and, for publishers, the manifest digest. Comparison checks those observations against the reviewed inputs and rejects missing replicas, different bytes, inconsistent build paths or the test-only markers. [Release build controls](tests/test_release_build.py)
+
+The immutable assets include the exact archive used by the build jobs and `engines.json` as a separate, verified publisher input. The inventory binds them to the executables and their CycloneDX SBOMs. Before attestation, verification checks the source tree against Git, the vendored file inventory against Cargo's checksum records and locked packages, and the engine manifest against the staged engine bytes. Cargo’s checksum verification during vendoring establishes the connection to the registry archives. The later per-file verification checks that those prepared inputs remain intact. The CycloneDX roles describe observed Cargo build components, including build tools and target libraries. They do not enumerate machine-code linkage or host libraries. [Source verification](tests/release_source.py) · [Per-executable inventory](tests/release_sbom.py)
+
+The macOS ARM64 release lane also rebuilds both executables offline from these two delivered inputs with the common recipe. It verifies the Mach-O UUIDs and ARM64 linker ad-hoc signatures and requires both rebuilt executables to match their independently reproduced candidates byte for byte. The comparison reports each pair’s SHA-256 values and sizes. Repeat the check on a matching native environment using the exact reviewed source revision and tools.
+
+```sh
+python -m tests.release_source rebuild "$source_archive" "$engine_manifest" "$target_triple" "$output_dir"
+python -m tests.release_build compare-rebuild "$version" "$target_triple" "$candidate_assets" "$output_dir"
+```
+
+For a Linux replay, supply the matching pinned Rust container image from the build receipt with `--image` on the rebuild command. The exact detached release gate currently runs on macOS ARM64. The native replica comparison covers all six release targets. [Matching source rebuild](tests/release_source.py)
+
+To rehearse the wire cutover, download the native publisher and all six engine assets from the exact published Tectrun `v0.4.1` tag into a directory. Point `TECTRUN_TEST_BIN_DIR` at the candidate test binaries and run `python -m tests.cutover "$old_assets"`. The rehearsal verifies the old assets, exercises the neutral saved-launcher and offline removal routes, and checks incompatible plan refusal. [Cutover rehearsal](tests/cutover.py)
+
+The macOS recipe uses equivalent length temporary filesystem paths, remaps their prefixes to common paths and requests Apple's reproducible linker behavior. In a local control, changing the temporary path length changed the Mach-O UUID and the signature's checksum even though the executable content otherwise matched. The release preserves both the build UUID and the native ARM64 linker's free ad-hoc signature. [Apple build UUID guidance](https://developer.apple.com/documentation/technotes/tn3178-checking-for-and-resolving-build-uuid-problems)
 
 Record the source commit, target triple, runner and OS or image digest, toolchain, shell or PowerShell edition, test inventory and outcome, candidate digest, and relevant filesystem or console conditions. Record any unavailable or failed required checks with the release evidence. [Qualification workflow](.github/workflows/qualify.yml)
 
@@ -181,16 +227,18 @@ The release workflow binds the tag, checkout and workflow to the same commit on 
    gh workflow run release-qualification.yml --repo resoltico/tectrun --ref "$tag" -f publish=true
    ```
 
-3. The run qualifies the tagged source, compares independent builds and scans the Windows engines and publishers with Defender. Defender updates its signatures before scanning and can use Microsoft's direct update source if the configured update fails. The run attests those exact assets, verifies provenance and the remote tag, then rehearses the candidate locally, uploads a draft and checks its bytes. The workflow publishes the exact tag without making it Latest. It verifies the immutable release and its twelve assets, runs the live publisher and bootstrap smoke, then promotes the tag and checks Latest. [Defender command reference](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus#commands) · [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
-4. Submit the exact Windows engine files through Microsoft's free software developer portal. Keep the digests, submission IDs, qualification run and publication verification with the release evidence. [Microsoft software developer submission](https://www.microsoft.com/en-us/wdsi/filesubmission) · [Microsoft Defender scan options](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus)
+3. The run qualifies the tagged source, compares independent builds and verifies the candidate inventory. It records Windows candidate digests and Defender scan, signature and engine details. It separately verifies build provenance and the source tag, then exercises the exact candidate on the configured native lanes.
+4. The authorized publication job verifies draft assets, publishes the exact tag without making it Latest, and checks its immutable inventory. Public exact-tag smoke and Latest verification produce separate run evidence. Keep these records with the qualification and publication links. [Defender command reference](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus#commands) · [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
 
-For a verification-only rehearsal, dispatch on the version tag with `publish=false`. Retry the same tag to resume a matching draft or public release. The workflow refuses mismatched assets and retries of a tag older than Latest. If verification fails on a public release, keep the prior Latest and investigate the reported release state. Supersede an incorrect immutable release with a qualified new tag. Avoid concurrent manual release edits during the workflow.
+For a verification-only rehearsal, dispatch on the version tag with `publish=false`. Retry the same tag to resume a uniquely matching draft or public release. The job checks existing assets before uploading missing ones and refuses ambiguous state. The workflow refuses mismatched assets and retries of a tag older than Latest. If verification fails on a public release, keep the prior Latest and investigate the reported release state. Supersede an incorrect immutable release with a qualified new tag. Avoid concurrent manual release edits during the workflow.
 
-Tectrun uses GitHub build provenance and the Apple linker's ARM64 ad-hoc signature. The release procedure requires no paid Apple notarization or Microsoft code signing. [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+Tectrun uses GitHub build provenance and the Apple linker’s free ARM64 ad-hoc signature. Windows assets are unsigned. The Defender record comes from the qualification scan. [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 
 Qualification runs on pull requests, merge groups, pushes to `main` or to tags not starting with `v`, manual dispatch, workflow calls, and the nightly schedule. For a branch other than `main`, open a draft pull request or dispatch manually.
 
-A push to `main` that changes only `VERSION` or `CHANGELOG.md` skips the duplicate post-merge run. The pull request still needs Required qualification. Release qualification still runs the full checks for the exact tag. [GitHub push path filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
+The in-workflow classification compares the exact event commits. A change limited to known prose paths can take the documentation checks. Source, `VERSION`, configuration, unverified comparisons and tagged releases use the full lane. Required qualification reports the selected checks under the same name. [Qualification classifier](tests/qualification_plan.py)
+
+Nightly results record observed queue and execution intervals and hosted allocation failures separately. The Linux fixed seeds still assign even seeds to x86-64 and odd seeds to ARM64, with one job per architecture. Windows and macOS retain the complete seed set per architecture. [Nightly report](tests/nightly_report.py)
 
 A cancelled macOS job with no runner, no steps and a hosted runner acquisition error in its check annotations stopped during runner allocation. GitHub may cancel queued jobs when it cannot supply a runner. The workflow's `timeout-minutes` applies to execution. Check the step logs if a runner started the job. [GitHub runner capacity discussion](https://github.com/actions/runner-images/issues/15291#issuecomment-7035028373) · [Workflow timeouts](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes)
 

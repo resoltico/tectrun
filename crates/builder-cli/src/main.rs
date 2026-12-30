@@ -1,40 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Ervins Strauhmanis
 
-mod bootstrap;
-mod builder;
-mod profile;
-mod release_metadata;
-
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
-use tectrun_core::{
-    grammar::{Revision, Version},
-    language::Language,
-    messages::Message,
-};
-use tectrun_os::{
-    console::{self, Stream},
-    session,
-};
+use tectrun_core::{grammar::Version, language::Language, messages::Message};
+use tectrun_publisher::{Action, Error, ProfileError, Publisher, Request};
+use tectrun_terminal::console::{self, Stream};
 
 const HELP: &str = "Usage: tectrun build|verify --profile FILE --tag vX.Y.Z --product-revision SHA --archives DIR --output DIR [--engines DIR]\n       tectrun --help\n       tectrun --version\n";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Action {
-    Build,
-    Verify,
-}
-
-#[derive(Debug)]
-struct Request {
-    action: Action,
-    profile: PathBuf,
-    version: Version,
-    revision: Revision,
-    archives: PathBuf,
-    output: PathBuf,
-    engines: Option<PathBuf>,
-}
+const PUBLISHER: Publisher = Publisher::new(
+    env!("TECTRUN_VERSION"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/release.json")),
+);
 
 enum Input {
     Help,
@@ -150,15 +127,12 @@ impl Status {
     }
 }
 
-fn report(error: &builder::Error) -> Status {
+fn report(error: &Error) -> Status {
     let detail = error.to_string();
     let schema = tectrun_core::profile::PROFILE_SCHEMA.to_string();
-    let message = if matches!(error, builder::Error::MissingDevelopmentEngines) {
+    let message = if matches!(error, Error::MissingDevelopmentEngines) {
         Message::PublisherDevelopmentEnginesRequired
-    } else if matches!(
-        error,
-        builder::Error::Profile(profile::Error::UnsupportedSchema(_))
-    ) {
+    } else if matches!(error, Error::Profile(ProfileError::UnsupportedSchema(_))) {
         Message::PublisherProfileSchema {
             schema_version: &schema,
         }
@@ -175,19 +149,19 @@ fn report(error: &builder::Error) -> Status {
 fn result(text: &str) -> Status {
     match console::write(Stream::Result, text) {
         Ok(()) => Status::Success,
-        Err(error) => report(&builder::Error::Io(error)),
+        Err(error) => report(&Error::Io(error)),
     }
 }
 
 fn run(input: Input) -> Status {
     match input {
         Input::Help => result(HELP),
-        Input::Version => match builder::version() {
+        Input::Version => match PUBLISHER.version() {
             Ok(version) => result(&format!("tectrun {version}\n")),
             Err(error) => report(&error),
         },
         Input::Bundle(request) => {
-            if let Err(error) = builder::run(&request) {
+            if let Err(error) = PUBLISHER.run(&request) {
                 return report(&error);
             }
             let output = request.output.to_string_lossy();
@@ -201,7 +175,7 @@ fn run(input: Input) -> Status {
 }
 
 fn main() -> ExitCode {
-    match parse(session::arguments()) {
+    match parse(tectrun_terminal::arguments()) {
         Ok(input) => run(input),
         Err(error) => {
             let _ = console::write(Stream::Diagnostic, &format!("{}\n{HELP}", error.text()));

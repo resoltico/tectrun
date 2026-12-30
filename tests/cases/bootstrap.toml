@@ -21,7 +21,7 @@ exit = 0
 id = "install_cancelled_during_transfer"
 lanes = ["sh"]
 scenario = "transfer-cancelled"
-utilities = ["printf", "uname", "curl", "mktemp", "chmod", "rm", "rmdir", "sha256", "sysctl-if-needed"]
+utilities = ["printf", "uname", "curl", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sha256", "sysctl-if-needed"]
 exit = 143
 
 [[cases]]
@@ -53,18 +53,18 @@ exit = 1
 diagnostic = "available on PATH to run the Tectrun launcher."
 
 [[cases]]
-id = "mirror_requires_cp"
+id = "mirror_requires_head"
 lanes = ["sh"]
 scenario = "missing-utility"
 utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "sha256", "sysctl-if-needed"]
 exit = 1
-diagnostic = "Make cp available on PATH"
+diagnostic = "Make head available on PATH"
 
 [[cases]]
 id = "missing_sha256_tool"
 lanes = ["sh"]
 scenario = "missing-utility"
-utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sysctl-if-needed"]
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sysctl-if-needed"]
 exit = 1
 diagnostic = "Install sha256sum, shasum or openssl to verify the Tectrun engine."
 
@@ -72,7 +72,7 @@ diagnostic = "Install sha256sum, shasum or openssl to verify the Tectrun engine.
 id = "darwin_x86_requires_sysctl"
 lanes = ["sh"]
 scenario = "rosetta-missing-utility"
-utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sha256"]
 exit = 1
 diagnostic = "Make sysctl available on PATH"
 
@@ -80,7 +80,7 @@ diagnostic = "Make sysctl available on PATH"
 id = "intel_without_arm64_flag"
 lanes = ["sh"]
 scenario = "intel"
-utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256", "sysctl"]
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sha256", "sysctl"]
 exit = 0
 
 [[cases]]
@@ -95,14 +95,21 @@ id = "engine_truncated"
 lanes = ["sh", "powershell"]
 scenario = "truncated"
 exit = 1
-diagnostic = "The SHA-256 digest differs for the Tectrun engine."
+diagnostic = "Could not download the Tectrun engine."
+
+[[cases]]
+id = "engine_oversized"
+lanes = ["sh", "powershell"]
+scenario = "oversized"
+exit = 1
+diagnostic = "Could not download the Tectrun engine."
 
 [[cases]]
 id = "engine_html"
 lanes = ["sh", "powershell"]
 scenario = "html"
 exit = 1
-diagnostic = "The SHA-256 digest differs for the Tectrun engine."
+diagnostic = "Could not download the Tectrun engine."
 
 [[cases]]
 id = "engine_missing"
@@ -190,7 +197,7 @@ exit = 0
 id = "fallback_creation_requires_mkdir"
 lanes = ["sh-noexec"]
 scenario = "missing-utility"
-utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sha256"]
 exit = 1
 diagnostic = "Make mkdir available on PATH"
 
@@ -198,7 +205,7 @@ diagnostic = "Make mkdir available on PATH"
 id = "existing_fallback_needs_no_mkdir"
 lanes = ["sh-noexec"]
 scenario = "fallback-existing"
-utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "cp", "sha256"]
+utilities = ["printf", "uname", "mktemp", "chmod", "rm", "rmdir", "head", "wc", "sha256"]
 exit = 0
 
 [[cases]]

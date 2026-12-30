@@ -56,6 +56,7 @@ struct TargetFields {
     arch: String,
     archive_root: Option<String>,
     archive_sha256: String,
+    archive_size: u64,
     asset: String,
     executable: String,
     legal_files: Vec<String>,
@@ -69,6 +70,7 @@ struct Engine {
     arch: String,
     os: String,
     sha256: String,
+    size: u64,
 }
 
 impl From<&Plan> for Document {
@@ -175,6 +177,7 @@ impl From<&PlanTarget> for TargetFields {
             arch: platform.arch.name().into(),
             archive_root: target.archive_root.clone(),
             archive_sha256: row.archive_sha256.as_str().into(),
+            archive_size: row.archive_size,
             asset: target.asset.clone(),
             executable: target.executable.clone(),
             legal_files: target.legal_files.clone(),
@@ -193,6 +196,7 @@ impl TryFrom<TargetFields> for PlanTarget {
                 .archive_sha256
                 .parse()
                 .map_err(Error::InvalidMachineValue)?,
+            archive_size: fields.archive_size,
             target: Target {
                 key: TargetKey {
                     platform: parse_platform(&fields.os, &fields.arch)?,
@@ -218,6 +222,7 @@ impl From<&EngineAsset> for Engine {
             arch: value.platform.arch.name().into(),
             os: value.platform.os.name().into(),
             sha256: value.sha256.as_str().into(),
+            size: value.size,
         }
     }
 }
@@ -229,6 +234,7 @@ impl TryFrom<Engine> for EngineAsset {
         Ok(Self {
             platform: parse_platform(&fields.os, &fields.arch)?,
             sha256: fields.sha256.parse().map_err(Error::InvalidMachineValue)?,
+            size: fields.size,
         })
     }
 }

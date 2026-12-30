@@ -63,6 +63,17 @@ jobs:
             --mount "type=bind,source=$RUNNER_TEMP/qualification,target=/out" \
             --env PYTHONDONTWRITEBYTECODE=1 --env TECTRUN_TEST_BIN_DIR=/out --workdir /source \
             tectrun-qualification-python python -m tests.stock_fixtures /out/stock
+      - name: Record the native build environment
+        if: inputs.nightly
+        run: |
+          {
+            echo '### Native Linux build environment'
+            echo
+            uname -srm
+            printf 'Runner image: %s (%s)\n' "$ImageOS" "$ImageVersion"
+            docker image inspect --format '{{.Id}} {{.Architecture}}' tectrun-qualification-rust
+            docker run --rm --network none tectrun-qualification-rust rustc -vV
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Archive artifacts with Unix file modes intact
         run: tar -C "$RUNNER_TEMP/qualification" -cf "$RUNNER_TEMP/tectrun-linux.tar" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -286,20 +297,24 @@ jobs:
             "$(command -v python)" -m tests.model.device_identity /dev/nbd0 /dev/nbd1
 
   nightly-model:
-    name: Native Linux nightly model shard ${{ matrix.shard }}
+    name: Native Linux nightly model (${{ matrix.runner }})
     if: ${{ inputs.nightly }}
     needs: binaries
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    timeout-minutes: 60
+        include:
+          - runner: ubuntu-24.04
+            shard: '0'
+          - runner: ubuntu-24.04-arm
+            shard: '1'
+    timeout-minutes: 90
     env:
       TECTRUN_MODEL_NIGHTLY: '1'
-      TECTRUN_MODEL_SHARDS: '20'
-      SHARD_PAIR: ${{ matrix.shard }}
+      # Each architecture keeps its half of the 20,000 fixed seeds.
+      TECTRUN_MODEL_SHARDS: '2'
+      TECTRUN_MODEL_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,9 +331,16 @@ jobs:
         env:
           TECTRUN_TEST_BIN_DIR: ${{ runner.temp }}/qualification
           TECTRUN_TEST_FAULT_ENGINE: ${{ runner.temp }}/qualification/tectrun-engine-fault
-          ARCH_SHARD: ${{ runner.arch == 'X64' && '0' || '1' }}
         run: |
           mkdir "$TECTRUN_TEST_BIN_DIR"
           tar --no-same-owner -xf "$RUNNER_TEMP/tectrun-linux.tar" -C "$TECTRUN_TEST_BIN_DIR"
-          TECTRUN_MODEL_SHARD=$((SHARD_PAIR * 2 + ARCH_SHARD)) \
-            python -m tests.engine_qualification --lane model-nightly
+          {
+            echo '### Native Linux replay environment'
+            echo
+            uname -srm
+            grep '^PRETTY_NAME=' /etc/os-release
+            printf 'Runner image: %s (%s)\n' "$ImageOS" "$ImageVersion"
+            python --version
+            wc -c "$TECTRUN_TEST_BIN_DIR/tectrun" "$TECTRUN_TEST_BIN_DIR/tectrun-engine"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python -m tests.engine_qualification --lane model-nightly

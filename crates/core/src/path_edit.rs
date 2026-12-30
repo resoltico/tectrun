@@ -240,6 +240,50 @@ pub fn append_startup_line(contents: &[u8], line: &[u8]) -> Append {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntryPresence {
+    Missing,
+    Unique,
+    Duplicate,
+}
+
+enum ExactEntry {
+    Missing,
+    Unique(core::ops::Range<usize>),
+    Duplicate,
+}
+
+impl ExactEntry {
+    const fn presence(&self) -> EntryPresence {
+        match self {
+            Self::Missing => EntryPresence::Missing,
+            Self::Unique(_) => EntryPresence::Unique,
+            Self::Duplicate => EntryPresence::Duplicate,
+        }
+    }
+}
+
+fn startup_entry(contents: &[u8], line: &[u8]) -> ExactEntry {
+    let mut start = 0;
+    let mut found = None;
+    for part in contents.split_inclusive(|byte| *byte == b'\n') {
+        let end = start + part.len();
+        if part.strip_suffix(b"\n").unwrap_or(part) == line {
+            if found.is_some() {
+                return ExactEntry::Duplicate;
+            }
+            found = Some(start..end);
+        }
+        start = end;
+    }
+    found.map_or(ExactEntry::Missing, ExactEntry::Unique)
+}
+
+#[must_use]
+pub fn startup_line_presence(contents: &[u8], line: &[u8]) -> EntryPresence {
+    startup_entry(contents, line).presence()
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum Removal {
     Unmatched,
@@ -252,20 +296,10 @@ pub enum Removal {
 /// excluding that separator matches the preimage captured on installation.
 #[must_use]
 pub fn remove_startup_line(contents: &[u8], line: &[u8], owned_separator: bool) -> Removal {
-    let mut start = 0;
-    let mut found = None;
-    for part in contents.split_inclusive(|byte| *byte == b'\n') {
-        let end = start + part.len();
-        if part.strip_suffix(b"\n").unwrap_or(part) == line {
-            if found.is_some() {
-                return Removal::Duplicate;
-            }
-            found = Some(start..end);
-        }
-        start = end;
-    }
-    let Some(found) = found else {
-        return Removal::Unmatched;
+    let found = match startup_entry(contents, line) {
+        ExactEntry::Missing => return Removal::Unmatched,
+        ExactEntry::Duplicate => return Removal::Duplicate,
+        ExactEntry::Unique(range) => range,
     };
     let mut before = &contents[..found.start];
     let after = &contents[found.end..];
@@ -320,6 +354,30 @@ pub fn add_windows_entry(
     })
 }
 
+fn windows_entry(units: &[u16], entry: &[u16]) -> ExactEntry {
+    if !can_edit_windows_path(entry) {
+        return ExactEntry::Missing;
+    }
+    let mut start = 0;
+    let mut found = None;
+    for segment in units.split(|unit| *unit == SEMICOLON) {
+        let end = start + segment.len();
+        if segment == entry {
+            if found.is_some() {
+                return ExactEntry::Duplicate;
+            }
+            found = Some(start..end);
+        }
+        start = end + 1;
+    }
+    found.map_or(ExactEntry::Missing, ExactEntry::Unique)
+}
+
+#[must_use]
+pub fn windows_entry_presence(units: &[u16], entry: &[u16]) -> EntryPresence {
+    windows_entry(units, entry).presence()
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum WindowsRemoval {
     Unmatched,
@@ -337,23 +395,10 @@ pub fn remove_windows_entry(
     let Some(before) = before else {
         return WindowsRemoval::Unmatched;
     };
-    if !can_edit_windows_path(entry) {
-        return WindowsRemoval::Unmatched;
-    }
-    let mut start = 0;
-    let mut found = None;
-    for segment in before.units.split(|unit| *unit == SEMICOLON) {
-        let end = start + segment.len();
-        if segment == entry {
-            if found.is_some() {
-                return WindowsRemoval::Duplicate;
-            }
-            found = Some(start..end);
-        }
-        start = end + 1;
-    }
-    let Some(found) = found else {
-        return WindowsRemoval::Unmatched;
+    let found = match windows_entry(&before.units, entry) {
+        ExactEntry::Missing => return WindowsRemoval::Unmatched,
+        ExactEntry::Duplicate => return WindowsRemoval::Duplicate,
+        ExactEntry::Unique(range) => range,
     };
     let length = before.units.len();
     if found.len() == length && was_absent && before.kind == WindowsKind::Expandable {

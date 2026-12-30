@@ -15,8 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 _LANES = {
     "portable": (
         "tests.test_inventory",
+        "tests.test_nightly_report",
         "tests.test_policy",
         "tests.test_qualification_checks",
+        "tests.test_qualification_plan",
         "tests.test_tools",
     ),
     "boot-sh": ("tests.bootstrap.test_sh",),
@@ -87,7 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     loader = unittest.TestLoader()
     modules = _e2e_modules() if lane == "e2e" else list(_LANES[lane])
     if lane == "portable" and sys.platform != "win32":
-        modules.extend(("tests.test_release_build", "tests.test_release_qualification"))
+        modules.extend(
+            ("tests.test_release_build", "tests.test_release_publish", "tests.test_release_qualification")
+        )
     if lane == "model" and sys.platform != "win32":
         modules.append("tests.model.test_handoff")
     if lane == "model":

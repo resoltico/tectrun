@@ -11,7 +11,9 @@ use tectrun_core::lifecycle::{Asset, Operation, Plan};
 use tectrun_os::{
     fs::{self, create_dir, create_private_temp, read_regular, write_exclusive},
     locks::acquire_product_lock,
-    transaction::{self, Commit, FaultPhase, Hooks, Location, RecoveryStatus, Stage},
+    transaction::{
+        self, Commit, FaultPhase, Hooks, Location, Observation, PendingPaths, RecoveryStatus, Stage,
+    },
 };
 
 struct Scratch(PathBuf);
@@ -115,6 +117,15 @@ fn every_durable_frame_recovers_to_its_expected_state() -> io::Result<()> {
                 let Ok(lock) = acquire_product_lock(location.install_dir(), "tool") else {
                     panic!("recovery lock")
                 };
+                let journal_bound = 1024 * 1024;
+                let journal = read_regular(location.journal(), journal_bound)?;
+                assert!(matches!(
+                    transaction::observe(&location),
+                    Ok(Observation::PendingRecovery(paths))
+                        if paths.stage == location.install_dir().join(".tool-transaction")
+                            && paths.journal.as_deref() == Some(location.journal())
+                ));
+                assert_eq!(read_regular(location.journal(), journal_bound)?, journal);
                 let outcome = transaction::recover(&location, None);
                 let committed = seq == commit && phase == FaultPhase::After;
                 if committed {
@@ -317,6 +328,12 @@ fn committed_cleanup_outlives_the_journal_and_never_removes_foreign_stage_data()
     assert_eq!(read_regular(location.executable(), 3)?, b"new");
     assert_eq!(read_regular(&foreign, 4)?, b"keep");
     assert!(!location.journal().exists());
+    assert!(matches!(
+        transaction::observe(&location),
+        Ok(Observation::CommittedCleanupPending(PendingPaths { stage, journal: None }))
+            if Some(stage.as_path()) == foreign.parent()
+    ));
+    assert_eq!(read_regular(&foreign, 4)?, b"keep");
     fs::remove_file(&foreign)?;
     let Ok(RecoveryStatus::Committed(outcome)) = transaction::recover(&location, None) else {
         panic!("finished marker must still prove commit")

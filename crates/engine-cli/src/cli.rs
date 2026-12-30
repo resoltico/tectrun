@@ -8,15 +8,10 @@ use std::{
     path::PathBuf,
 };
 
-use tectrun_core::grammar::Version;
+use tectrun_core::{grammar::Version, lifecycle::Selection};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum Action {
-    #[default]
-    Install,
-    Update,
-    Uninstall,
-}
+pub(crate) use tectrun_core::lifecycle::Capability as Action;
+use tectrun_lifecycle::{InvocationOrigin, Request, child_outcome};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Flag {
@@ -30,6 +25,9 @@ pub(crate) enum Flag {
     Uninstall,
     Help,
     Quick,
+    Handoff,
+    PrivateOutcome,
+    Online,
 }
 
 impl Flag {
@@ -45,21 +43,48 @@ impl Flag {
             Self::Uninstall => "--uninstall",
             Self::Help => "--help",
             Self::Quick => "--quick",
+            Self::Handoff => "--handoff",
+            Self::PrivateOutcome => "--child-outcome",
+            Self::Online => "--online",
         }
     }
 
-    const fn takes_value(self) -> bool {
+    pub(crate) const PUBLIC: [Self; 7] = [
+        Self::InstallDir,
+        Self::Version,
+        Self::NoModifyPath,
+        Self::ReplaceUnmanaged,
+        Self::Online,
+        Self::Language,
+        Self::Help,
+    ];
+
+    pub(crate) const fn argument(self) -> Option<&'static str> {
         match self {
-            Self::PlanFile
-            | Self::RecordDir
-            | Self::InstallDir
-            | Self::Version
-            | Self::Language => true,
+            Self::PlanFile | Self::RecordDir | Self::InstallDir => Some("DIR"),
+            Self::Version => Some("vX.Y.Z"),
+            Self::Language => Some("TAG"),
+            Self::Handoff | Self::PrivateOutcome => Some("PROTOCOL"),
             Self::NoModifyPath
             | Self::ReplaceUnmanaged
             | Self::Uninstall
             | Self::Help
-            | Self::Quick => false,
+            | Self::Quick
+            | Self::Online => None,
+        }
+    }
+
+    pub(crate) const fn available(self, origin: InvocationOrigin, action: Action) -> bool {
+        match self {
+            Self::Version => action.selects_release(),
+            Self::ReplaceUnmanaged => origin.allows_replacement(action),
+            Self::NoModifyPath => action.changes_installation(),
+            Self::Online => matches!(action, Action::Status),
+            Self::InstallDir | Self::Language | Self::Help | Self::PlanFile => true,
+            Self::Quick | Self::Uninstall => matches!(action, Action::Install),
+            Self::RecordDir => matches!(action, Action::Uninstall),
+            Self::Handoff => action.selects_release(),
+            Self::PrivateOutcome => action.changes_installation(),
         }
     }
 
@@ -75,6 +100,9 @@ impl Flag {
             Self::Uninstall,
             Self::Help,
             Self::Quick,
+            Self::Handoff,
+            Self::PrivateOutcome,
+            Self::Online,
         ]
         .into_iter()
         .find(|flag| flag.name().as_bytes() == value)
@@ -88,6 +116,7 @@ pub(crate) enum Grammar {
     UnexpectedValue(Flag),
     InvalidVersion,
     InvalidLanguage,
+    UnsupportedHandoff,
     ConflictingActions,
     Inapplicable(Flag),
     Duplicate(Flag),
@@ -106,9 +135,34 @@ pub(crate) struct Arguments {
     pub(crate) help: bool,
     pub(crate) language: Option<String>,
     pub(crate) quick: bool,
+    pub(crate) handoff: Option<Selection>,
+    pub(crate) private_child: bool,
+    pub(crate) online: bool,
 }
 
 impl Arguments {
+    pub(crate) const fn origin(&self) -> InvocationOrigin {
+        if self.plan_file.is_some() {
+            InvocationOrigin::Saved
+        } else {
+            InvocationOrigin::Installed
+        }
+    }
+
+    pub(crate) fn request(&self) -> Request {
+        Request {
+            action: self.action,
+            install_dir: self.install_dir.clone(),
+            version: self.version,
+            no_modify_path: self.no_modify_path,
+            replace_unmanaged: self.replace_unmanaged,
+            language: self.language.clone(),
+            quick: self.quick,
+            selection: self.handoff,
+            private_child: self.private_child,
+        }
+    }
+
     fn choose(&mut self, action: Action) -> Result<(), Grammar> {
         if self.action != Action::Install && self.action != action {
             return Err(Grammar::ConflictingActions);
@@ -125,13 +179,30 @@ impl Arguments {
         {
             return Err(Grammar::Inapplicable(Flag::RecordDir));
         }
-        if self.action == Action::Uninstall {
-            if self.version.is_some() {
-                return Err(Grammar::Inapplicable(Flag::Version));
+        for (used, flag) in [
+            (self.version.is_some(), Flag::Version),
+            (self.replace_unmanaged, Flag::ReplaceUnmanaged),
+            (self.no_modify_path, Flag::NoModifyPath),
+            (self.online, Flag::Online),
+            (self.private_child, Flag::PrivateOutcome),
+        ] {
+            if used && !flag.available(self.origin(), self.action) {
+                return Err(Grammar::Inapplicable(flag));
             }
-            if self.replace_unmanaged {
-                return Err(Grammar::Inapplicable(Flag::ReplaceUnmanaged));
-            }
+        }
+        if self.private_child
+            && (self.help || self.quick || (self.handoff.is_none() && self.record_dir.is_none()))
+        {
+            return Err(Grammar::Inapplicable(Flag::PrivateOutcome));
+        }
+        if self.handoff.is_some()
+            && (self.quick
+                || !matches!(self.action, Action::Install | Action::Update)
+                || self.plan_file.is_none()
+                || self.install_dir.is_none()
+                || self.version.is_none())
+        {
+            return Err(Grammar::Inapplicable(Flag::Handoff));
         }
         if self.quick {
             if self.action != Action::Install {
@@ -150,16 +221,12 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arg
     let mut argv = arguments.into_iter();
     while let Some(argument) = argv.next() {
         let bytes = argument.as_encoded_bytes();
-        match bytes {
-            b"update" => {
-                options.choose(Action::Update)?;
-                continue;
-            }
-            b"uninstall" => {
-                options.choose(Action::Uninstall)?;
-                continue;
-            }
-            _ => {}
+        if let Some(action) = Action::ALL
+            .into_iter()
+            .find(|action| *action != Action::Install && action.name().as_bytes() == bytes)
+        {
+            options.choose(action)?;
+            continue;
         }
 
         let equal = bytes.iter().position(|byte| *byte == b'=');
@@ -172,7 +239,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arg
             // after an ASCII delimiter preserves a native encoding boundary.
             unsafe { OsStr::from_encoded_bytes_unchecked(&bytes[index + 1..]) }.to_os_string()
         });
-        if attached.is_some() && !flag.takes_value() {
+        if attached.is_some() && flag.argument().is_none() {
             return Err(Grammar::UnexpectedValue(flag));
         }
         match flag {
@@ -213,6 +280,26 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Arg
             Flag::Uninstall => options.choose(Action::Uninstall)?,
             Flag::Help => options.help = true,
             Flag::Quick => options.quick = true,
+            Flag::Online => options.online = true,
+            Flag::Handoff => {
+                let mode = value(&mut argv, flag, attached)?;
+                let mode = match mode.to_str().and_then(|mode| mode.split_once(':')) {
+                    Some((child_outcome::VERSION, "latest")) => Selection::Latest,
+                    Some((child_outcome::VERSION, "exact")) => Selection::Exact,
+                    _ => return Err(Grammar::UnsupportedHandoff),
+                };
+                if options.handoff.replace(mode).is_some() {
+                    return Err(Grammar::Duplicate(flag));
+                }
+            }
+            Flag::PrivateOutcome => {
+                if value(&mut argv, flag, attached)? != child_outcome::VERSION {
+                    return Err(Grammar::UnsupportedHandoff);
+                }
+                if std::mem::replace(&mut options.private_child, true) {
+                    return Err(Grammar::Duplicate(flag));
+                }
+            }
         }
     }
     options.check()?;
@@ -343,6 +430,11 @@ mod tests {
                     "--install-dir=/tmp/other",
                 ][..],
                 Grammar::Inapplicable(Flag::RecordDir),
+            ),
+            (&["--handoff=9:latest"][..], Grammar::UnsupportedHandoff),
+            (
+                &["--handoff=2:latest", "--plan-file=plan", "--version=v1.2.3"][..],
+                Grammar::Inapplicable(Flag::Handoff),
             ),
             (&["--quick"][..], Grammar::PlanRequired),
             (

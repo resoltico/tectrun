@@ -4,22 +4,32 @@
 //! Streams only configured product files out of a verified archive.
 
 use std::{
-    io::{self, Read},
+    io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
 };
 
-use flate2::read::MultiGzDecoder;
+use flate2::bufread::GzDecoder;
 use tectrun_core::{
-    archive::{ArchiveError, ArchiveMembers, MemberKind, Names},
+    archive::{ArchiveError, ArchiveMembers, MemberKind},
     grammar::{Sha256, validate_basename},
-    profile::{Os, Target},
+    profile::{MAX_ARCHIVE_BYTES, Os, Target},
 };
-use zip::{CompressionMethod, ZipArchive, result::ZipError};
+use zip::{
+    CompressionMethod, ZipArchive,
+    read::{ArchiveOffset, Config},
+    result::ZipError,
+};
 
 use crate::{
     download::copy_and_hash,
     fs::{create_exclusive, open_regular, sync_file, sync_parent},
 };
+
+mod metadata;
+
+const MAX_ENTRIES: usize = 4096;
+const MAX_TAR_DECODED_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_SELECTED_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum ExtractError {
@@ -29,6 +39,7 @@ pub enum ExtractError {
     InvalidLayout,
     UnsupportedCompression,
     SizeMismatch,
+    ResourceLimit,
 }
 
 impl From<ArchiveError> for ExtractError {
@@ -72,8 +83,32 @@ pub fn extract(
     source: &Path,
     target: &Target,
     stage: &Path,
-    names: Names,
 ) -> Result<Vec<ExtractedMember>, ExtractError> {
+    let mut extracted = Vec::new();
+    walk(source, target, |name, role, input| {
+        extracted.push(write_member(input, stage.join(name), role)?);
+        Ok(())
+    })?;
+    Ok(extracted)
+}
+
+/// Validate a private, snapshotted archive using the same walker as installation.
+/// Selected bodies are drained for decompression and integrity checks.
+///
+/// # Errors
+/// Returns an error for an unsafe, malformed, incomplete or unsupported archive.
+pub fn validate(source: &Path, target: &Target) -> Result<(), ExtractError> {
+    walk(source, target, |_name, _role, input| {
+        io::copy(input, &mut io::sink())?;
+        Ok(())
+    })
+}
+
+fn walk(
+    source: &Path,
+    target: &Target,
+    mut selected: impl FnMut(&str, Role, &mut dyn Read) -> Result<(), ExtractError>,
+) -> Result<(), ExtractError> {
     let files: Vec<_> = std::iter::once((target.executable.as_str(), Role::Executable))
         .chain(
             target
@@ -95,32 +130,53 @@ pub fn extract(
                 .map_or_else(|| (*name).to_owned(), |root| format!("{root}/{name}")))
         })
         .collect::<Result<Vec<_>, ExtractError>>()?;
-    let mut members = ArchiveMembers::new(archive_paths.iter().map(String::as_bytes), names);
-    let mut extracted = Vec::with_capacity(files.len());
+    let os = target.key.platform.os;
+    let mut members = ArchiveMembers::new(archive_paths.iter().map(String::as_bytes), os);
+    let mut budget = MAX_SELECTED_BYTES;
     let mut write = |index: usize, input: &mut dyn Read, size| {
+        budget = budget
+            .checked_sub(size)
+            .ok_or(ExtractError::ResourceLimit)?;
         let (name, role) = files[index];
-        extracted.push(write_member(input, size, stage.join(name), role)?);
+        let mut limited = input.take(size);
+        selected(name, role, &mut limited)?;
+        if limited.limit() != 0 || limited.into_inner().read(&mut [0])? != 0 {
+            return Err(ExtractError::SizeMismatch);
+        }
         Ok(())
     };
     let input = open_regular(source)?;
-    match target.key.platform.os {
+    if !(1..=MAX_ARCHIVE_BYTES).contains(&input.metadata()?.len()) {
+        return Err(ExtractError::ResourceLimit);
+    }
+    match os {
         Os::Windows => extract_zip(input, &mut members, &mut write)?,
         Os::Linux | Os::Macos => extract_tar(input, &mut members, &mut write)?,
     }
     members.finish()?;
-    Ok(extracted)
+    Ok(())
 }
 
 fn extract_tar(
-    input: impl Read,
+    mut input: impl Read + io::Seek,
     members: &mut ArchiveMembers<'_>,
     write: &mut impl FnMut(usize, &mut dyn Read, u64) -> Result<(), ExtractError>,
 ) -> Result<(), ExtractError> {
-    let mut archive = tar::Archive::new(MultiGzDecoder::new(input));
-    // Inspect concatenated tar sections as well and read through the gzip trailer.
+    metadata::gzip(&mut input)?;
+    let decoder = GzDecoder::new(BufReader::new(input));
+    let mut archive = tar::Archive::new(metadata::Decoded {
+        input: decoder,
+        remaining: MAX_TAR_DECODED_BYTES,
+    });
+    // Inspect concatenated tar sections within the stream and consume the gzip
+    // checksum. Raw entries leave PAX, long-name and sparse metadata opaque,
+    // allowing the member-kind rule to refuse it before allocating its body.
     archive.set_ignore_zeros(true);
-    for entry in archive.entries()? {
+    for (index, entry) in archive.entries()?.raw(true).enumerate() {
         let mut entry = entry?;
+        if index >= MAX_ENTRIES {
+            return Err(ExtractError::ResourceLimit);
+        }
         let kind = entry.header().entry_type();
         let kind = if kind.is_file() {
             MemberKind::File
@@ -134,17 +190,36 @@ fn extract_tar(
             write(index, &mut entry, size)?;
         }
     }
+    if !archive
+        .into_inner()
+        .input
+        .into_inner()
+        .fill_buf()?
+        .is_empty()
+    {
+        return Err(ExtractError::InvalidLayout);
+    }
     Ok(())
 }
 
 fn extract_zip(
-    input: impl Read + io::Seek,
+    mut input: impl Read + io::Seek,
     members: &mut ArchiveMembers<'_>,
     write: &mut impl FnMut(usize, &mut dyn Read, u64) -> Result<(), ExtractError>,
 ) -> Result<(), ExtractError> {
-    let mut archive = ZipArchive::new(input)?;
+    let (directory, entries) = metadata::zip(&mut input)?;
+    let config = Config {
+        archive_offset: ArchiveOffset::Known(0),
+    };
+    let mut archive = ZipArchive::with_config(config, input)?;
+    if archive.central_directory_start() != directory {
+        return Err(ExtractError::InvalidLayout);
+    }
     if archive.has_duplicate_names() {
         return Err(ArchiveError::Duplicate.into());
+    }
+    if archive.len() != entries {
+        return Err(ExtractError::InvalidLayout);
     }
     archive.validate_header_consistency()?;
     for index in 0..archive.len() {
@@ -183,7 +258,6 @@ fn zip_kind(mode: Option<u32>, directory: bool, symlink: bool) -> MemberKind {
 
 fn write_member(
     input: &mut dyn Read,
-    size: u64,
     path: PathBuf,
     role: Role,
 ) -> Result<ExtractedMember, ExtractError> {
@@ -191,13 +265,8 @@ fn write_member(
         Role::Executable => 0o755,
         Role::Legal => 0o644,
     };
-    let capped = size.checked_add(1).ok_or(ExtractError::SizeMismatch)?;
-    let mut limited = input.take(capped);
     let mut output = create_exclusive(&path, mode)?;
-    let sha256 = copy_and_hash(&mut limited, &mut output)?;
-    if limited.limit() != 1 {
-        return Err(ExtractError::SizeMismatch);
-    }
+    let sha256 = copy_and_hash(input, &mut output)?;
     sync_file(&output)?;
     sync_parent(&path)?;
     Ok(ExtractedMember { path, role, sha256 })

@@ -37,15 +37,28 @@ try {
         throw "Microsoft Defender direct signature update failed (exit $LASTEXITCODE)."
     }
 }
+$status = Get-MpComputerStatus
+$scannerVersion = (Get-Item -LiteralPath $scanner).VersionInfo.FileVersion
+$summary = "Defender product $($status.AMProductVersion), engine $($status.AMEngineVersion), signatures $($status.AntivirusSignatureVersion), scanner $scannerVersion."
+Write-Output $summary
+if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary }
 foreach ($prefix in @('tectrun-engine', 'tectrun')) {
     $name = "$prefix-$Version-windows-$Architecture.exe"
     $candidate = Join-Path $Directory $name
     $before = (Get-FileHash -Algorithm SHA256 -LiteralPath $candidate).Hash
+    $start = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
     & $scanner -Scan -ScanType 3 -File $candidate -DisableRemediation
-    if ($LASTEXITCODE -ne 0) {
-        throw "Microsoft Defender rejected $name or could not complete its scan (exit $LASTEXITCODE)."
+    $scanExit = $LASTEXITCODE
+    $finished = [DateTime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    $after = if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $candidate).Hash
+    } else { 'missing' }
+    $receipt = "$name SHA-256 $before, scanned from $start to $finished, Defender exit $scanExit, resulting SHA-256 $after."
+    Write-Output $receipt
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $receipt }
+    if ($scanExit -ne 0) {
+        throw "Microsoft Defender rejected $name or could not complete its scan (exit $scanExit)."
     }
-    $after = (Get-FileHash -Algorithm SHA256 -LiteralPath $candidate).Hash
     if ($after -cne $before) {
         throw "Release candidate $name changed during its scan."
     }

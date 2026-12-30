@@ -8,16 +8,13 @@ use std::{
     fmt::Write as _,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
-    thread,
-    time::Duration,
 };
 
 use sha2::{Digest, Sha256 as Hasher};
 use tectrun_core::{
     grammar::{LATEST_REPLY_LIMIT, Sha256, Version, validate_basename},
     outcome::Signal,
-    profile::Repository,
+    profile::{MAX_ARCHIVE_BYTES, Repository},
 };
 
 use crate::{
@@ -25,9 +22,9 @@ use crate::{
     fs::{create_exclusive, open_regular, remove_file, sync_file, sync_parent},
 };
 
-mod pipe;
+mod curl;
 
-const CANCELLATION_INTERVAL: Duration = Duration::from_millis(20);
+use curl::{Request, read as curl_read};
 
 // GitHub sends unrelated headers (including its content security policy) that can
 // exceed the Latest reply budget. Bound the raw transfer separately from the
@@ -40,8 +37,10 @@ pub enum DownloadError {
     InvalidAsset,
     Io(io::Error),
     TransferFailed(Option<i32>),
+    Timeout,
     TooLarge,
     InvalidLatest,
+    SizeMismatch,
     DigestMismatch,
     Cancelled(Signal),
     Cleanup {
@@ -66,8 +65,10 @@ impl DownloadError {
             | Self::InvalidAsset
             | Self::Io(_)
             | Self::TransferFailed(_)
+            | Self::Timeout
             | Self::TooLarge
             | Self::InvalidLatest
+            | Self::SizeMismatch
             | Self::DigestMismatch => None,
         }
     }
@@ -140,10 +141,14 @@ pub fn fetch_verified(
     asset: &str,
     destination: &Path,
     expected: &Sha256,
+    size: u64,
     mode: u32,
     cancellation: Option<&Cancellation>,
 ) -> Result<(), DownloadError> {
     validate_basename(asset).map_err(|_| DownloadError::InvalidAsset)?;
+    if !(1..=MAX_ARCHIVE_BYTES).contains(&size) {
+        return Err(DownloadError::TooLarge);
+    }
     check_cancel(cancellation)?;
     let mut output = create_exclusive(destination, mode)?;
     let outcome = match &base.0 {
@@ -151,15 +156,22 @@ pub fn fetch_verified(
             &format!("{base}/{asset}"),
             Request::Asset,
             cancellation,
-            |input| Ok(copy_and_hash(input, &mut output)?),
+            |input| transfer(input, &mut output, size, cancellation),
         ),
-        Source::Local(base) => open_regular(&base.join(asset))
-            .and_then(|mut source| copy_and_hash(&mut source, &mut output))
-            .map_err(DownloadError::Io),
+        Source::Local(base) => (|| {
+            let mut source = open_regular(&base.join(asset))?;
+            if source.metadata()?.len() != size {
+                return Err(DownloadError::SizeMismatch);
+            }
+            transfer(&mut source, &mut output, size, cancellation)
+        })(),
     }
     .and_then(|observed| {
         check_cancel(cancellation)?;
-        if &observed != expected {
+        if observed.size != size {
+            return Err(DownloadError::SizeMismatch);
+        }
+        if &observed.sha256 != expected {
             return Err(DownloadError::DigestMismatch);
         }
         sync_file(&output)?;
@@ -179,7 +191,62 @@ pub fn fetch_verified(
     Ok(())
 }
 
-/// Reads a bounded HTTPS release resource such as the next release's bootstrap.
+/// Content identity measured in the same pass as the resource bound.
+#[derive(Debug, Eq, PartialEq)]
+pub struct AssetMeasurement {
+    pub sha256: Sha256,
+    pub size: u64,
+}
+
+/// Read, hash and optionally snapshot a bounded local release asset.
+///
+/// # Errors
+/// Returns an error for an empty or oversized asset or on I/O failure.
+pub fn measure_asset(
+    input: &Path,
+    output: &mut dyn Write,
+    maximum: u64,
+) -> Result<AssetMeasurement, DownloadError> {
+    let mut input = open_regular(input)?;
+    if input.metadata()?.len() > maximum {
+        return Err(DownloadError::TooLarge);
+    }
+    let measurement = transfer(&mut input, output, maximum, None)?;
+    if measurement.size == 0 {
+        return Err(DownloadError::SizeMismatch);
+    }
+    Ok(measurement)
+}
+
+fn transfer(
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    maximum: u64,
+    cancellation: Option<&Cancellation>,
+) -> Result<AssetMeasurement, DownloadError> {
+    let mut bounded = input.take(maximum);
+    let sha256 = copy_and_hash(&mut CancelledRead(&mut bounded, cancellation), output);
+    check_cancel(cancellation)?;
+    let sha256 = sha256?;
+    let size = maximum - bounded.limit();
+    if bounded.into_inner().read(&mut [0])? != 0 {
+        return Err(DownloadError::TooLarge);
+    }
+    Ok(AssetMeasurement { sha256, size })
+}
+
+struct CancelledRead<'a, R>(R, Option<&'a Cancellation>);
+
+impl<R: Read> Read for CancelledRead<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.1.and_then(Cancellation::signal).is_some() {
+            return Err(io::Error::other("The release transfer was interrupted."));
+        }
+        self.0.read(buffer)
+    }
+}
+
+/// Reads a bounded HTTPS release resource such as the next release plan.
 ///
 /// # Errors
 /// Returns an error for an invalid URL, oversize response, or transfer failure.
@@ -285,111 +352,6 @@ fn next_header_line<'a>(
     Ok(line)
 }
 
-#[derive(Clone, Copy)]
-enum Request {
-    Asset,
-    Latest,
-}
-
-fn curl_command(executable: &OsStr, url: &str, request: Request) -> Command {
-    let mut command = Command::new(executable);
-    command.args([
-        "-q",
-        "--globoff",
-        "--proto",
-        "=https",
-        "--proto-redir",
-        "=https",
-        "--tlsv1.2",
-        "--fail",
-        "--silent",
-        "--connect-timeout",
-        "20",
-        "--max-time",
-        "180",
-    ]);
-    match request {
-        Request::Asset => command.args(["--location", "--max-redirs", "10"]),
-        Request::Latest => command.args(["--head", "--suppress-connect-headers"]),
-    };
-    command
-        .args(["--", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    command
-}
-
-fn curl_read<T>(
-    url: &str,
-    request: Request,
-    cancellation: Option<&Cancellation>,
-    consume: impl FnOnce(&mut dyn Read) -> Result<T, DownloadError>,
-) -> Result<T, DownloadError> {
-    validate_https(url)?;
-    check_cancel(cancellation)?;
-    #[cfg(windows)]
-    let executable = curl_executable()?;
-    #[cfg(windows)]
-    let executable = executable.as_os_str();
-    #[cfg(not(windows))]
-    let executable = OsStr::new("curl");
-    let mut child = curl_command(executable, url, request).spawn()?;
-    let result = match (child.stdout.take(), cancellation) {
-        (Some(stdout), Some(cancellation)) => consume(&mut pipe::Output {
-            stdout,
-            cancellation,
-        }),
-        (Some(mut stdout), None) => consume(&mut stdout),
-        (None, _) => Err(io::Error::other("curl stdout is unavailable").into()),
-    };
-    let result = check_cancel(cancellation).and(result).and_then(|value| {
-        let status = wait_for_transfer(&mut child, cancellation)?;
-        check_cancel(cancellation)?;
-        if status.success() {
-            Ok(value)
-        } else {
-            Err(DownloadError::TransferFailed(status.code()))
-        }
-    });
-    match result {
-        Ok(value) => Ok(value),
-        Err(original) => match stop_transfer(&mut child) {
-            Ok(()) => Err(original),
-            Err(cleanup) => Err(DownloadError::Cleanup {
-                original: Box::new(original),
-                cleanup,
-            }),
-        },
-    }
-}
-
-fn wait_for_transfer(
-    child: &mut Child,
-    cancellation: Option<&Cancellation>,
-) -> Result<ExitStatus, DownloadError> {
-    if cancellation.is_none() {
-        return Ok(child.wait()?);
-    }
-    loop {
-        check_cancel(cancellation)?;
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        thread::sleep(CANCELLATION_INTERVAL);
-    }
-}
-
-fn stop_transfer(child: &mut Child) -> io::Result<()> {
-    if let Err(error) = child.kill()
-        && child.try_wait()?.is_none()
-    {
-        return Err(error);
-    }
-    child.wait()?;
-    Ok(())
-}
-
 fn read_bounded(stream: &mut dyn Read, limit: usize) -> Result<Vec<u8>, DownloadError> {
     let mut bytes = Vec::new();
     stream
@@ -399,27 +361,6 @@ fn read_bounded(stream: &mut dyn Read, limit: usize) -> Result<Vec<u8>, Download
         return Err(DownloadError::TooLarge);
     }
     Ok(bytes)
-}
-
-#[cfg(windows)]
-fn curl_executable() -> io::Result<std::ffi::OsString> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-
-    // GetSystemDirectoryW returns the required length, including NUL, when the
-    // provided buffer is too short. The pointer remains valid during the call.
-    let mut buffer = vec![0_u16; 32_768];
-    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), 32_768) } as usize;
-    if length == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let directory = buffer
-        .get(..length)
-        .filter(|_| length < buffer.len())
-        .ok_or_else(|| io::Error::other("Windows system directory is too long"))?;
-    Ok(PathBuf::from(OsString::from_wide(directory))
-        .join("curl.exe")
-        .into_os_string())
 }
 
 /// Computes SHA-256 without loading a release asset into memory.
@@ -542,13 +483,13 @@ mod tests {
     #[test]
     fn curl_options_preserve_request_boundary() {
         let url = "https://github.com/Test/.github/releases/latest";
-        let latest = curl_command(OsStr::new("curl"), url, Request::Latest);
+        let latest = curl::command(OsStr::new("curl"), url, Request::Latest);
         let args: Vec<_> = latest.get_args().collect();
         assert_eq!(args.first(), Some(&OsStr::new("-q")));
         assert!(args.contains(&OsStr::new("--head")));
         assert!(!args.contains(&OsStr::new("--location")));
         assert_eq!(&args[args.len() - 2..], ["--", url]);
-        let asset = curl_command(OsStr::new("curl"), url, Request::Asset);
+        let asset = curl::command(OsStr::new("curl"), url, Request::Asset);
         let args: Vec<_> = asset.get_args().collect();
         assert!(args.windows(2).any(|pair| pair == ["--proto", "=https"]));
         assert!(
@@ -559,6 +500,23 @@ mod tests {
         assert!(args.contains(&OsStr::new("--location")));
         assert!(args.contains(&OsStr::new("--globoff")));
         assert!(args.contains(&OsStr::new("--fail")));
+    }
+
+    #[test]
+    fn asset_copy_observes_one_overflow_byte_without_writing_it() -> Result<(), DownloadError> {
+        for input in [b"ab".as_slice(), b"abc", b"abcd rest"] {
+            let mut reader = Cursor::new(input);
+            let mut output = Vec::new();
+            let result = transfer(&mut reader, &mut output, 3, None);
+            if input.len() > 3 {
+                assert!(matches!(result, Err(DownloadError::TooLarge)));
+            } else {
+                assert_eq!(result?.size, input.len() as u64);
+            }
+            assert_eq!(output, &input[..input.len().min(3)]);
+            assert_eq!(reader.position(), input.len().min(4) as u64);
+        }
+        Ok(())
     }
 
     #[test]

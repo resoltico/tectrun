@@ -4,12 +4,33 @@
 
 ### Action required
 
-- Install into a separate directory when keeping an installation managed by another installer. Tectrun no longer recognizes standalone receipts and can create its own lock before refusing.
+- Rebuild product bundles with the new publisher and include the canonical plan. Use a verified saved installer for the [transition from Tectrun 0.4.1](RELEASE.md#transition-from-tectrun-041).
+- Use a separate directory or the original installer for installations with standalone receipts. Tectrun no longer recognizes those receipts.
+- Use a verified saved installer or Quick Install with `--replace-unmanaged`. Update commands refuse that option.
+- Use system curl 8.4.0 or later for Windows launcher HTTPS, or use a verified local mirror.
+- Ensure archives meet the [portable member and size limits](CONFIG.md#targets-and-archives) before building a release bundle.
+
+### Changes
+
+- Inspect verified versions, configured PATH edits and confirmed recovery locations with `status`. Use `status --online` to compare with GitHub Latest.
+- Use the update and uninstall commands printed for the installed engine after installation.
+- Verify each released executable against its exact inventory, target SBOM and matching source.
+
+### Fixed
+
+- Share target eligibility between online status and updates, and refuse incompatible releases before downloading an engine.
+- Refuse a GitHub Latest selection that would decrease the installed product or engine version.
+- Refuse unverified reserved installation state without creating a missing product lock.
+- Keep confirmed refusals and precommit failures distinct from uncertain child exits.
+- Preserve typographic apostrophes in copyable PowerShell commands.
+- Preserve the committed exit result when stdout cannot be written. Exit 3 remains reserved for committed cleanup that is incomplete.
 
 ### Contributors
 
-- Release metadata pushes that change only `VERSION` or `CHANGELOG.md` skip the duplicate main qualification. PR and tagged release qualification still run. [Qualification](QUALIFICATION.md)
+- Development builds omit debug information so test engines fit the release acquisition limit.
+- Prose-only changes use a short qualification lane and retain the same required verdict.
 - Model timeout errors show the replay seed and operation prefix for reproducing the scenario.
+- Nightly summaries separate runner allocation from execution and preserve architecture-specific seed coverage.
 
 ## [0.4.1] - 2026-12-28
 

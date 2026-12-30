@@ -5,13 +5,11 @@
 
 pub mod archive;
 pub mod cancellation;
-pub mod console;
 pub mod download;
 pub mod fs;
 pub mod host;
 pub mod installed;
 pub mod libc_detection;
-pub mod locale;
 pub mod locks;
 pub mod path_transaction;
 pub mod probe;

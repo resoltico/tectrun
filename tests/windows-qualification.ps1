@@ -58,6 +58,25 @@ if ($Lane -eq 'native') {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'model')
 } elseif ($Lane -eq 'nightly') {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $sdk = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' `
+        -Name KitsRoot10
+    $sdkVersions = (Get-ChildItem -LiteralPath (Join-Path $sdk 'Lib') -Directory).Name -join ', '
+    $version = Invoke-CheckedProgram rustc @('-vV')
+    $sizes = Get-Item -LiteralPath @((Join-Path $env:TECTRUN_TEST_BIN_DIR 'tectrun.exe'),
+        (Join-Path $env:TECTRUN_TEST_BIN_DIR 'tectrun-engine.exe')) |
+        ForEach-Object { "- $($_.Name): $($_.Length) bytes" }
+    @(
+        '### Native Windows replay environment'
+        ''
+        "- OS: $($os.Caption) $($os.Version), build $($os.BuildNumber)"
+        "- Native architecture: $native"
+        "- Runner image: $env:ImageOS ($env:ImageVersion)"
+        "- Installed Windows SDK versions: $sdkVersions"
+        "- CPython: $pythonVersion ($pythonPlatform)"
+        ($version | ForEach-Object { "- $_" })
+        $sizes
+    ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'model-nightly')
 } else {
     if (!$Edition -or !$PowerShellArch) { throw 'The bootstrap lane requires a PowerShell edition and architecture.' }
@@ -101,6 +120,16 @@ if ($Lane -eq 'native') {
         'tests/gates/bootstrap-static.ps1', '-Bundle', $bundle,
         '-RuntimeProfileDirectory', (Join-Path $env:RUNNER_TEMP 'bootstrap-compatibility'))
     $env:TECTRUN_TEST_BOOT_PS = $runtime
+    Write-Output 'Checking copyable commands against the selected PowerShell runtime.'
+    $roundTrip = Invoke-CheckedProgram cargo @(
+        'test', '--locked', '--target', $Target, '-p', 'tectrun-engine', '--bin', 'tectrun-engine',
+        'shell::tests::powershell_round_trips_native_path_and_arguments', '--', '--ignored', '--exact',
+        '--color', 'never'
+    )
+    $roundTrip | Write-Output
+    if (($roundTrip -join "`n") -notmatch '(?m)^test result: ok\. 1 passed;') {
+        throw 'Expected exactly one native PowerShell command round-trip test to pass.'
+    }
     $env:TECTRUN_TEST_BOOT_PS_MODE = 'full'
     Write-Output 'Running the PowerShell launcher tests in FullLanguage mode.'
     Invoke-CheckedProgram $python @('-m', 'tests.engine_qualification', '--lane', 'boot-powershell')

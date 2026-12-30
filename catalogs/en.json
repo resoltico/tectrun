@@ -188,6 +188,11 @@
     },
     "text": "Cleanup at {path} failed: {detail}"
   },
+  "commit-unconfirmed": {
+    "arguments": {"detail": "block"},
+    "english_fallback": true,
+    "text": "The commit could not be confirmed. Inspect installation status before deciding whether to run the operation again. {detail}"
+  },
   "could-not-activate-the-program": {
     "arguments": {
       "binary": "inline"
@@ -317,9 +322,19 @@
     },
     "text": "{name} has been uninstalled."
   },
+  "handoff-unconfirmed": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The child operation could not be confirmed. Inspect installation status before deciding whether to run it again."
+  },
   "home-is-not-set": {
     "arguments": {},
     "text": "HOME is not set."
+  },
+  "implicit-downgrade": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "GitHub Latest would downgrade the installed product or Tectrun engine. Select an exact release explicitly to continue."
   },
   "install-active-cleanup-incomplete": {
     "arguments": {
@@ -343,11 +358,135 @@
     },
     "text": "Installer failed: {detail}"
   },
+  "invalid-release-plan": {
+    "arguments": {"detail": "block"},
+    "english_fallback": true,
+    "text": "Could not verify the release plan. {detail}"
+  },
+  "release-source-mismatch": {
+    "arguments": {"product": "inline"},
+    "english_fallback": true,
+    "text": "The release source does not match the verified product {product}."
+  },
+  "release-tag-mismatch": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The release plan version does not match the selected tag."
+  },
+  "installer-syntax": {
+    "arguments": {
+      "saved": "block",
+      "installed": "block"
+    },
+    "text": "Saved installer usage\n{saved}\nInstalled engine usage\n{installed}"
+  },
+  "installer-saved-actions": {
+    "arguments": {
+      "remove": "block",
+      "inspect": "block"
+    },
+    "english_fallback": true,
+    "text": "Use these saved installer commands for removal or status.\n{remove}\n{inspect}"
+  },
+  "installed-engine-commands": {
+    "arguments": {
+      "update": "block",
+      "uninstall": "block"
+    },
+    "english_fallback": true,
+    "text": "Update or uninstall with the installed engine.\n{update}\n{uninstall}"
+  },
+  "installed-engine-manual": {
+    "arguments": {
+      "engine": "inline"
+    },
+    "english_fallback": true,
+    "text": "Run the installed engine at {engine} with update or uninstall using a shell that can pass the native path exactly."
+  },
+  "installer-example": {
+    "arguments": {
+      "example": "block"
+    },
+    "english_fallback": true,
+    "text": "For example, compare an installed engine’s status with GitHub Latest.\n{example}"
+  },
+  "installer-environment-help": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Set product-prefixed *_INSTALL_DIR, *_DOWNLOAD_BASE, *_NO_MODIFY_PATH, or *_VERSION for supported defaults. *_VERSION applies to the saved install. Use TECTRUN_LANG to select an enabled language."
+  },
+  "installer-exit-help": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Results go to stdout and diagnostics go to stderr. Exit 0 reports success, 1 refusal, failure or uncertainty, 2 invalid arguments, and 3 a completed operation with cleanup pending. Exit 130 and 143 report interruption and termination."
+  },
+  "configured-path-present": {
+    "arguments": {
+      "file": "inline"
+    },
+    "english_fallback": true,
+    "text": "Configured PATH entry is present in {file}."
+  },
+  "configured-path-missing": {
+    "arguments": {
+      "file": "inline"
+    },
+    "english_fallback": true,
+    "text": "Configured PATH entry is missing from {file}."
+  },
+  "configured-path-edited": {
+    "arguments": {
+      "file": "inline"
+    },
+    "english_fallback": true,
+    "text": "Configured PATH entry was edited in {file}."
+  },
+  "configured-path-unverifiable": {
+    "arguments": {
+      "file": "inline"
+    },
+    "english_fallback": true,
+    "text": "Could not verify the configured PATH entry in {file}."
+  },
+  "user-configured-path-present": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Configured entry is present in the Windows user PATH."
+  },
+  "user-configured-path-missing": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Configured entry is missing from the Windows user PATH."
+  },
+  "user-configured-path-edited": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Configured entry was edited in the Windows user PATH."
+  },
+  "user-configured-path-unverifiable": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Could not verify the configured entry in the Windows user PATH."
+  },
+  "status-transaction-stage": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "Transaction staging is at {path}."
+  },
+  "status-transaction-journal": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "The validated transaction journal is at {path}."
+  },
   "installer-help": {
     "arguments": {
       "product_name": "inline"
     },
-    "text": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions."
+    "text": "Install, update or uninstall {product_name} for the current user."
   },
   "installer-owned-file-is-missing-nonregular": {
     "arguments": {
@@ -420,6 +559,16 @@
     },
     "text": "A managed legal file has changed: {path}"
   },
+  "manual-replacement-route": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Run the verified saved installer with --replace-unmanaged. Use a shell that can pass the installation directory exactly."
+  },
+  "manual-retry-route": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "Inspect installation status, then run the verified installer with the original options if you choose to retry."
+  },
   "multiple-identical-startup-entries-were-left": {
     "arguments": {
       "file": "inline"
@@ -466,7 +615,7 @@
   "operation-lock-missing": {
     "arguments": {},
     "english_fallback": true,
-    "text": "The installation lock is missing. Run an install, update or uninstall operation to restore it."
+    "text": "The installation lock is missing. Tectrun cannot verify ownership of the installation state."
   },
   "operation-needs-recovery": {
     "arguments": {},
@@ -525,6 +674,13 @@
       "version": "inline"
     },
     "text": "Change {product_name} from {old_version} to {version} at {path}."
+  },
+  "prior-cleanup-incomplete": {
+    "arguments": {
+      "detail": "block"
+    },
+    "english_fallback": true,
+    "text": "Cleanup of an earlier committed operation failed. The current request was not applied. {detail}"
   },
   "probe-timed-out": {
     "arguments": {
@@ -651,6 +807,73 @@
     },
     "text": "{command_name} {new_version} runs on this system."
   },
+  "status-cleanup-pending": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "The earlier operation at {path} committed. Cleanup is pending."
+  },
+  "status-installed": {
+    "arguments": {
+      "path": "inline",
+      "product": "inline",
+      "version": "inline",
+      "engine": "inline"
+    },
+    "english_fallback": true,
+    "text": "{product} {version} is verified at {path} with Tectrun {engine} and an established product lock."
+  },
+  "status-latest": {
+    "arguments": {
+      "product": "inline",
+      "engine": "inline"
+    },
+    "english_fallback": true,
+    "text": "GitHub Latest reported product {product} and Tectrun {engine}."
+  },
+  "status-no-lock": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "No verified installation or product lock was found at {path}."
+  },
+  "status-path-edits": {
+    "arguments": {
+      "count": "inline"
+    },
+    "english_fallback": true,
+    "count": "count",
+    "text": {
+      "one": "The installation record lists {count} managed PATH edit.",
+      "other": "The installation record lists {count} managed PATH edits."
+    }
+  },
+  "status-unverified-target": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "An unverified executable occupies the installation location at {path}."
+  },
+  "status-up-to-date": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "The latest release matches the observed installed versions."
+  },
+  "status-update-available": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "GitHub Latest is eligible for the observed installation."
+  },
+  "status-vacant": {
+    "arguments": {
+      "path": "inline"
+    },
+    "english_fallback": true,
+    "text": "A product lock exists at {path}. There is no installed executable."
+  },
   "startup-directory-is-not-writable": {
     "arguments": {
       "file_parent": "inline"
@@ -745,6 +968,11 @@
       "product_name": "inline"
     },
     "text": "Uninstall {product_name} {old_version} at {binary}."
+  },
+  "unsupported-handoff": {
+    "arguments": {},
+    "english_fallback": true,
+    "text": "This Tectrun engine cannot read the requested handoff version or selection."
   },
   "uninstall-committed-cleanup-incomplete": {
     "arguments": {

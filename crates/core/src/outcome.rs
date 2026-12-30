@@ -30,6 +30,8 @@ pub enum Refusal {
     RecordIntegrity,
     JournalIntegrity,
     SourceRepositoryMismatch,
+    ReleasePlanIntegrity,
+    ReleaseTagMismatch,
     InvalidDownloadBase,
     DigestMismatch,
     UnsafeArchive,
@@ -42,8 +44,10 @@ pub enum Refusal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Outcome {
     Completed,
+    Committed,
     Refused(Refusal),
     Failed,
+    Unconfirmed,
     CommittedCleanupIncomplete,
     Interrupted(Signal),
 }

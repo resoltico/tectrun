@@ -6,13 +6,19 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Tagged VERSION, or blank to use the publisher's development version
+        description: Tagged VERSION, or blank to read VERSION from the checkout
         type: string
         default: ''
     outputs:
       artifact_name:
         description: Same-run artifact containing the compared release candidates and manifests
         value: ${{ jobs.compare.outputs.artifact_name }}
+      smoke_targets:
+        description: Native targets represented by the candidate inventory
+        value: ${{ jobs.configuration.outputs.smoke_targets }}
+      rust_channel:
+        description: Pinned Rust version for the detached source rehearsal
+        value: ${{ jobs.configuration.outputs.rust_channel }}
 
 permissions:
   contents: read
@@ -20,12 +26,14 @@ permissions:
 jobs:
   configuration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.config.outputs.version }}
       targets: ${{ steps.config.outputs.targets }}
+      smoke_targets: ${{ steps.config.outputs.smoke_targets }}
       rust_channel: ${{ steps.config.outputs.rust_channel }}
-      source_date_epoch: ${{ steps.config.outputs.source_date_epoch }}
+      source_materials: ${{ steps.materials.outputs.name }}
+      source_sha256: ${{ steps.materials.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +49,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
-          epoch=$(git show -s --format=%ct HEAD)
-          [[ "$epoch" =~ ^[0-9]+$ ]]
-          printf 'source_date_epoch=%s\n' "$epoch" >> "$GITHUB_OUTPUT"
           python -m tests.release_build configuration "$REQUESTED_VERSION"
+      - id: materials
+        name: Prepare the reviewed source archive and locked crate materials once
+        env:
+          RUST_CHANNEL: ${{ steps.config.outputs.rust_channel }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal
+          python -m tests.release_source prepare "$GITHUB_SHA" "$RUNNER_TEMP/source.tar.gz"
+          sha=$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d ' ' -f1)
+          printf 'name=repro-source-%s\nsha256=%s\n' "$GITHUB_RUN_ATTEMPT" "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.materials.outputs.name }}
+          path: ${{ runner.temp }}/source.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
 
   engines:
     name: Engine builds
@@ -55,7 +78,8 @@ jobs:
       version: ${{ needs.configuration.outputs.version }}
       targets: ${{ needs.configuration.outputs.targets }}
       rust_channel: ${{ needs.configuration.outputs.rust_channel }}
-      source_date_epoch: ${{ needs.configuration.outputs.source_date_epoch }}
+      source_materials: ${{ needs.configuration.outputs.source_materials }}
+      source_sha256: ${{ needs.configuration.outputs.source_sha256 }}
 
   compare-engines:
     name: Check engine digests and derive publisher inputs
@@ -83,12 +107,17 @@ jobs:
           path: ${{ runner.temp }}/engines
           merge-multiple: false
           digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.configuration.outputs.source_materials }}
+          path: ${{ runner.temp }}/materials
+          digest-mismatch: error
       - name: Compare both engine copies
         env:
           VERSION: ${{ needs.configuration.outputs.version }}
         run: >-
           python -m tests.release_build engines "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
-          "$RUNNER_TEMP/engines" "$RUNNER_TEMP/checked"
+          "$RUNNER_TEMP/engines" "$RUNNER_TEMP/materials/source.tar.gz" "$RUNNER_TEMP/checked"
       - id: names
         run: |
           set -euo pipefail
@@ -117,14 +146,15 @@ jobs:
       version: ${{ needs.configuration.outputs.version }}
       targets: ${{ needs.configuration.outputs.targets }}
       rust_channel: ${{ needs.configuration.outputs.rust_channel }}
-      source_date_epoch: ${{ needs.configuration.outputs.source_date_epoch }}
+      source_materials: ${{ needs.configuration.outputs.source_materials }}
+      source_sha256: ${{ needs.configuration.outputs.source_sha256 }}
       engine_manifest: ${{ needs.compare-engines.outputs.engine_manifest }}
 
   compare:
     name: Check publisher digests and collect release candidates
     needs: [configuration, compare-engines, publishers]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       artifact_name: ${{ steps.name.outputs.artifact_name }}
     steps:
@@ -153,9 +183,10 @@ jobs:
       - name: Compare both publisher copies and verify all candidates
         env:
           VERSION: ${{ needs.configuration.outputs.version }}
-        run: >-
-          python -m tests.release_build bundle "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
-          "$RUNNER_TEMP/publishers" "$RUNNER_TEMP/checked-engines" "$RUNNER_TEMP/candidate"
+        run: |
+          set -euo pipefail
+          python -m tests.release_build bundle "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" \
+            "$RUNNER_TEMP/publishers" "$RUNNER_TEMP/checked-engines" "$RUNNER_TEMP/candidate"
       - id: name
         run: printf 'artifact_name=tectrun-candidates-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

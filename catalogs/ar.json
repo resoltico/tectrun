@@ -202,9 +202,14 @@
       "text": "تعذّرت عملية المثبّت: {detail}"
     },
     "installer-help": {
-      "fingerprint": "438cfd58807b69becd6bb9b55e62a7159cd503842632acaf85f73046461beb17",
-      "source": "Install, update or uninstall {product_name} for the current user.\nUsage: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nRun the installed engine with update [--version vX.Y.Z] to change versions.",
-      "text": "ثبّت {product_name} أو حدّثه أو أزِل تثبيته للمستخدم الحالي.\nالاستخدام: install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]\nلتغيير الإصدار، شغّل المحرك المثبّت باستخدام update [--version vX.Y.Z]."
+      "fingerprint": "557ca579cd3eece6fb69b7a6f2da00e566b0b7e09fff2c31da68bc2e829dc7d4",
+      "source": "Install, update or uninstall {product_name} for the current user.",
+      "text": "ثبّت {product_name} أو حدّثه أو أزِل تثبيته للمستخدم الحالي."
+    },
+    "installer-syntax": {
+      "fingerprint": "a48d94831a6e34209f06febe127f411df4eb9c8756cdcceacf8113d18ed012de",
+      "source": "Saved installer usage\n{saved}\nInstalled engine usage\n{installed}",
+      "text": "طريقة استخدام المثبّت المحفوظ\n{saved}\nطريقة استخدام المحرّك المثبّت\n{installed}"
     },
     "installer-owned-file-is-missing-nonregular": {
       "fingerprint": "af57e44f3b2760ebeb1a26cca9636aa0e78f49c52d73f5a65c00f424b193758b",

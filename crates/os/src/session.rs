@@ -15,10 +15,6 @@ use tectrun_record::record::NativePath;
 
 use crate::cancellation::Cancellation;
 
-pub fn arguments() -> impl Iterator<Item = OsString> {
-    env::args_os().skip(1)
-}
-
 #[must_use]
 pub fn variable(name: &str) -> Option<OsString> {
     env::var_os(name).filter(|value| !value.is_empty())
@@ -44,6 +40,12 @@ pub enum ChildExit {
     Unknown,
 }
 
+#[derive(Debug)]
+pub enum ChildFailure {
+    Launch(io::Error),
+    Wait(io::Error),
+}
+
 /// Runs a previously verified engine directly with an argument vector.
 /// On Unix, forward cancellation to the child to let it resolve its own transaction.
 ///
@@ -54,17 +56,18 @@ pub fn run_engine(
     executable: &Path,
     arguments: &[OsString],
     cancellation: &Cancellation,
-) -> io::Result<ChildExit> {
+) -> Result<ChildExit, ChildFailure> {
     if let Some(signal) = cancellation.signal() {
         return Ok(ChildExit::CancelledBeforeLaunch(signal));
     }
     let mut child = std::process::Command::new(executable)
         .args(arguments)
-        .spawn()?;
+        .spawn()
+        .map_err(ChildFailure::Launch)?;
     #[cfg(unix)]
-    let result = wait_for_engine(&mut child, cancellation)?;
+    let result = wait_for_engine(&mut child, cancellation).map_err(ChildFailure::Wait)?;
     #[cfg(windows)]
-    let result = child.wait()?;
+    let result = child.wait().map_err(ChildFailure::Wait)?;
     if let Some(code) = result.code() {
         return Ok(ChildExit::Code(code));
     }

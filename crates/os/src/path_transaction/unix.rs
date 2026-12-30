@@ -11,10 +11,15 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tectrun_core::path_edit::{self, Append, PathAdmission, PathRequest, Removal, StartupInputs};
+use tectrun_core::path_edit::{
+    self, Append, EntryPresence, PathAdmission, PathRequest, Removal, StartupInputs,
+};
 use tectrun_record::record::{FileIdentity, NativePath, PathEdit, digest};
 
-use super::{Error, Notice, PathWork, Prepared, RetainedReason};
+use super::{
+    Error, MAX_OBSERVED_PATH_BYTES, Notice, PathLocation, PathObservation, PathState, PathWork,
+    Prepared, RetainedReason,
+};
 use crate::{
     fs, session,
     startup::{self, Image, Snapshot, Staged},
@@ -407,6 +412,64 @@ fn prepare_startup_files(
     Ok(prepared)
 }
 
+fn valid_startup_line(directory: &[u8], product: &str, command: &str, line: &[u8]) -> bool {
+    [false, true]
+        .into_iter()
+        .any(|fish| path_edit::startup_line(directory, product, command, fish) == line)
+}
+
+pub(super) fn observe_recorded(
+    install_dir: &Path,
+    product: &str,
+    command: &str,
+    edits: &[PathEdit],
+) -> Vec<PathObservation> {
+    let directory = install_dir.as_os_str().as_bytes();
+    edits
+        .iter()
+        .filter_map(|edit| {
+            let PathEdit::StartupLine {
+                file,
+                identity,
+                line,
+                ..
+            } = edit
+            else {
+                // Records for this platform can contain only startup-file edits.
+                return None;
+            };
+            let path = session::path_from_record(file)?;
+            let state = if valid_startup_line(directory, product, command, line) {
+                observe_startup_line(&path, *identity, line)
+            } else {
+                PathState::Unverifiable
+            };
+            Some(PathObservation {
+                location: PathLocation::StartupFile(path),
+                state,
+            })
+        })
+        .collect()
+}
+
+fn observe_startup_line(path: &Path, identity: FileIdentity, line: &[u8]) -> PathState {
+    match startup::observe_bounded(path, MAX_OBSERVED_PATH_BYTES) {
+        Ok(snapshot) if snapshot.physical != path => PathState::Edited,
+        Ok(snapshot) => match snapshot.image {
+            None => PathState::Missing,
+            Some(image)
+                if image.matches_identity(identity)
+                    && path_edit::startup_line_presence(&image.bytes, line)
+                        == EntryPresence::Unique =>
+            {
+                PathState::Present
+            }
+            Some(_) => PathState::Edited,
+        },
+        Err(_) => PathState::Unverifiable,
+    }
+}
+
 pub(super) fn prepare_uninstall(
     install_dir: &Path,
     product: &str,
@@ -440,9 +503,7 @@ pub(super) fn prepare_uninstall(
         else {
             return Err(Error::InvalidDescriptor);
         };
-        if line != &path_edit::startup_line(directory, product, command, false)
-            && line != &path_edit::startup_line(directory, product, command, true)
-        {
+        if !valid_startup_line(directory, product, command, line) {
             return Err(Error::InvalidDescriptor);
         }
         let logical = session::path_from_record(file).ok_or(Error::InvalidDescriptor)?;
@@ -514,6 +575,62 @@ mod tests {
             .unwrap_or_else(|error| panic!("Encode PATH descriptor: {error}"));
         serde_json::from_slice(&bytes)
             .unwrap_or_else(|error| panic!("Decode PATH descriptor: {error}"))
+    }
+
+    #[test]
+    fn read_only_observation_distinguishes_recorded_and_live_startup_edits() -> Result<(), Error> {
+        let temp = tempfile::tempdir()?;
+        let home = stdfs::canonicalize(temp.path())?;
+        let profile = home.join(".profile");
+        let install_dir = home.join("bin");
+        let prepared = prepare(&home, &install_dir)?;
+        let [work] = prepared.work.as_slice() else {
+            panic!("expected one startup edit");
+        };
+        work.apply()?;
+        work.cleanup()?;
+        let observe = |state| {
+            assert_eq!(
+                observe_recorded(&install_dir, PRODUCT, COMMAND, &prepared.edits),
+                [PathObservation {
+                    location: PathLocation::StartupFile(profile.clone()),
+                    state
+                }]
+            );
+        };
+
+        let installed = stdfs::read(&profile)?;
+        let identity = fs::identity(&profile)?;
+        observe(PathState::Present);
+        assert_eq!(stdfs::read(&profile)?, installed);
+        assert_eq!(fs::identity(&profile)?, identity);
+
+        stdfs::write(
+            &profile,
+            [installed.as_slice(), b"# unrelated edit\n"].concat(),
+        )?;
+        observe(PathState::Present);
+        stdfs::write(&profile, [&installed[..], &installed[..]].concat())?;
+        observe(PathState::Edited);
+        stdfs::write(&profile, b"# replaced the Tectrun line\n")?;
+        observe(PathState::Edited);
+        assert_eq!(stdfs::read(&profile)?, b"# replaced the Tectrun line\n");
+        assert_eq!(fs::identity(&profile)?, identity);
+
+        stdfs::OpenOptions::new()
+            .write(true)
+            .open(&profile)?
+            .set_len(MAX_OBSERVED_PATH_BYTES + 1)?;
+        observe(PathState::Unverifiable);
+        assert_eq!(
+            stdfs::metadata(&profile)?.len(),
+            MAX_OBSERVED_PATH_BYTES + 1
+        );
+
+        stdfs::remove_file(&profile)?;
+        observe(PathState::Missing);
+        assert!(!profile.exists());
+        Ok(())
     }
 
     #[test]

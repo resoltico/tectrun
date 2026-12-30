@@ -56,24 +56,18 @@ jobs:
     with:
       version: ${{ needs.source.outputs.version }}
 
-  defender:
-    name: Scan verified Windows ${{ matrix.arch }} engines and publishers
+  native-candidate:
+    name: Rehearse exact candidate on ${{ matrix.runner }} (${{ matrix.arch }})
     needs: [source, reproducibility]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            arch: x86_64
-          - runner: windows-11-arm
-            arch: aarch64
+      matrix: ${{ fromJSON(needs.reproducibility.outputs.smoke_targets) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -83,14 +77,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Verify the exact candidate before Defender scans it
-        shell: pwsh
+      - name: Verify the exact candidate and rehearse a neutral saved bundle
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          TARGET_TRIPLE: ${{ matrix.triple }}
         run: |
-          & python -m tests.release_build verify $env:RELEASE_VERSION $env:GITHUB_SHA (Join-Path $env:RUNNER_TEMP 'candidate')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Scan without remediation and fail on any detection or scanner error
+          set -euo pipefail
+          python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
+          python -m tests.release_smoke "$RELEASE_VERSION" "$RUNNER_TEMP/candidate/assets" --local --target "$TARGET_TRIPLE"
+      - name: Require macOS ARM64 detached outputs to match the native candidates
+        if: matrix.runner == 'macos-15'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          TARGET_TRIPLE: ${{ matrix.triple }}
+          RUST_CHANNEL: ${{ needs.reproducibility.outputs.rust_channel }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --target "$TARGET_TRIPLE"
+          assets="$RUNNER_TEMP/candidate/assets"
+          python -m tests.release_source rebuild "$assets/tectrun-$RELEASE_VERSION-source.tar.gz" \
+            "$assets/engines.json" "$TARGET_TRIPLE" "$RUNNER_TEMP/rebuilt"
+          test "$("$RUNNER_TEMP/rebuilt/tectrun" --version)" = "tectrun $RELEASE_VERSION"
+          for binary in "$RUNNER_TEMP/rebuilt/tectrun" "$RUNNER_TEMP/rebuilt/tectrun-engine"; do
+            xcrun dwarfdump --uuid "$binary"
+            codesign --verify --strict "$binary"
+            codesign -dv "$binary" 2>&1 | grep -Fx 'Signature=adhoc'
+          done
+          comparison=0
+          python -m tests.release_build compare-rebuild "$RELEASE_VERSION" "$TARGET_TRIPLE" \
+            "$assets" "$RUNNER_TEMP/rebuilt" | tee "$RUNNER_TEMP/source-comparison.json" || comparison=$?
+          {
+            printf '%s\n' 'Detached source rebuild versus independently reproduced native candidates.'
+            printf '%s\n' '```json'
+            cat "$RUNNER_TEMP/source-comparison.json"
+            printf '%s\n' '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$comparison"
+      - name: Scan Windows candidates without remediation
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}
@@ -100,9 +126,9 @@ jobs:
           -Version $env:RELEASE_VERSION -Architecture $env:ARCH
 
   attest:
-    name: Attest the compared, qualified release assets
+    name: Attest release verification of the exact staged assets
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'resoltico/tectrun'
-    needs: [source, qualification, reproducibility, defender]
+    needs: [source, qualification, reproducibility, native-candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -126,14 +152,15 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}
         run: python -m tests.release_build verify "$RELEASE_VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/candidate"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Attest the exact artifacts verified by this release job
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: '${{ runner.temp }}/candidate/assets/*'
 
   publish:
     name: Publish the verified immutable release
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.repository == 'resoltico/tectrun'
-    needs: [source, qualification, reproducibility, defender, attest]
+    needs: [source, qualification, reproducibility, native-candidate, attest]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -153,7 +180,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Re-verify signed candidates and the remote tag
+      - name: Verify candidate build attestations and the remote tag
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -170,10 +197,6 @@ jobs:
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml" \
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           done
-      - name: Rehearse the qualified candidate before publication
-        env:
-          RELEASE_VERSION: ${{ needs.source.outputs.version }}
-        run: python -m tests.release_smoke "$RELEASE_VERSION" "$RUNNER_TEMP/candidate/assets" --local
       - name: Verify the draft, smoke-test the public tag, and promote to Latest
         env:
           RELEASE_VERSION: ${{ needs.source.outputs.version }}

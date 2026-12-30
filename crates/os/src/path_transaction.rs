@@ -57,6 +57,41 @@ pub enum Notice {
     ExplorerWarning,
 }
 
+const MAX_OBSERVED_PATH_BYTES: u64 = 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PathLocation {
+    StartupFile(std::path::PathBuf),
+    WindowsUserPath,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PathState {
+    Present,
+    Missing,
+    Edited,
+    Unverifiable,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PathObservation {
+    pub location: PathLocation,
+    pub state: PathState,
+}
+
+/// Observe each recorded edit without staging a rewrite or querying the PATH
+/// of the calling process. Report unreadable or moving configuration as
+/// unverifiable while preserving the installation observation.
+#[must_use]
+pub fn observe_recorded(
+    install_dir: &Path,
+    product: &str,
+    command: &str,
+    edits: &[PathEdit],
+) -> Vec<PathObservation> {
+    platform::observe_recorded(install_dir, product, command, edits)
+}
+
 /// The exact native before/after pair for one journal step. A descriptor is
 /// bound to the operation ID derived from the durable stage manifest.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -2,7 +2,9 @@
 # Copyright 2026 Ervins Strauhmanis
 """Rejection fixtures for the source contract gates."""
 
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +63,61 @@ class QualificationChecksTests(unittest.TestCase):
     def test_dependency_boundary_refuses_an_adapter_in_core(self) -> None:
         with self.assertRaisesRegex(ValueError, "tectrun-core.*tectrun-os"):
             dependency_boundary(read("tests/gates/metadata-broken.json"))
+
+    def test_dependency_boundary_refuses_forbidden_crate_edges(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.fail("Cargo is required for qualification.")
+        # Cargo loads the dependency edge from a manifest, as in production.
+        # The fixture has no external resolution or source compilation.
+        fixture_packages = [
+            "tectrun",
+            "tectrun-core",
+            "tectrun-engine",
+            "tectrun-lifecycle",
+            "tectrun-os",
+            "tectrun-plan",
+            "tectrun-publisher",
+            "tectrun-record",
+            "tectrun-terminal",
+        ]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "Cargo.toml").write_text(
+            f'[workspace]\nresolver = "3"\nmembers = {fixture_packages!r}\n', encoding="utf-8"
+        )
+        for name in fixture_packages:
+            source = root / name / "src"
+            source.mkdir(parents=True)
+            (source / "lib.rs").touch()
+            (source.parent / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2024"\n', encoding="utf-8"
+            )
+        command = (cargo, "metadata", "--offline", "--format-version", "1", "--no-deps")
+        for owner, application in (("tectrun", "tectrun-publisher"), ("tectrun-engine", "tectrun-lifecycle")):
+            with (root / owner / "Cargo.toml").open("a", encoding="utf-8") as manifest:
+                manifest.write("[dependencies]\n")
+                for dependency in ("tectrun-core", application, "tectrun-terminal"):
+                    manifest.write(f'{dependency} = {{ path = "../{dependency}" }}\n')
+        dependency_boundary(subprocess.check_output(command, cwd=root, text=True))
+        for owner, dependency, declaration in (
+            ("tectrun-lifecycle", "tectrun-engine", "\n[dependencies]\n"),
+            ("tectrun-terminal", "tectrun-os", "\n[dependencies]\n"),
+            ("tectrun", "tectrun-os", ""),
+            ("tectrun-engine", "tectrun-os", ""),
+            ("tectrun-engine", "tectrun-plan", "\n[build-dependencies]\n"),
+            ("tectrun-engine", "tectrun-record", "\n[dev-dependencies]\n"),
+        ):
+            manifest = root / owner / "Cargo.toml"
+            original = manifest.read_text(encoding="utf-8")
+            with self.subTest(owner=owner, dependency=dependency):
+                manifest.write_text(
+                    original + declaration + f'{dependency} = {{ path = "../{dependency}" }}\n',
+                    encoding="utf-8",
+                )
+                metadata = subprocess.check_output(command, cwd=root, text=True)
+                with self.assertRaisesRegex(ValueError, f"{owner}.*{dependency}"):
+                    dependency_boundary(metadata)
+                manifest.write_text(original, encoding="utf-8")
 
     def test_nbd_preflight_refuses_aliases_and_distinct_misnamed_devices(self) -> None:
         device = MagicMock(spec=Path)

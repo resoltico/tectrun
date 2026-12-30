@@ -62,7 +62,7 @@ pub struct PathLock {
 /// # Errors
 /// Refuses invalid commands, a busy lock, and other open/acquisition errors.
 pub fn acquire_product_lock(install_dir: &Path, command: &str) -> Result<ProductLock, LockError> {
-    lock_product(install_dir, command, true)
+    lock_product(install_dir, command, OpenMode::Create)
 }
 
 /// Acquire a product lock for inspection without creating or writing the entry.
@@ -73,12 +73,31 @@ pub fn acquire_existing_product_lock(
     install_dir: &Path,
     command: &str,
 ) -> Result<ProductLock, LockError> {
-    lock_product(install_dir, command, false)
+    lock_product(install_dir, command, OpenMode::Existing)
 }
 
-fn lock_product(install_dir: &Path, command: &str, create: bool) -> Result<ProductLock, LockError> {
+/// Create a new product lock exclusively and acquire it without waiting.
+///
+/// # Errors
+/// Returns an existing-entry or busy error if another first writer wins.
+pub fn create_product_lock(install_dir: &Path, command: &str) -> Result<ProductLock, LockError> {
+    lock_product(install_dir, command, OpenMode::FirstWriter)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenMode {
+    Existing,
+    Create,
+    FirstWriter,
+}
+
+fn lock_product(
+    install_dir: &Path,
+    command: &str,
+    mode: OpenMode,
+) -> Result<ProductLock, LockError> {
     validate_command(command).map_err(|_| LockError::InvalidCommand)?;
-    let file = platform::lock_file(&product_lock_path(install_dir, command), create)?;
+    let file = platform::lock_file(&product_lock_path(install_dir, command), mode)?;
     Ok(ProductLock { file })
 }
 

@@ -37,7 +37,7 @@ RUN set -eu; \
     cp -L /bin/sh "$root/bin/sh"; \
     patchelf --set-interpreter "$library/${loader##*/}" --set-rpath "$library" "$root/bin/sh"; \
     cp /bin/busybox "$root/bin/"; \
-    for applet in uname mktemp mkdir rm rmdir cat cp chmod sha256sum; do \
+    for applet in uname mktemp mkdir rm rmdir cat cp chmod head wc sha256sum; do \
         ln -s busybox "$root/bin/$applet"; \
     done
 

@@ -10,12 +10,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
 tectrun-core = { path = "../core" }
-tectrun-os = { path = "../os" }
-tectrun-plan = { path = "../plan" }
-toml = "=1.2.3"
+tectrun-publisher = { path = "../publisher" }
+tectrun-terminal = { path = "../terminal" }
 
 [build-dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -23,6 +20,7 @@ serde_json = "=1.0.157"
 tectrun-core = { path = "../core" }
 
 [dev-dependencies]
+tectrun-plan = { path = "../plan" }
 tempfile = "=3.27.0"
 
 [lints]

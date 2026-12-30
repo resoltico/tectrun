@@ -3,7 +3,7 @@
 
 $bootstrapStatus = & {
     $ErrorActionPreference = 'Stop'
-$tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWNvcyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEifSx7ImFyY2giOiJhYXJjaDY0Iiwib3MiOiJtYWNvcyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIifSx7ImFyY2giOiJ4ODZfNjQiLCJvcyI6ImxpbnV4Iiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyJ9LHsiYXJjaCI6ImFhcmNoNjQiLCJvcyI6ImxpbnV4Iiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNCJ9LHsiYXJjaCI6Ing4Nl82NCIsIm9zIjoid2luZG93cyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDUifSx7ImFyY2giOiJhYXJjaDY0Iiwib3MiOiJ3aW5kb3dzIiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNiJ9XSwiZm9ybWF0IjoidGVjdHJ1bi1wbGFuLTEiLCJsYW5ndWFnZXMiOlsiZW4iLCJsdiIsImphIl0sInByb2R1Y3QiOnsiY29tbWFuZCI6ImZpeHR1cmUiLCJlbnZpcm9ubWVudF9wcmVmaXgiOiJGSVhUVVJFIiwiaWQiOiJmaXh0dXJlIiwibmFtZSI6Ik1hxaHEq25hICckIGAgzqkg2LnYsdio2YoiLCJ3aW5kb3dzX2ZvbGRlciI6bnVsbH0sInByb2R1Y3RfcmV2aXNpb24iOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3IiwicHJvZHVjdF90YWciOiJ2MS4yLjMiLCJyZXBvc2l0b3J5Ijp7Im5hbWUiOiIuZ2l0aHViIiwib3duZXIiOiJGaXh0dXJlIn0sInRhcmdldHMiOlt7ImFyY2giOiJ4ODZfNjQiLCJhcmNoaXZlX3Jvb3QiOiJmaXh0dXJlLTEuMi4zIiwiYXJjaGl2ZV9zaGEyNTYiOiJhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0IiwiYXNzZXQiOiJmaXh0dXJlLTEuMi4zLWxpbnV4LnRhci5neiIsImV4ZWN1dGFibGUiOiJmaXh0dXJlIiwibGVnYWxfZmlsZXMiOlsiTk9USUNFIiwiTElDRU5TRSJdLCJsaWJjIjoibXVzbCIsIm9zIjoibGludXgifV0sInRlY3RydW5fcmV2aXNpb24iOiJhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5IiwidGVjdHJ1bl92ZXJzaW9uIjoiMC40LjAifQo='
+$tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWNvcyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJzaXplIjoyNTZ9LHsiYXJjaCI6ImFhcmNoNjQiLCJvcyI6Im1hY29zIiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInNpemUiOjI1N30seyJhcmNoIjoieDg2XzY0Iiwib3MiOiJsaW51eCIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMiLCJzaXplIjoyNTh9LHsiYXJjaCI6ImFhcmNoNjQiLCJvcyI6ImxpbnV4Iiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNCIsInNpemUiOjI1OX0seyJhcmNoIjoieDg2XzY0Iiwib3MiOiJ3aW5kb3dzIiwic2hhMjU2IjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNSIsInNpemUiOjI2MH0seyJhcmNoIjoiYWFyY2g2NCIsIm9zIjoid2luZG93cyIsInNoYTI1NiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDYiLCJzaXplIjoyNjF9XSwiZm9ybWF0IjoidGVjdHJ1bi1wbGFuLTIiLCJsYW5ndWFnZXMiOlsiZW4iLCJsdiIsImphIl0sInByb2R1Y3QiOnsiY29tbWFuZCI6ImZpeHR1cmUiLCJlbnZpcm9ubWVudF9wcmVmaXgiOiJGSVhUVVJFIiwiaWQiOiJmaXh0dXJlIiwibmFtZSI6Ik1hxaHEq25hICckIGAgzqkg2LnYsdio2YoiLCJ3aW5kb3dzX2ZvbGRlciI6bnVsbH0sInByb2R1Y3RfcmV2aXNpb24iOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3IiwicHJvZHVjdF90YWciOiJ2MS4yLjMiLCJyZXBvc2l0b3J5Ijp7Im5hbWUiOiIuZ2l0aHViIiwib3duZXIiOiJGaXh0dXJlIn0sInRhcmdldHMiOlt7ImFyY2giOiJ4ODZfNjQiLCJhcmNoaXZlX3Jvb3QiOiJmaXh0dXJlLTEuMi4zIiwiYXJjaGl2ZV9zaGEyNTYiOiJhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0YWJjZDEyMzRhYmNkMTIzNGFiY2QxMjM0IiwiYXJjaGl2ZV9zaXplIjoxMjgsImFzc2V0IjoiZml4dHVyZS0xLjIuMy1saW51eC50YXIuZ3oiLCJleGVjdXRhYmxlIjoiZml4dHVyZSIsImxlZ2FsX2ZpbGVzIjpbIk5PVElDRSIsIkxJQ0VOU0UiXSwibGliYyI6Im11c2wiLCJvcyI6ImxpbnV4In1dLCJ0ZWN0cnVuX3JldmlzaW9uIjoiYWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OSIsInRlY3RydW5fdmVyc2lvbiI6IjAuNC4wIn0K'
     $unsupported = 'Tectrun does not support this platform.'
     $download_failed = 'Could not download the Tectrun engine.'
     $digest_failed = 'The SHA-256 digest differs for the Tectrun engine.'
@@ -42,8 +42,8 @@ $tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWN
         $native = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' `
             -Name 'PROCESSOR_ARCHITECTURE'
         switch -Exact ($native) {
-            'AMD64' { $asset = 'tectrun-engine-0.4.0-windows-x86_64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000005'; break }
-            'ARM64' { $asset = 'tectrun-engine-0.4.0-windows-aarch64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000006'; break }
+            'AMD64' { $asset = 'tectrun-engine-0.4.0-windows-x86_64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000005'; $size = 260; break }
+            'ARM64' { $asset = 'tectrun-engine-0.4.0-windows-aarch64.exe'; $expected = '0000000000000000000000000000000000000000000000000000000000000006'; $size = 261; break }
             default { Write-BootstrapError $unsupported; return 1 }
         }
         $failure = $temp_failed
@@ -74,17 +74,27 @@ $tectrunPlan = 'TECTRUN_PLAN eyJlbmdpbmVzIjpbeyJhcmNoIjoieDg2XzY0Iiwib3MiOiJtYWN
                 Write-BootstrapError $missing_curl
                 return 1
             }
+            # Older curl can ignore --max-filesize for unknown-length responses.
+            $version = & $curl --version | Select-Object -First 1
+            if ($version -notmatch '^curl ([0-9]+\.[0-9]+\.[0-9]+)' -or [version]$Matches[1] -lt [version]'8.4.0') {
+                Write-BootstrapError $download_failed; return 1
+            }
             $url = $base.TrimEnd('/') + '/' + $asset
             $transfer = Invoke-NativeProgram $curl @('-q', '--globoff', '--proto', '=https', '--proto-redir', '=https',
                 '--tlsv1.2', '--fail', '--silent', '--connect-timeout', '20', '--max-time', '180',
-                '--location', '--max-redirs', '10', '--output', $engine, '--', $url)
+                '--location', '--max-redirs', '10', '--max-filesize', $size, '--output', $engine, '--', $url)
             if ($transfer.ExitCode -ne 0) { Write-BootstrapError $download_failed; return 1 }
         } elseif ($base -match '^[A-Za-z]:[\\/]' -or $base.StartsWith('\\')) {
-            Copy-Item -LiteralPath (Join-Path $base $asset) -Destination $engine
+            $source = Join-Path $base $asset
+            $bytes = if ($PSVersionTable.PSEdition -eq 'Desktop') { @{ Encoding = 'Byte' } } else { @{ AsByteStream = $true } }
+            if ((Get-Item -LiteralPath $source).Length -ne $size) { Write-BootstrapError $download_failed; return 1 }
+            Get-Content -LiteralPath $source -TotalCount ($size + 1) -ReadCount 65536 @bytes |
+                Set-Content -LiteralPath $engine @bytes
         } else {
             Write-BootstrapError $download_failed
             return 1
         }
+        if ((Get-Item -LiteralPath $engine).Length -ne $size) { Write-BootstrapError $download_failed; return 1 }
         $failure = $hash_unavailable
         Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -Scope Local
         $actual = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash

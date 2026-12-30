@@ -26,10 +26,14 @@ mod lazyfs_tests;
 use tectrun_core::{
     grammar::validate_command,
     lifecycle::{Asset, Effect, Operation, Plan, Recovery, Refusal, Slot},
+    profile::Os,
 };
 use tectrun_record::{
     journal::{EntryKind, Journal, JournalError, OperationId},
-    record::{DIGEST_NAME, ENGINE_DIRECTORY, LEGAL_DIRECTORY, RECORD_NAME},
+    record::{
+        DIGEST_NAME, ENGINE_DIRECTORY, LEGAL_DIRECTORY, RECORD_NAME, directory_name,
+        engine_basename,
+    },
 };
 
 const PREPARATION: &str = "preparation.json";
@@ -53,6 +57,7 @@ pub enum Error {
     Path(path_transaction::Error),
     PathLockRequired,
     Cancelled,
+    CommitUnconfirmed(Box<Self>),
     RecoveryFailed {
         cause: Box<Self>,
         recovery: Box<Self>,
@@ -101,7 +106,7 @@ impl Location {
         let install = fs::resolve_install_dir(install_dir.as_ref()).map_err(Error::Resolve)?;
         let suffix = if cfg!(windows) { ".exe" } else { "" };
         let executable_name = format!("{command}{suffix}");
-        let record = install.join(format!(".{command}-install"));
+        let record = install.join(directory_name(command));
         Ok(Self {
             executable: install.join(&executable_name),
             journal: record.join("journal"),
@@ -125,6 +130,10 @@ impl Location {
         &self.record
     }
     #[must_use]
+    pub fn installed_engine(&self, os: Os) -> PathBuf {
+        self.record.join(ENGINE_DIRECTORY).join(engine_basename(os))
+    }
+    #[must_use]
     pub fn journal(&self) -> &Path {
         &self.journal
     }
@@ -143,6 +152,14 @@ impl Location {
     pub fn transaction_exists(&self) -> Result<bool, Error> {
         Ok(state::exists(&self.stage)? || state::exists(&self.journal)?)
     }
+    /// Detect reserved entries before a first writer may create the lock.
+    ///
+    /// # Errors
+    /// Propagates errors probing the reserved entries.
+    pub fn reserved_state_exists(&self) -> Result<bool, Error> {
+        Ok(state::exists(&self.record)? || self.transaction_exists()?)
+    }
+
     fn workspace(&self) -> PathBuf {
         self.stage.join("work")
     }
@@ -563,7 +580,8 @@ pub fn execute(
         drop(file);
         return Err(rollback_failure(location, cause, hooks.path_lock));
     }
-    durable_row(&mut file, &mut journal, EntryKind::Commit, &mut hooks)?;
+    durable_row(&mut file, &mut journal, EntryKind::Commit, &mut hooks)
+        .map_err(|error| Error::CommitUnconfirmed(Box::new(error)))?;
     drop(file);
     Ok(commit(location, &manifest, notices, true))
 }
@@ -677,16 +695,23 @@ fn get_marker(location: &Location) -> Result<Option<(Phase, Manifest, Vec<u8>)>,
     Ok(found)
 }
 
-/// Recover a prior operation under its product lock. Pass the PATH lock when
-/// the durable stage contains PATH work; recovery asks before touching live state.
-/// # Errors
-/// Refuses inconsistent descriptors, foreign file identities and I/O failures.
-pub fn recover(location: &Location, path_lock: Option<&PathLock>) -> Result<RecoveryStatus, Error> {
+enum ObservedStage {
+    Idle,
+    Preparing(Option<Preparation>),
+    Ready {
+        phase: Phase,
+        manifest: Box<Manifest>,
+        plan: Plan,
+        bytes: Vec<u8>,
+    },
+}
+
+fn inspect_stage(location: &Location) -> Result<ObservedStage, Error> {
     if state::identity(&location.stage, true)?.is_none() {
         if state::exists(&location.journal)? {
             return Err(Error::InvalidDescriptor);
         }
-        return Ok(RecoveryStatus::Idle);
+        return Ok(ObservedStage::Idle);
     }
     let preparation: Option<(Preparation, _)> =
         state::read(&location.stage.join(PREPARATION), PREPARATION_BYTES)?;
@@ -694,8 +719,9 @@ pub fn recover(location: &Location, path_lock: Option<&PathLock>) -> Result<Reco
         if state::exists(&location.journal)? {
             return Err(Error::InvalidDescriptor);
         }
-        clean_preparation(location, preparation.as_ref().map(|(value, _)| value))?;
-        return Ok(RecoveryStatus::RolledBack);
+        return Ok(ObservedStage::Preparing(
+            preparation.map(|(value, _)| value),
+        ));
     };
     if preparation
         .as_ref()
@@ -707,22 +733,120 @@ pub fn recover(location: &Location, path_lock: Option<&PathLock>) -> Result<Reco
     verify_stage(location, &manifest.preparation)?;
     let plan = Plan::new(manifest.operation.into(), manifest.path.len()).map_err(Error::Plan)?;
     verify_manifest(&manifest, &plan)?;
+    Ok(ObservedStage::Ready {
+        phase,
+        manifest: Box::new(manifest),
+        plan,
+        bytes,
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingPaths {
+    pub stage: PathBuf,
+    pub journal: Option<PathBuf>,
+}
+
+impl PendingPaths {
+    fn new(location: &Location, journal_confirmed: bool) -> Self {
+        Self {
+            stage: location.stage.clone(),
+            journal: journal_confirmed.then(|| location.journal.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Observation {
+    Idle,
+    PendingRecovery(PendingPaths),
+    CommittedCleanupPending(PendingPaths),
+}
+
+/// Interpret transaction state under the product lock without preparing or
+/// syncing any files. An applying marker does not itself establish a commit.
+///
+/// # Errors
+/// Refuses inconsistent descriptors and propagates I/O failures.
+pub fn observe(location: &Location) -> Result<Observation, Error> {
+    match inspect_stage(location)? {
+        ObservedStage::Idle => Ok(Observation::Idle),
+        ObservedStage::Preparing(preparation) => {
+            if let Some(preparation) = preparation.as_ref() {
+                verify_stage(location, preparation)?;
+                state::require(&location.record, preparation.prior_record, true)?;
+            } else if fs::read_dir(&location.stage)?.next().transpose()?.is_some() {
+                // A vacant stage can precede its descriptor. No payload in an
+                // undescribed stage can be confirmed as belonging to recovery.
+                return Err(Error::InvalidDescriptor);
+            }
+            Ok(Observation::PendingRecovery(PendingPaths::new(
+                location, false,
+            )))
+        }
+        ObservedStage::Ready {
+            phase: Phase::Materialized,
+            manifest,
+            ..
+        } => {
+            let journal = verify_materialized_journal(location, &manifest)?;
+            Ok(Observation::PendingRecovery(PendingPaths::new(
+                location, journal,
+            )))
+        }
+        ObservedStage::Ready {
+            phase,
+            manifest,
+            plan,
+            bytes,
+        } => {
+            let decision = journal_decision(location, &manifest, &plan, &bytes, false)?;
+            let paths = PendingPaths::new(location, decision.is_some());
+            match (phase, decision) {
+                (Phase::Committed, Some(Recovery::RollForward) | None) => {
+                    Ok(Observation::CommittedCleanupPending(paths))
+                }
+                (Phase::Applying, Some(_))
+                | (Phase::RolledBack, Some(Recovery::RollBack(_)) | None) => {
+                    Ok(Observation::PendingRecovery(paths))
+                }
+                (Phase::Applying, None)
+                | (Phase::Materialized, _)
+                | (Phase::Committed, Some(Recovery::RollBack(_)))
+                | (Phase::RolledBack, Some(Recovery::RollForward)) => Err(Error::InvalidDescriptor),
+            }
+        }
+    }
+}
+
+/// Recover a prior operation under its product lock. Pass the PATH lock when
+/// the durable stage contains PATH work; recovery asks before touching live state.
+/// # Errors
+/// Refuses inconsistent descriptors, foreign file identities and I/O failures.
+pub fn recover(location: &Location, path_lock: Option<&PathLock>) -> Result<RecoveryStatus, Error> {
+    let (phase, manifest, plan, bytes) = match inspect_stage(location)? {
+        ObservedStage::Idle => return Ok(RecoveryStatus::Idle),
+        ObservedStage::Preparing(preparation) => {
+            clean_preparation(location, preparation.as_ref())?;
+            return Ok(RecoveryStatus::RolledBack);
+        }
+        ObservedStage::Ready {
+            phase,
+            manifest,
+            plan,
+            bytes,
+        } => (phase, manifest, plan, bytes),
+    };
     if !manifest.path.is_empty() && path_lock.is_none() {
         return Err(Error::PathLockRequired);
     }
     if phase == Phase::Materialized {
-        // The journal is created before the marker permits effects. It can
-        // only be missing or empty while this marker is still present.
-        match fs::read_regular(&location.journal, 0) {
-            Ok(_) => record_present(location, &manifest)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        verify_materialized_journal(location, &manifest)?;
         marker(location, Phase::Materialized, Phase::RolledBack)?;
         clean_finished(location, &manifest, Phase::RolledBack)?;
         return Ok(RecoveryStatus::RolledBack);
     }
-    let decision = journal_decision(location, &manifest, &plan, &bytes)?;
+    let decision = journal_decision(location, &manifest, &plan, &bytes, true)?;
     match (phase, decision) {
         (Phase::Applying, Some(Recovery::RollForward)) => Ok(RecoveryStatus::Committed(commit(
             location,
@@ -753,11 +877,24 @@ pub fn recover(location: &Location, path_lock: Option<&PathLock>) -> Result<Reco
     }
 }
 
+fn verify_materialized_journal(location: &Location, manifest: &Manifest) -> Result<bool, Error> {
+    // The journal can only be missing or empty before the marker permits effects.
+    match fs::read_regular(&location.journal, 0) {
+        Ok(_) => {
+            record_present(location, manifest)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn journal_decision(
     location: &Location,
     manifest: &Manifest,
     plan: &Plan,
     bytes: &[u8],
+    durable: bool,
 ) -> Result<Option<Recovery>, Error> {
     let journal = match fs::read_regular(&location.journal, Journal::maximum_file_bytes(plan)) {
         Ok(journal) => journal,
@@ -768,7 +905,9 @@ fn journal_decision(
     let journal = Journal::decode(plan, OperationId::from_manifest(bytes), &journal)?;
     // A prior process may have stopped while syncing a complete row. Flush
     // the visible prefix before using it to decide live effects.
-    fs::sync_file(&fs::open_append(&location.journal)?)?;
+    if durable {
+        fs::sync_file(&fs::open_append(&location.journal)?)?;
+    }
     Ok(Some(journal.recovery()?))
 }
 

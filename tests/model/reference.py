@@ -72,10 +72,6 @@ class Result:
     status: Literal[0, 1] = 0
 
 
-def _with_lock(state: State) -> State:
-    return replace(state, product_lock=True) if state.directory else state
-
-
 def _damaged(state: State) -> bool:
     return state.record is not None and (
         not state.receipt_intact or not state.engine_intact or state.program != state.record
@@ -84,10 +80,12 @@ def _damaged(state: State) -> bool:
 
 def _install(state: State, operation: Operation, rules: Rules) -> Result:
     if _damaged(state) or (operation.action == "update" and state.record is None):
-        return Result(_with_lock(state), 1)
+        return Result(state, 1)
     unmanaged = state.program == "unmanaged"
     if unmanaged and not operation.replace_unmanaged:
-        return Result(_with_lock(state), 1)
+        # A saved install can establish a lock before deciding whether it
+        # can take ownership of an unmanaged executable.
+        return Result(replace(state, product_lock=True), 1)
     owned = state.path_owned
     entries = state.path_entries
     if (
@@ -116,7 +114,7 @@ def _install(state: State, operation: Operation, rules: Rules) -> Result:
 
 def _uninstall(state: State, operation: Operation, rules: Rules) -> Result:
     if state.record is None or _damaged(state):
-        return Result(_with_lock(state), 1)
+        return Result(state, 1)
     entries = state.path_entries
     if (
         state.path_owned

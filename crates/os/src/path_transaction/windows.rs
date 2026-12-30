@@ -5,11 +5,14 @@ use std::{os::windows::ffi::OsStrExt as _, path::Path};
 
 use serde::{Deserialize, Serialize};
 use tectrun_core::path_edit::{
-    self, PathAdmission, PathRequest, WindowsKind, WindowsRemoval, WindowsValue,
+    self, EntryPresence, PathAdmission, PathRequest, WindowsKind, WindowsRemoval, WindowsValue,
 };
 use tectrun_record::record::{PathEdit, ValueKind};
 
-use super::{Error, Notice, PathWork, Prepared, RetainedReason};
+use super::{
+    Error, MAX_OBSERVED_PATH_BYTES, Notice, PathLocation, PathObservation, PathState, PathWork,
+    Prepared, RetainedReason,
+};
 use crate::user_path;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -132,6 +135,44 @@ pub(super) fn prepare_install(
     })
 }
 
+pub(super) fn observe_recorded(
+    install_dir: &Path,
+    _product: &str,
+    _command: &str,
+    edits: &[PathEdit],
+) -> Vec<PathObservation> {
+    if edits.is_empty() {
+        return Vec::new();
+    }
+    let directory: Vec<_> = install_dir.as_os_str().encode_wide().collect();
+    let state = match edits {
+        [PathEdit::WindowsUserPath { entry, .. }] if entry == &directory => {
+            match user_path::read_user_path_bounded(MAX_OBSERVED_PATH_BYTES) {
+                Ok(Some(value)) => observe_value(&value, entry),
+                Ok(None) => PathState::Missing,
+                Err(_) => PathState::Unverifiable,
+            }
+        }
+        _ => PathState::Unverifiable,
+    };
+    vec![PathObservation {
+        location: PathLocation::WindowsUserPath,
+        state,
+    }]
+}
+
+fn observe_value(value: &WindowsValue, entry: &[u16]) -> PathState {
+    match path_edit::windows_entry_presence(&value.units, entry) {
+        EntryPresence::Unique => PathState::Present,
+        EntryPresence::Duplicate => PathState::Edited,
+        EntryPresence::Missing => match user_path::contains_directory(value, entry) {
+            Ok(true) => PathState::Edited,
+            Ok(false) => PathState::Missing,
+            Err(_) => PathState::Unverifiable,
+        },
+    }
+}
+
 pub(super) fn prepare_uninstall(
     install_dir: &Path,
     _product: &str,
@@ -185,6 +226,23 @@ pub(super) fn prepare_uninstall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observes_raw_owned_path_separately_from_an_equivalent_edited_entry() {
+        let entry: Vec<_> = r"C:\Sample".encode_utf16().collect();
+        for (contents, expected) in [
+            (r"C:\Sample;C:\Other", PathState::Present),
+            (r"C:\Sample;C:\Sample", PathState::Edited),
+            (r"c:\sample", PathState::Edited),
+            (r"C:\Other", PathState::Missing),
+        ] {
+            let value = WindowsValue {
+                kind: WindowsKind::String,
+                units: contents.encode_utf16().collect(),
+            };
+            assert_eq!(observe_value(&value, &entry), expected, "{contents}");
+        }
+    }
 
     #[test]
     fn descriptor_round_trip_distinguishes_empty_missing_and_raw_units() {

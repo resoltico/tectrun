@@ -15,6 +15,12 @@ pub(super) const MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) use tectrun_record::record::FileIdentity as Identity;
 
+pub(super) fn transaction_nonce() -> io::Result<[u8; 16]> {
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(nonce)
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Preparation {

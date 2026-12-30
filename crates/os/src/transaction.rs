@@ -263,10 +263,8 @@ pub fn prepare(location: &Location) -> Result<Stage, Error> {
     let prior_record = state::identity(&location.record, true)?;
     fs::create_dir(&location.stage, 0o700)?;
     let stage = state::identity(&location.stage, true)?.ok_or(Error::InvalidDescriptor)?;
-    let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
     let preparation = Preparation {
-        nonce,
+        nonce: state::transaction_nonce()?,
         stage,
         install,
         prior_record,

@@ -13,7 +13,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Component, Path, PathBuf, Prefix},
-    ptr::null_mut,
+    ptr::{NonNull, null_mut},
     thread,
     time::Duration,
 };
@@ -25,12 +25,12 @@ use windows_sys::Win32::{
         ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION, LocalFree,
     },
     Security::{
-        ACCESS_ALLOWED_ACE, ACE_HEADER,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation,
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
             ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
         },
-        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
         GetSecurityDescriptorControl, GetTokenInformation, IsWellKnownSid, OBJECT_INHERIT_ACE,
         OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY,
         TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
@@ -350,10 +350,11 @@ pub(crate) fn open_private_directory(path: &Path) -> io::Result<Option<File>> {
             i32::try_from(result).map_err(io::Error::other)?,
         ));
     }
-    let _descriptor = LocalMemory(descriptor);
-    if owner.is_null() || dacl.is_null() {
+    let descriptor = NonNull::new(descriptor).ok_or(io::ErrorKind::InvalidData)?;
+    let _descriptor = LocalMemory(descriptor.as_ptr());
+    let (Some(owner), Some(dacl)) = (NonNull::new(owner), NonNull::new(dacl)) else {
         return Ok(None);
-    }
+    };
 
     let sid: Vec<_> = current_user_sid()?.encode_utf16().chain([0]).collect();
     let mut current = null_mut();
@@ -361,30 +362,55 @@ pub(crate) fn open_private_directory(path: &Path) -> io::Result<Option<File>> {
     if unsafe { ConvertStringSidToSidW(sid.as_ptr(), &raw mut current) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let _current = LocalMemory(current);
-    // SAFETY: the two SIDs and ACL remain live in their OS-owned allocations.
+    let current = NonNull::new(current).ok_or(io::ErrorKind::InvalidData)?;
+    let _current = LocalMemory(current.as_ptr());
+    // SAFETY: both SIDs remain live in their OS-owned allocations.
     let trusted_owner = unsafe {
-        EqualSid(owner, current) != 0 || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+        EqualSid(owner.as_ptr(), current.as_ptr()) != 0
+            || IsWellKnownSid(owner.as_ptr(), WinBuiltinAdministratorsSid) != 0
     };
+    if !trusted_owner {
+        return Ok(None);
+    }
     let mut control = 0;
     let mut revision = 0;
     // SAFETY: the validated security descriptor is live and both output pointers are writable.
-    if unsafe { GetSecurityDescriptorControl(descriptor, &raw mut control, &raw mut revision) } == 0
+    if unsafe {
+        GetSecurityDescriptorControl(descriptor.as_ptr(), &raw mut control, &raw mut revision)
+    } == 0
     {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: the ACL returned by GetSecurityInfo points at a valid ACL header.
-    if !trusted_owner || control & SE_DACL_PROTECTED == 0 || unsafe { (*dacl).AceCount } != 1 {
+    if control & SE_DACL_PROTECTED == 0 {
+        return Ok(None);
+    }
+
+    let mut info = ACL_SIZE_INFORMATION::default();
+    let length = u32::try_from(size_of::<ACL_SIZE_INFORMATION>()).map_err(io::Error::other)?;
+    // SAFETY: the DACL is owned by the live descriptor and info is writable.
+    if unsafe {
+        GetAclInformation(
+            dacl.as_ptr(),
+            (&raw mut info).cast(),
+            length,
+            AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if info.AceCount != 1 {
         return Ok(None);
     }
 
     let mut ace = null_mut();
-    // SAFETY: dacl is live, contains at least one ACE, and ace is writable.
-    if unsafe { GetAce(dacl, 0, &raw mut ace) } == 0 {
+    // SAFETY: the DACL is live, contains one ACE, and ace is writable.
+    if unsafe { GetAce(dacl.as_ptr(), 0, &raw mut ace) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: GetAce returned a valid ACE with at least an ACE_HEADER.
-    let header = unsafe { &*ace.cast::<ACE_HEADER>() };
+    let ace = NonNull::new(ace).ok_or(io::ErrorKind::InvalidData)?;
+    // SAFETY: GetAce returned an ACE in the live DACL with at least an ACE_HEADER.
+    let header = unsafe { ace.cast::<ACE_HEADER>().as_ref() };
     // Zero identifies ACCESS_ALLOWED_ACE_TYPE in a Windows ACL.
     if header.AceType != 0
         || u32::from(header.AceFlags) != OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
@@ -394,9 +420,12 @@ pub(crate) fn open_private_directory(path: &Path) -> io::Result<Option<File>> {
     }
     // SAFETY: type and size identify an access-allowed ACE, with its valid SID starting at SidStart.
     let permitted = unsafe {
-        let ace = &*ace.cast::<ACCESS_ALLOWED_ACE>();
+        let ace = ace.cast::<ACCESS_ALLOWED_ACE>().as_ref();
         ace.Mask == FILE_ALL_ACCESS
-            && EqualSid((&raw const ace.SidStart).cast_mut().cast(), current) != 0
+            && EqualSid(
+                (&raw const ace.SidStart).cast_mut().cast(),
+                current.as_ptr(),
+            ) != 0
     };
     Ok(permitted.then_some(file))
 }
@@ -406,11 +435,12 @@ pub(super) fn create_dir(path: &Path, mode: u32) -> io::Result<()> {
     if mode != 0o700 {
         return fs::create_dir(path);
     }
-    let path = terminated(&path)?;
-    let sddl: Vec<_> = format!("D:P(A;OICI;FA;;;{})", current_user_sid()?)
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    create_directory_with_dacl(&path, &format!("D:P(A;OICI;FA;;;{})", current_user_sid()?))
+}
+
+fn create_directory_with_dacl(path: &Path, sddl: &str) -> io::Result<()> {
+    let path = terminated(path)?;
+    let sddl: Vec<_> = sddl.encode_utf16().chain([0]).collect();
     let mut descriptor = null_mut();
     // SAFETY: the access list string is NUL-terminated and descriptor is an output pointer.
     if unsafe {
@@ -510,6 +540,29 @@ fn rename_with_retry(
 mod tests {
     use super::*;
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    #[test]
+    fn private_directory_requires_the_exact_protected_dacl() -> io::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let private = scratch.path().join("private");
+        create_dir(&private, 0o700)?;
+        assert!(open_private_directory(&private)?.is_some());
+
+        let sid = current_user_sid()?;
+        for (name, sddl) in [
+            (
+                "extra-ace",
+                format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FR;;;SY)"),
+            ),
+            ("wrong-flags", format!("D:P(A;;FA;;;{sid})")),
+            ("wrong-mask", format!("D:P(A;OICI;FRSD;;;{sid})")),
+        ] {
+            let path = scratch.path().join(name);
+            create_directory_with_dacl(&native_path(&path)?, &sddl)?;
+            assert!(open_private_directory(&path)?.is_none(), "{name}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn no_replace_rename_retries_a_file_without_delete_sharing() -> io::Result<()> {

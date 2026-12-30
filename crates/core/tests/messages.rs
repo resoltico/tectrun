@@ -76,36 +76,25 @@ fn translation_notices_follow_review_status() {
 }
 
 #[test]
-fn localized_help_preserves_the_cli_grammar() {
-    let message = Message::InstallerHelp {
+fn localized_help_preserves_supplied_command_blocks() {
+    let introduction = Message::InstallerHelp {
         product_name: "Demo",
     };
-    assert_eq!(message.render(Language::Ja), cases().japanese_help);
+    assert_eq!(introduction.render(Language::Ja), cases().japanese_help);
 
-    let english = message.render(Language::En);
-    let install_grammar = "install [--install-dir DIR] [--version vX.Y.Z] [--no-modify-path] [--replace-unmanaged] [--uninstall] [--language TAG] [--help]";
-    for language in [
-        Language::Ar,
-        Language::De,
-        Language::Es,
-        Language::Ja,
-        Language::Ko,
-        Language::Lv,
-        Language::ZhHans,
-        Language::ZhHant,
-    ] {
-        let help = message.render(language);
+    let saved = "./save [--install-dir DIR]";
+    let installed = "example-engine update
+example-engine uninstall";
+    let syntax = Message::InstallerSyntax { saved, installed };
+    let english = syntax.render(Language::En);
+    for language in Language::ALL
+        .into_iter()
+        .filter(|language| *language != Language::En)
+    {
+        let help = syntax.render(language);
         assert_ne!(help, english, "{}", language.tag());
-        assert!(
-            help.lines().any(|line| line.ends_with(install_grammar)),
-            "{}",
-            language.tag()
-        );
-        assert!(
-            help.contains("update [--version vX.Y.Z]"),
-            "{}",
-            language.tag()
-        );
+        assert!(help.contains(saved), "{}", language.tag());
+        assert!(help.contains(installed), "{}", language.tag());
         assert!(
             language.translation_notice().is_some(),
             "{}",

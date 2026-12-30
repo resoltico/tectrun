@@ -726,10 +726,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tectrun-core",
- "tectrun-os",
  "tectrun-plan",
+ "tectrun-publisher",
+ "tectrun-terminal",
  "tempfile",
- "toml",
 ]
 
 [[package]]
@@ -754,12 +754,23 @@ name = "tectrun-engine"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "serde_json",
+ "sha2",
  "tar",
+ "tectrun-core",
+ "tectrun-lifecycle",
+ "tectrun-terminal",
+ "tempfile",
+]
+
+[[package]]
+name = "tectrun-lifecycle"
+version = "0.0.0"
+dependencies = [
  "tectrun-core",
  "tectrun-os",
  "tectrun-plan",
  "tectrun-record",
- "tempfile",
 ]
 
 [[package]]
@@ -792,6 +803,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tectrun-publisher"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tectrun-core",
+ "tectrun-os",
+ "tectrun-plan",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "tectrun-record"
 version = "0.0.0"
 dependencies = [
@@ -800,6 +824,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "tectrun-core",
+]
+
+[[package]]
+name = "tectrun-terminal"
+version = "0.0.0"
+dependencies = [
+ "tectrun-core",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

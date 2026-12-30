@@ -10,7 +10,7 @@ use tectrun_core::{
 };
 
 #[derive(Debug)]
-pub(crate) enum Error {
+pub enum Error {
     TooLarge,
     InvalidUtf8(std::str::Utf8Error),
     InvalidToml(toml::de::Error),

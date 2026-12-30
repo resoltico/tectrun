@@ -2,7 +2,10 @@
 // Copyright 2026 Ervins Strauhmanis
 
 use serde::Deserialize;
-use tectrun_core::archive::{ArchiveError, ArchiveMembers, MemberKind, Names};
+use tectrun_core::{
+    archive::{ArchiveError, ArchiveMembers, MemberKind},
+    profile::Os,
+};
 
 #[derive(Deserialize)]
 struct Cases {
@@ -17,8 +20,6 @@ struct Case {
     members: Vec<Member>,
     #[serde(default)]
     windows: bool,
-    #[serde(default)]
-    case_insensitive: bool,
     finish: Option<String>,
 }
 
@@ -47,12 +48,8 @@ fn error(name: &str) -> ArchiveError {
 fn observes_only_the_exact_required_files() -> Result<(), toml::de::Error> {
     let cases: Cases = toml::from_str(include_str!("../../../tests/cases/archive.toml"))?;
     for row in cases.rows {
-        let names = match (row.windows, row.case_insensitive) {
-            (true, _) => Names::Windows,
-            (false, true) => Names::InsensitiveUnix,
-            (false, false) => Names::SensitiveUnix,
-        };
-        let mut archive = ArchiveMembers::new(row.required.iter().map(String::as_bytes), names);
+        let os = if row.windows { Os::Windows } else { Os::Linux };
+        let mut archive = ArchiveMembers::new(row.required.iter().map(String::as_bytes), os);
         let mut rejected = false;
         for member in row.members {
             let kind = match member.kind.as_deref() {

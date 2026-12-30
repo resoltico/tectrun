@@ -5,7 +5,7 @@ use std::io;
 use std::process::Command;
 
 use tectrun_core::language::Language;
-use tectrun_os::{
+use tectrun_terminal::{
     console::{Stream, color_enabled, write},
     locale,
 };

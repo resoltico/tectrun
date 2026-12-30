@@ -13,13 +13,17 @@ from tests.policy import check_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 _LOCAL = {
-    "tectrun": {"tectrun-core", "tectrun-os", "tectrun-plan"},
+    "tectrun": {"tectrun-core", "tectrun-publisher", "tectrun-terminal"},
     "tectrun-core": set(),
-    "tectrun-engine": {"tectrun-core", "tectrun-os", "tectrun-plan", "tectrun-record"},
+    "tectrun-engine": {"tectrun-core", "tectrun-lifecycle", "tectrun-terminal"},
+    "tectrun-lifecycle": {"tectrun-core", "tectrun-os", "tectrun-plan", "tectrun-record"},
     "tectrun-os": {"tectrun-core", "tectrun-record"},
     "tectrun-plan": {"tectrun-core"},
+    "tectrun-publisher": {"tectrun-core", "tectrun-os", "tectrun-plan"},
     "tectrun-record": {"tectrun-core"},
+    "tectrun-terminal": {"tectrun-core"},
 }
+_DEV_ONLY = {"tectrun": {"tectrun-plan"}}
 _CORE = {"icu_decimal", "icu_locale_core", "icu_plurals", "unicode-general-category", "unicode-normalization"}
 _HEADINGS = ["Action required", "Changes", "Fixed", "Security", "Contributors"]
 _BULLET = "- "
@@ -34,12 +38,22 @@ def dependency_boundary(metadata: str) -> None:
         raise ValueError(message)
     for package in data["packages"]:
         name = package["name"]
-        runtime = {dep["name"] for dep in package["dependencies"] if dep["kind"] is None}
-        unexpected = (runtime & _LOCAL.keys()) - _LOCAL[name]
+        dependencies = package["dependencies"]
+        runtime = {dep["name"] for dep in dependencies if dep["kind"] is None}
+        unexpected = {
+            dep["name"]
+            for dep in dependencies
+            if dep["name"] in _LOCAL
+            and dep["name"] not in _LOCAL[name]
+            and not (dep["kind"] == "dev" and dep["name"] in _DEV_ONLY.get(name, ()))
+        }
         if name == "tectrun-core":
             unexpected |= runtime - _CORE
         if unexpected:
-            message = f"{name} has forbidden runtime dependencies {sorted(unexpected)!r}."
+            message = f"{name} has forbidden dependencies {sorted(unexpected)!r}."
+            raise ValueError(message)
+        if name in {"tectrun", "tectrun-engine"} and runtime != _LOCAL[name]:
+            message = f"{name} runtime dependencies must be {sorted(_LOCAL[name])!r}."
             raise ValueError(message)
 
 

@@ -13,7 +13,7 @@ fail() {
     exit 1
 }
 need() { command -v "$1" >/dev/null 2>&1 || fail "${missing_utility%%@*}$1${missing_utility#*@}"; }
-for utility in printf uname mktemp chmod rm rmdir; do need "$utility"; done
+for utility in printf uname mktemp chmod rm rmdir head wc; do need "$utility"; done
 kernel=$(uname -s) || fail "$unsupported"
 machine=$(uname -m) || fail "$unsupported"
 if [ "$kernel/$machine" = Darwin/x86_64 ]; then
@@ -25,14 +25,16 @@ case "$kernel/$machine" in
     *) fail "$unsupported" ;;
 esac
 base=${@@DOWNLOAD_VARIABLE@@:-@@RELEASE_URL@@}
+curl=curl
+[ "$kernel" != Darwin ] || curl=/usr/bin/curl
 case "$base" in
-    /*) need cp ;;
+    /*) ;;
     https://*)
         authority=${base#https://}
         authority=${authority%%/*}
         case "$authority" in '' | *@*) fail "$download_failed" ;; esac
         case "$base" in *[[:space:][:cntrl:]]* | *\?* | *'#'* | *\\*) fail "$download_failed" ;; esac
-        command -v curl >/dev/null 2>&1 || fail "$missing_curl"
+        command -v "$curl" >/dev/null 2>&1 || fail "$missing_curl"
         ;;
     *) fail "$download_failed" ;;
 esac
@@ -94,18 +96,25 @@ if [ -z "$work" ]; then
 fi
 engine=$work/engine
 if [ "${base#/}" != "$base" ]; then
-    cp -- "${base%/}/$asset" "$engine" || fail "$download_failed"
+    source=${base%/}/$asset
+    [ -f "$source" ] || fail "$download_failed"
+    head -c "$((size + 1))" "$source" >"$engine" || fail "$download_failed"
 else
     transfer=starting
-    curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent \
-        --connect-timeout 20 --max-time 180 --location --max-redirs 10 --output "$engine" \
-        -- "${base%/}/$asset" &
+    (
+        # The file limit also bounds older curl releases receiving an unknown length.
+        ulimit -f "$(((size + 511) / 512))" || exit 1
+        exec "$curl" -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent \
+            --connect-timeout 20 --max-time 180 --location --max-redirs 10 --max-filesize "$size" \
+            --output "$engine" -- "${base%/}/$asset"
+    ) &
     transfer=$!
     [ -z "$cancelled" ] || exit "$cancelled"
     wait "$transfer" || status=$?
     transfer=
     [ "$status" -eq 0 ] || fail "$download_failed"
 fi
+[ "$(wc -c <"$engine")" -eq "$size" ] || fail "$download_failed"
 if command -v sha256sum >/dev/null 2>&1; then
     hash=$(sha256sum <"$engine") || fail "$digest_failed"
 elif command -v shasum >/dev/null 2>&1; then

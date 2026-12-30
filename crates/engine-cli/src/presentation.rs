@@ -11,34 +11,25 @@ use tectrun_core::{
     outcome::{Outcome, Refusal, Signal},
     path_edit::PathAdmission,
 };
-use tectrun_os::{
-    console::{self, Stream},
-    download::DownloadError,
-    path_transaction::{Notice, RetainedReason},
-    session,
-};
+use tectrun_lifecycle::PathNotice;
+use tectrun_terminal::console::{self, Stream};
 
-use crate::{cli::Grammar, exit::Status};
+use crate::{
+    cli::{Flag, Grammar},
+    exit::Status,
+};
 
 #[derive(Debug)]
 pub(crate) enum Failure {
     Usage(Grammar),
     Refusal(Refusal, String),
     Unexpected(String),
-    Cleanup(String),
-    ResultAfterCommit(String),
+    PriorCleanup(String),
+    CommitUnconfirmed(String),
     Interrupted(Signal),
 }
 
 impl Failure {
-    pub(crate) fn result_after_commit(error: io::Error, status: Outcome) -> Self {
-        if status == Outcome::CommittedCleanupIncomplete {
-            Self::Cleanup(error.to_string())
-        } else {
-            Self::ResultAfterCommit(error.to_string())
-        }
-    }
-
     pub(crate) fn unexpected(error: impl Debug) -> Self {
         Self::Unexpected(format!("{error:?}"))
     }
@@ -76,16 +67,19 @@ impl Presentation {
         preference: Option<&str>,
         allowed: &[Language],
     ) -> io::Result<()> {
-        let environment = session::variable("TECTRUN_LANG");
-        self.language = tectrun_os::locale::resolve(
+        let environment = tectrun_terminal::language_override();
+        self.language = tectrun_terminal::locale::resolve(
             preference,
             environment.as_deref().and_then(std::ffi::OsStr::to_str),
             allowed,
         )?;
-        if let Some(notice) = self.language.translation_notice() {
-            write(Stream::Diagnostic, &notice)?;
-        }
         Ok(())
+    }
+
+    pub(crate) fn announce_locale(&self) {
+        if let Some(notice) = self.language.translation_notice() {
+            let _ = write(Stream::Diagnostic, &notice);
+        }
     }
 
     pub(crate) fn result(&self, message: Message<'_>) -> io::Result<()> {
@@ -96,16 +90,45 @@ impl Presentation {
         write(Stream::Diagnostic, &message.render(self.language))
     }
 
-    pub(crate) fn download_failure(&self, error: DownloadError) -> Failure {
-        if let Some(signal) = error.interruption() {
-            if matches!(error, DownloadError::Cleanup { .. }) {
-                let _ = self.diagnostic(Message::OperationFailed {
-                    detail: &inert(&format!("{error:?}")),
-                });
+    pub(crate) fn application_failure(&self, error: tectrun_lifecycle::Failure) -> Failure {
+        use tectrun_lifecycle::Failure as Application;
+        match error {
+            Application::Refusal(kind, detail) => Failure::Refusal(kind, detail),
+            Application::Unexpected(detail) => Failure::Unexpected(detail),
+            Application::InstalledEngineRequired => Failure::Usage(Grammar::PlanRequired),
+            Application::InapplicableReplacement => {
+                Failure::Usage(Grammar::Inapplicable(Flag::ReplaceUnmanaged))
             }
-            Failure::Interrupted(signal)
-        } else {
-            Failure::unexpected(error)
+            Application::TransferInterrupted { signal, cleanup } => {
+                let _ = self.diagnostic(Message::OperationFailed {
+                    detail: &inert(&cleanup),
+                });
+                Failure::Interrupted(signal)
+            }
+            Application::PriorCleanup(error) => Failure::PriorCleanup(format!("{error:?}")),
+            Application::CommitUnconfirmed(error) => {
+                Failure::CommitUnconfirmed(format!("{error:?}"))
+            }
+            Application::ProbeMismatch {
+                command,
+                version,
+                output,
+            } => {
+                let _ = self.diagnostic(Message::ExpectedTheDownloadedProgramToReport {
+                    command_name: &command,
+                    version: &version.to_string(),
+                });
+                Failure::refusal(Refusal::ProbeMismatch, output)
+            }
+            Application::Interrupted(signal) => Failure::Interrupted(signal),
+        }
+    }
+
+    pub(crate) fn committed_result(&self, message: Message<'_>) {
+        if let Err(error) = self.result(message) {
+            let _ = self.diagnostic(Message::OperationFailed {
+                detail: &error.to_string(),
+            });
         }
     }
 
@@ -127,6 +150,13 @@ impl Presentation {
                     },
                     Refusal::UnsupportedRecordFormat => {
                         Message::RecordFormatUnsupported { format: &detail }
+                    }
+                    Refusal::ReleasePlanIntegrity => {
+                        Message::InvalidReleasePlan { detail: &detail }
+                    }
+                    Refusal::ReleaseTagMismatch => Message::ReleaseTagMismatch,
+                    Refusal::SourceRepositoryMismatch => {
+                        Message::ReleaseSourceMismatch { product: &detail }
                     }
                     Refusal::RecordIntegrity | Refusal::JournalIntegrity => {
                         Message::RecordInvalid { detail: &detail }
@@ -157,30 +187,38 @@ impl Presentation {
                     Refusal::Installation(lifecycle::Refusal::NonRegularTarget) => {
                         Message::TargetIsNotAnOrdinaryFile { binary: &detail }
                     }
+                    Refusal::Installation(lifecycle::Refusal::ImplicitDowngrade) => {
+                        Message::ImplicitDowngrade
+                    }
                     Refusal::Installation(lifecycle::Refusal::OwnershipChanged) => {
                         Message::ManagedExecutableWasModified { binary: &detail }
                     }
                     Refusal::Installation(
                         lifecycle::Refusal::NotInstalled | lifecycle::Refusal::TooManyPathEdits,
                     )
-                    | Refusal::SourceRepositoryMismatch
                     | Refusal::UnsafeArchive
                     | Refusal::ProbeMismatch => Message::OperationFailed { detail: &detail },
                 };
                 let _ = self.diagnostic(message);
                 Status::Operation(Outcome::Refused(kind))
             }
-            Failure::Unexpected(error) | Failure::ResultAfterCommit(error) => {
+            Failure::Unexpected(error) => {
                 let _ = self.diagnostic(Message::OperationFailed {
                     detail: &inert(&error),
                 });
                 Status::Operation(Outcome::Failed)
             }
-            Failure::Cleanup(error) => {
-                let _ = self.diagnostic(Message::OperationFailed {
-                    detail: &inert(&error),
+            Failure::CommitUnconfirmed(detail) => {
+                let _ = self.diagnostic(Message::CommitUnconfirmed {
+                    detail: &inert(&detail),
                 });
-                Status::Operation(Outcome::CommittedCleanupIncomplete)
+                Status::Operation(Outcome::Unconfirmed)
+            }
+            Failure::PriorCleanup(detail) => {
+                let _ = self.diagnostic(Message::PriorCleanupIncomplete {
+                    detail: &inert(&detail),
+                });
+                Status::Operation(Outcome::Failed)
             }
             Failure::Interrupted(signal) => Status::Operation(Outcome::Interrupted(signal)),
         };
@@ -206,6 +244,7 @@ impl Presentation {
                 Grammar::InvalidVersion => Message::ArgumentInvalid {
                     option: "--version",
                 },
+                Grammar::UnsupportedHandoff => Message::UnsupportedHandoff,
                 Grammar::InvalidLanguage => Message::ArgumentInvalid {
                     option: "--language",
                 },
@@ -218,41 +257,33 @@ impl Presentation {
         status
     }
 
-    pub(crate) fn notice(&self, notice: &Notice) -> io::Result<()> {
+    pub(crate) fn notice(&self, notice: &PathNotice) -> io::Result<()> {
         let file_name;
         let message = match notice {
-            Notice::ExplorerWarning => Message::PathWasSavedExplorerNotificationDid,
-            Notice::Admission(PathAdmission::AlreadyPresent | PathAdmission::Edit) => return Ok(()),
-            Notice::Admission(PathAdmission::Disabled) => Message::LeftUnchangedByNoModifyPath,
-            Notice::Admission(PathAdmission::Unrepresentable) => {
+            PathNotice::ExplorerNotificationFailed => Message::PathWasSavedExplorerNotificationDid,
+            PathNotice::Admission(PathAdmission::AlreadyPresent | PathAdmission::Edit) => {
+                return Ok(());
+            }
+            PathNotice::Admission(PathAdmission::Disabled) => Message::LeftUnchangedByNoModifyPath,
+            PathNotice::Admission(PathAdmission::Unrepresentable) => {
                 Message::AColonCannotBeRepresentedIn
             }
-            Notice::Admission(PathAdmission::SharedDirectory) => {
+            PathNotice::Admission(PathAdmission::SharedDirectory) => {
                 Message::LeftUnchangedBecauseOtherFilesShare
             }
-            Notice::CreatedFileKept(file) => {
-                file_name = session::path_from_record(file)
-                    .as_deref()
-                    .map_or_else(String::new, display);
+            PathNotice::StartupFileKept(file) => {
+                file_name = display(file);
                 Message::StartupFilePreservedAfterRemoval { file: &file_name }
             }
-            Notice::Retained {
-                file: Some(file),
-                reason,
-            } => {
-                file_name = session::path_from_record(file)
-                    .as_deref()
-                    .map_or_else(String::new, display);
-                match reason {
-                    RetainedReason::MissingOrChanged => {
-                        Message::RecordedStartupEntryWasEditedOr { file: &file_name }
-                    }
-                    RetainedReason::Duplicate => {
-                        Message::MultipleIdenticalStartupEntriesWereLeft { file: &file_name }
-                    }
-                }
+            PathNotice::StartupEntryChanged(file) => {
+                file_name = display(file);
+                Message::RecordedStartupEntryWasEditedOr { file: &file_name }
             }
-            Notice::Retained { file: None, .. } => Message::RetainedPathAfterUninstall,
+            PathNotice::DuplicateStartupEntries(file) => {
+                file_name = display(file);
+                Message::MultipleIdenticalStartupEntriesWereLeft { file: &file_name }
+            }
+            PathNotice::UserPathRetained => Message::RetainedPathAfterUninstall,
         };
         self.diagnostic(message)
     }

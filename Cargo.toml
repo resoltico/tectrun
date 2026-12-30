@@ -6,9 +6,12 @@ members = [
     "crates/builder-cli",
     "crates/core",
     "crates/engine-cli",
+    "crates/lifecycle",
     "crates/os",
     "crates/plan",
+    "crates/publisher",
     "crates/record",
+    "crates/terminal",
 ]
 resolver = "3"
 
@@ -26,6 +29,10 @@ pedantic = { level = "warn", priority = -1 }
 wildcard_enum_match_arm = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
+
+# Keep development engine assets within the same acquisition limit as releases.
+[profile.dev]
+debug = 0
 
 [profile.release]
 opt-level = "z"

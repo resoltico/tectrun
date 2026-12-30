@@ -18,7 +18,7 @@ use windows_sys::Win32::{
 
 use crate::fs::{current_user_sid, open_lock_file};
 
-use super::LockError;
+use super::{LockError, OpenMode};
 
 pub(super) struct PathGuard {
     mutex: OwnedHandle,
@@ -32,8 +32,8 @@ impl Drop for PathGuard {
     }
 }
 
-pub(super) fn lock_file(path: &Path, create: bool) -> Result<File, LockError> {
-    open_lock_file(path, create).map_err(|error| {
+pub(super) fn lock_file(path: &Path, mode: OpenMode) -> Result<File, LockError> {
+    open_lock_file(path, mode).map_err(|error| {
         if error
             .raw_os_error()
             .and_then(|code| u32::try_from(code).ok())

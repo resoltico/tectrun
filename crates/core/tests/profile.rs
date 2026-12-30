@@ -387,6 +387,7 @@ fn release_plan_checks_validated_profile_and_engine_coverage() -> Result<(), tom
             .targets
             .into_iter()
             .map(|target| PlanTarget {
+                archive_size: 128,
                 target,
                 archive_sha256: sha256.clone(),
             })
@@ -394,6 +395,7 @@ fn release_plan_checks_validated_profile_and_engine_coverage() -> Result<(), tom
         engines: Platform::ALL
             .into_iter()
             .map(|platform| EngineAsset {
+                size: 256,
                 platform,
                 sha256: sha256.clone(),
             })

@@ -5,7 +5,7 @@ name: Build a Tectrun release bundle
 description: Build and verify installers and engine assets for a product release
 inputs:
   tectrun-tag:
-    description: Published Tectrun tag such as v0.4.0
+    description: Exact published tag of the Tectrun publisher
     required: true
   profile:
     description: Path to the product profile

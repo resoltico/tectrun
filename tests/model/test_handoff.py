@@ -12,6 +12,7 @@ from pathlib import Path
 lazy import fcntl
 
 from tests.model.driver import environment, releases, rules, step
+from tests.model.faults import fault_engine
 from tests.model.observation import Observation
 from tests.model.reference import NEWER, OLDER, Operation, State, transition
 from tests.tectrun_fixture import require, run_argv, workspace
@@ -55,7 +56,7 @@ class HandoffTests(unittest.TestCase):
         model_rules = rules()
         fixture = Path(__file__).resolve().parents[1] / "cases" / "model-curl.sh"
         with workspace() as root:
-            images = releases(root)
+            images = releases(root, fault_engine())
             world = Observation(root / "update", images, model_rules)
             state = step(world, State(), Operation("install", OLDER))
             tools = root / "transport"
@@ -70,6 +71,7 @@ class HandoffTests(unittest.TestCase):
                     world,
                     release,
                     PATH=search,
+                    TECTRUN_TEST_CURL=str(curl),
                     TECTRUN_MODEL_OLDER_BUNDLE=str(images[OLDER].bundle),
                     TECTRUN_MODEL_NEWER_BUNDLE=str(images[NEWER].bundle),
                 )

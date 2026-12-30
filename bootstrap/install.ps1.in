@@ -65,17 +65,27 @@ $bootstrapStatus = & {
                 Write-BootstrapError $missing_curl
                 return 1
             }
+            # Older curl can ignore --max-filesize for unknown-length responses.
+            $version = & $curl --version | Select-Object -First 1
+            if ($version -notmatch '^curl ([0-9]+\.[0-9]+\.[0-9]+)' -or [version]$Matches[1] -lt [version]'8.4.0') {
+                Write-BootstrapError $download_failed; return 1
+            }
             $url = $base.TrimEnd('/') + '/' + $asset
             $transfer = Invoke-NativeProgram $curl @('-q', '--globoff', '--proto', '=https', '--proto-redir', '=https',
                 '--tlsv1.2', '--fail', '--silent', '--connect-timeout', '20', '--max-time', '180',
-                '--location', '--max-redirs', '10', '--output', $engine, '--', $url)
+                '--location', '--max-redirs', '10', '--max-filesize', $size, '--output', $engine, '--', $url)
             if ($transfer.ExitCode -ne 0) { Write-BootstrapError $download_failed; return 1 }
         } elseif ($base -match '^[A-Za-z]:[\\/]' -or $base.StartsWith('\\')) {
-            Copy-Item -LiteralPath (Join-Path $base $asset) -Destination $engine
+            $source = Join-Path $base $asset
+            $bytes = if ($PSVersionTable.PSEdition -eq 'Desktop') { @{ Encoding = 'Byte' } } else { @{ AsByteStream = $true } }
+            if ((Get-Item -LiteralPath $source).Length -ne $size) { Write-BootstrapError $download_failed; return 1 }
+            Get-Content -LiteralPath $source -TotalCount ($size + 1) -ReadCount 65536 @bytes |
+                Set-Content -LiteralPath $engine @bytes
         } else {
             Write-BootstrapError $download_failed
             return 1
         }
+        if ((Get-Item -LiteralPath $engine).Length -ne $size) { Write-BootstrapError $download_failed; return 1 }
         $failure = $hash_unavailable
         Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -Scope Local
         $actual = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash

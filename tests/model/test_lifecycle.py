@@ -15,7 +15,15 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from tests.model.driver import engine_args, environment, releases, replay, rules, step
-from tests.model.faults import cases, commit_row, crash_and_compare, fault_engine, sample
+from tests.model.faults import (
+    abort_at,
+    assert_cut,
+    cases,
+    commit_row,
+    crash_and_compare,
+    fault_engine,
+    sample,
+)
 from tests.model.observation import Observation, registry_for_disposable_user, require_equal
 from tests.model.reference import NEWER, OLDER, Operation, State, transition
 from tests.model.seeds import selected
@@ -114,6 +122,41 @@ class LifecycleModelTests(unittest.TestCase):
                 require(subprocess.CompletedProcess(first.args, first.returncode, output, error))
             updated = transition(state, Operation("update", NEWER), model_rules).state
             world.assert_matches(updated)
+
+    def test_fault_cut_rejects_the_wrong_side_of_a_durable_row(self) -> None:
+        model_rules = rules()
+        with workspace() as root, registry_for_disposable_user():
+            images = releases(root, fault_engine())
+            world = Observation(root / "intent-cut", images, model_rules)
+            case = next(candidate for candidate in cases() if candidate["name"] == "install")
+            abort_at(world, Operation("install", OLDER), 1, "after")
+            with self.assertRaisesRegex(AssertionError, "journal prefix at cut"):
+                assert_cut(world, case, State(), 1, "before")
+            assert_cut(world, case, State(), 1, "after")
+
+    def test_only_a_first_writer_establishes_ownership(self) -> None:
+        model_rules = rules()
+        with workspace() as root, registry_for_disposable_user():
+            images = releases(root)
+            world = Observation(root / "ownership", images, model_rules)
+            absent = State()
+            for action in ("update", "uninstall"):
+                with self.subTest(initial="absent", action=action):
+                    self.assertEqual(step(world, absent, Operation(action, OLDER)), absent)
+                    self.assertFalse(world.install.exists())
+
+            unmanaged = step(world, absent, Operation("seed-unmanaged"))
+            for action in ("update", "uninstall"):
+                with self.subTest(initial="unmanaged", action=action):
+                    self.assertEqual(step(world, unmanaged, Operation(action, OLDER)), unmanaged)
+                    self.assertFalse(world.lock.exists())
+
+            refused = step(world, unmanaged, Operation("install", OLDER))
+            self.assertTrue(world.lock.is_file())
+            self.assertEqual(refused.program, "unmanaged")
+            admitted = step(world, refused, Operation("install", OLDER, replace_unmanaged=True))
+            self.assertEqual(admitted.program, OLDER)
+            self.assertEqual(admitted.backups, 1)
 
     def test_forced_process_death_before_activation(self) -> None:
         model_rules = rules()

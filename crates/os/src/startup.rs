@@ -91,6 +91,14 @@ pub fn select_files(inputs: &StartupInputs<'_>) -> Result<Vec<StartupFile>, Erro
 ///
 /// Refuses an invalid target or one that changes while it is inspected.
 pub fn observe(logical: &Path) -> Result<Snapshot, Error> {
+    inspect(logical, None)
+}
+
+pub(crate) fn observe_bounded(logical: &Path, limit: u64) -> Result<Snapshot, Error> {
+    inspect(logical, Some(limit))
+}
+
+fn inspect(logical: &Path, limit: Option<u64>) -> Result<Snapshot, Error> {
     let physical = fs::resolve_startup_file(logical).map_err(Error::Resolve)?;
     let mut file = match fs::open_regular(&physical) {
         Ok(file) => file,
@@ -106,7 +114,23 @@ pub fn observe(logical: &Path) -> Result<Snapshot, Error> {
     let identity = fs::file_identity(&file)?;
     let durable = fs::durable_file_identity(&file, None)?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    if let Some(limit) = limit {
+        if metadata.len() > limit {
+            return Err(io::Error::other("Startup file exceeds the observation limit.").into());
+        }
+        (&mut file)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        let after = file.metadata()?;
+        if bytes.len() as u64 > limit
+            || after.len() != metadata.len()
+            || after.modified()? != metadata.modified()?
+        {
+            return Err(Error::Changed);
+        }
+    } else {
+        file.read_to_end(&mut bytes)?;
+    }
     if fs::identity(&physical)? != identity {
         return Err(Error::Changed);
     }

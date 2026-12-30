@@ -9,10 +9,10 @@ use std::{
 
 use flate2::{Compression, write::GzEncoder};
 use tectrun_core::{
-    archive::{ArchiveError, Names},
+    archive::ArchiveError,
     profile::{Arch, Libc, Os, Platform, Target, TargetKey},
 };
-use tectrun_os::archive::{ExtractError, Role, extract};
+use tectrun_os::archive::{ExtractError, Role, extract, validate};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 fn target(os: Os, rooted: bool) -> Target {
@@ -68,12 +68,7 @@ fn rooted_tar_streams_only_configured_regular_files() -> Result<(), ExtractError
             ("root/example", tar::EntryType::Regular, b"abc"),
         ],
     )?;
-    let members = extract(
-        &archive,
-        &target(Os::Linux, true),
-        &stage,
-        Names::SensitiveUnix,
-    )?;
+    let members = extract(&archive, &target(Os::Linux, true), &stage)?;
     assert_eq!(members.len(), 2);
     assert_eq!(members[0].role, Role::Legal);
     assert_eq!(members[0].path, stage.join("NOTICE"));
@@ -162,7 +157,7 @@ fn tar_refuses_traversal_duplicates_links_missing_and_empty_files() -> Result<()
         )?;
         assert!(
             matches!(
-                extract(&archive, &target(Os::Macos, false), &stage, Names::InsensitiveUnix),
+                extract(&archive, &target(Os::Macos, false), &stage),
                 Err(ExtractError::Archive(error)) if error == expected
             ),
             "{name:?} {kind:?}"
@@ -172,24 +167,14 @@ fn tar_refuses_traversal_duplicates_links_missing_and_empty_files() -> Result<()
     fs::create_dir(&missing)?;
     tar_gz(&archive, &[("example", tar::EntryType::Regular, b"abc")])?;
     assert!(matches!(
-        extract(
-            &archive,
-            &target(Os::Linux, false),
-            &missing,
-            Names::SensitiveUnix
-        ),
+        extract(&archive, &target(Os::Linux, false), &missing),
         Err(ExtractError::Archive(ArchiveError::MissingRequired))
     ));
     let empty = temporary.path().join("empty");
     fs::create_dir(&empty)?;
     tar_gz(&archive, &[("example", tar::EntryType::Regular, b"")])?;
     assert!(matches!(
-        extract(
-            &archive,
-            &target(Os::Linux, false),
-            &empty,
-            Names::SensitiveUnix
-        ),
+        extract(&archive, &target(Os::Linux, false), &empty),
         Err(ExtractError::Archive(ArchiveError::EmptyRequired))
     ));
     Ok(())
@@ -213,12 +198,7 @@ fn tar_stream_reads_through_the_gzip_checksum() -> Result<(), ExtractError> {
     damaged[checksum_start] ^= 1;
     fs::write(&archive, damaged)?;
     assert!(matches!(
-        extract(
-            &archive,
-            &target(Os::Linux, false),
-            &stage,
-            Names::SensitiveUnix
-        ),
+        extract(&archive, &target(Os::Linux, false), &stage),
         Err(ExtractError::Io(_))
     ));
     Ok(())
@@ -250,7 +230,7 @@ fn zip_streams_configured_bytes_and_refuses_aliases() -> Result<(), ExtractError
     let stage = temporary.path().join("stage");
     fs::create_dir(&stage)?;
     fs::write(&archive, zip_bytes(&[("root/UNUSED", false)])?)?;
-    let members = extract(&archive, &target(Os::Windows, true), &stage, Names::Windows)?;
+    let members = extract(&archive, &target(Os::Windows, true), &stage)?;
     assert_eq!(members.len(), 2);
     assert_eq!(fs::read(stage.join("example.exe"))?, b"abc");
     assert_eq!(fs::read(stage.join("NOTICE"))?, b"legal");
@@ -269,7 +249,7 @@ fn zip_streams_configured_bytes_and_refuses_aliases() -> Result<(), ExtractError
         fs::write(&archive, zip_bytes(&[extra])?)?;
         assert!(
             matches!(
-                extract(&archive, &target(Os::Windows, true), &stage, Names::Windows),
+                extract(&archive, &target(Os::Windows, true), &stage),
                 Err(ExtractError::Archive(error)) if error == expected
             ),
             "{extra:?}"
@@ -298,14 +278,38 @@ fn zip_rejects_duplicate_directory_records_before_payload() -> Result<(), Extrac
     }
     fs::write(&archive, bytes)?;
     assert!(matches!(
-        extract(
-            &archive,
-            &target(Os::Windows, true),
-            temporary.path(),
-            Names::Windows
-        ),
+        extract(&archive, &target(Os::Windows, true), temporary.path()),
         Err(ExtractError::Archive(ArchiveError::Duplicate))
     ));
     assert!(!temporary.path().join("NOTICE").exists());
+    Ok(())
+}
+
+#[test]
+fn zip_publisher_preflight_does_not_skip_the_selected_crc() -> Result<(), ExtractError> {
+    let temporary = tempfile::tempdir()?;
+    let source = temporary.path().join("archive");
+    let mut bytes = zip_bytes(&[])?;
+    let crc = 0x3524_41c2_u32.to_le_bytes(); // Independent CRC-32 of b"abc".
+    let locations: Vec<_> = bytes
+        .windows(crc.len())
+        .enumerate()
+        .filter_map(|(index, bytes)| (bytes == crc).then_some(index))
+        .collect();
+    assert_eq!(locations.len(), 2, "one local and one matching central CRC");
+    for index in locations {
+        bytes[index] ^= 0x80;
+    }
+    fs::write(&source, bytes)?;
+    let target = target(Os::Windows, true);
+    for failure in [
+        validate(&source, &target).err(),
+        extract(&source, &target, temporary.path()).err(),
+    ] {
+        assert!(
+            matches!(failure, Some(ExtractError::Io(error)) if error.to_string().contains("checksum")),
+            "The matching bad headers must reach selected-body verification."
+        );
+    }
     Ok(())
 }

@@ -193,12 +193,16 @@ class Observation:
         if state.product_lock:
             require_equal("kernel product lock available", _lock_available(self.lock), expected=True)
         self._assert_payload(state)
+        self.assert_path(state)
+        if state.record is not None:
+            self._assert_record(state, state.record)
+
+    def assert_path(self, state: State) -> None:
+        """Check startup or registry bytes independently of active assets."""
         if not self.rules["registry"]:
             require_equal("user startup bytes", self.profile.read_bytes(), self.path_fixture(state))
         elif self.rules["path_enabled"]:
             require_equal("unexpanded user Path and kind", _get_registry_path(), self.path_fixture(state))
-        if state.record is not None:
-            self._assert_record(state, state.record)
 
     def _assert_payload(self, state: State) -> None:
         if state.directory:

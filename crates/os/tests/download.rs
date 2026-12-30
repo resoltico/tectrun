@@ -25,15 +25,22 @@ fn local_asset_is_exclusive_and_digest_mismatch_is_removed() -> Result<(), Downl
     };
     let destination = stage.path().join("stage");
     assert!(matches!(
-        fetch_verified(&base, asset, &destination, &wrong, 0o600, None),
+        fetch_verified(&base, asset, &destination, &wrong, 3, 0o600, None),
         Err(DownloadError::DigestMismatch)
     ));
     assert!(!destination.exists());
-    fetch_verified(&base, asset, &destination, &digest, 0o600, None)?;
+    for wrong_size in [2, 4] {
+        assert!(matches!(
+            fetch_verified(&base, asset, &destination, &digest, wrong_size, 0o600, None),
+            Err(DownloadError::SizeMismatch)
+        ));
+        assert!(!destination.exists());
+    }
+    fetch_verified(&base, asset, &destination, &digest, 3, 0o600, None)?;
     assert_eq!(hash_file(&destination)?, digest);
     assert_eq!(fs::read(&destination)?, b"abc");
     assert!(
-        matches!(fetch_verified(&base, asset, &destination, &wrong, 0o600, None),
+        matches!(fetch_verified(&base, asset, &destination, &wrong, 3, 0o600, None),
         Err(DownloadError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists)
     );
     assert_eq!(fs::read(&destination)?, b"abc");
@@ -70,7 +77,7 @@ fn invalid_base_and_asset_fail_before_acquisition() -> Result<(), DownloadError>
     };
     let destination = stage.path().join("stage");
     assert!(matches!(
-        fetch_verified(&base, "../other", &destination, &digest, 0o600, None),
+        fetch_verified(&base, "../other", &destination, &digest, 3, 0o600, None),
         Err(DownloadError::InvalidAsset)
     ));
     assert!(!destination.exists());

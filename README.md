@@ -16,13 +16,13 @@ Tectrun fits publishers who provide an executable for each supported system. A n
 | Installation scope | The engine tracks the executable, legal files and command search settings for the current user. | The system package manager tracks installed files and can manage shared system directories and services. |
 | Dependencies | The publisher supplies the executable and documents its dependencies. | The package manager can install declared dependencies from enabled sources. |
 | Updates and removal | Run the engine stored with the installation to update or uninstall. Uninstall works offline. | Use the package manager to update or remove the package. |
-| Verification | Publish through an immutable GitHub release to get a release attestation. The installer checks the engine and product archive against embedded SHA-256 digests, then checks the executable’s reported version before installing it. | Follow the package manager’s repository authentication policy and the publisher’s instructions for directly downloaded packages. |
+| Verification | Publish through an immutable GitHub release to get a release attestation. The installer checks the engine and product archive against the release plan’s byte counts and SHA-256 digests, then checks the executable’s reported version before installing it. | Follow the package manager’s repository authentication policy and the publisher’s instructions for directly downloaded packages. |
 
 [Verify a Tectrun release and asset](RELEASE.md#verify-a-saved-installer)
 
 ## Install, update or uninstall a product
 
-Check which systems the product supports. Tectrun can serve x86-64 and ARM64 on Linux, macOS 15 or later, and Windows with Windows PowerShell 5.1 or PowerShell 7. The launcher selects your processor type. Online installation uses `curl` on macOS and Linux and the system `curl.exe` on Windows. The sh launcher also uses `sha256sum`, `shasum` or `openssl` to verify the engine download.
+Check which systems the product supports. Tectrun can serve x86-64 and ARM64 on Linux, macOS 15 or later, and Windows with Windows PowerShell 5.1 or PowerShell 7. The launcher selects your processor type. Online installation uses system curl on macOS and Windows and curl on PATH on Linux. The Windows bootstrap needs system curl 8.4.0 or later for HTTPS. The sh launcher also uses `sha256sum`, `shasum` or `openssl` to verify the engine download.
 
 ### Use a saved installer
 
@@ -40,11 +40,11 @@ sh ./install.sh
 .\install.ps1
 ```
 
-The installer prints the installed executable’s path. Add `--help` to see the available options. Both launchers use the same option spelling.
+The installer prints the installed executable’s path and the update and uninstall commands for that location. Add `--help` to see the available options. Both launchers use the same option spelling.
 
 The saved installer uses its own release. An explicit `--version vX.Y.Z` or the product’s `*_VERSION` must match that release. A command-line version takes priority over the environment. If the destination already contains an unmanaged executable, the installer refuses by default. It prints a separate command for explicit `--replace-unmanaged`, which preserves the original outside the install directory.
 
-If the installation record directory exists and Tectrun cannot verify its record, the operation is refused. Choose a separate directory or remove the existing installation before reusing its directory.
+Tectrun refuses unverified installation state. If reserved installation files exist without the established product lock, use a separate directory or remove the existing installation with its original installer before reusing its directory.
 
 Use `--install-dir` to override the product’s `*_INSTALL_DIR`. With neither set, macOS and Linux use `$XDG_BIN_HOME` when nonempty and otherwise `$HOME/.local/bin`. Windows uses `%LOCALAPPDATA%\Programs\<windows_folder>`. The publisher’s folder name can differ from the installed command. Use an absolute path below the root of a local filesystem. Directory names cannot contain line breaks. Windows also requires an ordinary drive path with no junction or other reparse-point ancestor.
 
@@ -52,7 +52,7 @@ PATH is the list of folders your terminal searches for commands. Set `--no-modif
 
 ### Update
 
-The record includes an engine at `.<command>-install/engine/tectrun-engine` inside the installation directory. The Windows filename ends in `.exe`. Run that engine with `update` to select the product release designated Latest on GitHub. Include `--version vX.Y.Z` to select a specific tagged release, including an older one. Check the product’s data compatibility before selecting an older version.
+The record includes an engine at `.<command>-install/engine/tectrun-engine` inside the installation directory. The Windows filename ends in `.exe`. Run that engine with `update` to select the product release designated Latest on GitHub. An implicit Latest selection refuses to decrease either the installed product version or the installed Tectrun engine version. Include `--version vX.Y.Z` to select a specific tagged release, including an older one. Check the product’s data compatibility before selecting an older version.
 
 These commands assume the command is `my-tool` and the Windows publisher folder is also `my-tool`. Replace the installation directory if you chose a custom destination.
 
@@ -72,7 +72,13 @@ $engine = "$env:LOCALAPPDATA\Programs\my-tool\.my-tool-install\engine\tectrun-en
 
 An installed engine needs HTTPS access for the update handoff. A verified saved installer for the desired release can also reinstall or select that release against the original directory.
 
-For a specific release, use `update --version v1.2.3` in place of `update`.
+For a specific release, use `update --version v1.2.3` in place of `update`. To replace an unmanaged executable, use a verified installer or Quick Install with `--replace-unmanaged`.
+
+### Inspect installation status
+
+Run the installed engine from the update examples with `status`. It reports verified versions, the installation directory, and whether each recorded PATH edit is present, missing, edited, or unverifiable in the current configuration. This checks startup files or Windows user PATH configuration, independently of the current shell’s PATH. It also reports a busy lock, unverified ownership, or pending recovery when it cannot verify an active installation. Verified transaction staging and journal locations appear when available. The local observation does not modify files, run the product, or contact GitHub. Add `--online` to check GitHub Latest against that snapshot, including the native target and applicable version floors. An update checks eligibility again under the product lock.
+
+A saved installer also accepts `status`. Its bootstrap must acquire and verify the engine first. Set the product’s `*_DOWNLOAD_BASE` to a local mirror containing the exact engine asset for offline use.
 
 ### Uninstall
 
@@ -90,7 +96,7 @@ The installed engine can uninstall offline. Replace the example command and dest
 & "$env:LOCALAPPDATA\Programs\my-tool\.my-tool-install\engine\tectrun-engine.exe" uninstall
 ```
 
-The engine removes the files and PATH edits it can verify as its own. Application data stays in place. The installation directory keeps its persistent product lock. Windows prints the location of a temporary engine copy that can be removed after uninstall exits. If Windows is still using a retired executable, the engine moves it to a reported private directory. Remove that directory after the process using the executable exits.
+The engine removes the files and PATH edits it can verify as its own. Application data stays in place. The installation directory keeps its persistent product lock. Windows runs removal from a verified temporary engine copy. If any private files remain, the engine reports their location. If Windows is still using a retired executable, the engine moves it to a reported private directory. Remove that directory after the process using the executable exits.
 
 An explicit `--uninstall` is also accepted. Uninstall ignores an inherited `*_VERSION`. Clear `*_UNINSTALL=1` before running the explicit command. Omit `--version` and `--replace-unmanaged`.
 
@@ -108,7 +114,7 @@ sh ./quick-install.sh
 .\quick-install.ps1
 ```
 
-Quick Install selects GitHub’s Latest stable release by default. To choose another tag, add `--version v1.2.3` when running the saved file, using the tag you want. If installation completion is uncertain, the engine prints a retry command that uses the retained engine and plan. Check the installed command before retrying. Exit status `3` means the operation completed and some cleanup remains. [Quick Install review and rehearsal](RELEASE.md#quick-install-and-manual-review)
+Quick Install selects GitHub’s Latest stable release by default. To choose another tag, add `--version v1.2.3` when running the saved file, using the tag you want. If the child operation cannot be confirmed, inspect installation status before deciding whether to run it again. When a retry command is offered, it preserves the original Latest or exact-tag selection intent. Exit status `3` means the operation completed and some cleanup remains. [Quick Install review and rehearsal](RELEASE.md#quick-install-and-manual-review)
 
 ### Installer language
 
@@ -116,7 +122,7 @@ English is always available. Publishers can opt into Latvian (`lv`), Arabic (`ar
 
 Use `--language TAG` to override `TECTRUN_LANG` and the system language preferences. An unsupported or unenabled override selects English. Empty `TECTRUN_LANG` uses automatic selection.
 
-The installed engine uses the product name and enabled languages from its verified record for `--help`. Installed help checks the record without running recovery. If another operation holds the installation lock, wait for it to finish. If recovery is pending or the lock is missing, run an installation operation before requesting installed help.
+The installed engine uses the product name and enabled languages from its verified record for `--help`. General Tectrun help is available when the record is missing, unverified, or busy.
 
 ```sh
 sh ./install.sh --help --language ja
@@ -170,6 +176,7 @@ A development publisher needs `--engines DIR` to build or verify a bundle. Suppl
 |---|---|
 | [Core](crates/core/) | Product rules, lifecycle decisions, PATH planning and [message catalogs](catalogs/README.md) |
 | [Plan](crates/plan/) and [record](crates/record/) | Release-plan and installation-record formats, including the recovery journal |
+| [Lifecycle](crates/lifecycle/) and [publisher](crates/publisher/) | Installation and bundle orchestration |
 | [OS adapters](crates/os/) | Downloads, archives, filesystem operations, process control and PATH access |
 | [Engine CLI](crates/engine-cli/) and [publisher CLI](crates/builder-cli/) | Installer and publisher commands |
 | [Bootstraps](bootstrap/) | sh and PowerShell launchers emitted by the publisher |

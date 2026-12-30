@@ -8,17 +8,18 @@ use std::{ffi::OsString, path::PathBuf};
 use tectrun_core::{grammar::Version, outcome::Refusal};
 use tectrun_os::download::DownloadBase;
 
-use crate::cli::{Action, Arguments};
+use crate::invocation::Request as Arguments;
+use tectrun_core::lifecycle::Capability as Action;
 
 #[derive(Debug)]
-pub(crate) struct Options {
+pub(super) struct Options {
     pub(crate) install_dir: Option<PathBuf>,
     pub(crate) version: Option<Version>,
     pub(crate) modify_path: bool,
     pub(crate) download_base: Option<DownloadBase>,
 }
 
-pub(crate) fn resolve(
+pub(super) fn resolve(
     args: &Arguments,
     prefix: &str,
     release: Option<Version>,
@@ -59,13 +60,13 @@ pub(crate) fn resolve(
             release.or(requested)
         }
         Action::Install | Action::Update => args.version,
-        Action::Uninstall => None,
+        Action::Uninstall | Action::Status => None,
     };
     let download_base = match args.action {
         Action::Install | Action::Update => get("DOWNLOAD_BASE")
             .map(|value| DownloadBase::parse(&value).map_err(|_| Refusal::InvalidDownloadBase))
             .transpose()?,
-        Action::Uninstall => None,
+        Action::Uninstall | Action::Status => None,
     };
 
     Ok(Options {

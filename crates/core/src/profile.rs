@@ -23,6 +23,9 @@ use crate::{
 pub const PROFILE_SCHEMA: i64 = 2;
 const MAX_TARGETS: usize = Platform::ALL.len() + 4;
 pub const ENGINE_ASSET_PREFIX: &str = "tectrun-engine-";
+pub const MAX_ENGINE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+pub const RELEASE_PLAN: &str = "release-plan.json";
 pub const INSTALL_SH: &str = "install.sh";
 pub const INSTALL_PS1: &str = "install.ps1";
 pub const QUICK_INSTALL_SH: &str = "quick-install.sh";
@@ -68,6 +71,8 @@ pub enum ProfileError {
     DuplicateEngine,
     MissingEngine,
     NoCompatibleTarget,
+    InvalidArchiveSize,
+    InvalidEngineSize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -341,8 +346,14 @@ impl Target {
         let os = self.key.platform.os;
         let asset = self.asset.to_ascii_lowercase();
         if asset.starts_with(ENGINE_ASSET_PREFIX)
-            || [INSTALL_SH, INSTALL_PS1, QUICK_INSTALL_SH, QUICK_INSTALL_PS1]
-                .contains(&asset.as_str())
+            || [
+                RELEASE_PLAN,
+                INSTALL_SH,
+                INSTALL_PS1,
+                QUICK_INSTALL_SH,
+                QUICK_INSTALL_PS1,
+            ]
+            .contains(&asset.as_str())
         {
             return Err(ProfileError::ReservedAsset);
         }
@@ -484,6 +495,7 @@ impl ProfileDraft {
 pub struct PlanTarget {
     pub target: Target,
     pub archive_sha256: Sha256,
+    pub archive_size: u64,
 }
 
 impl AsRef<Target> for PlanTarget {
@@ -496,6 +508,7 @@ impl AsRef<Target> for PlanTarget {
 pub struct EngineAsset {
     pub platform: Platform,
     pub sha256: Sha256,
+    pub size: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -535,8 +548,18 @@ impl Plan {
                 return Err(ProfileError::DuplicateLanguage);
             }
         }
+        if self
+            .targets
+            .iter()
+            .any(|entry| !(1..=MAX_ARCHIVE_BYTES).contains(&entry.archive_size))
+        {
+            return Err(ProfileError::InvalidArchiveSize);
+        }
         let mut platforms = BTreeSet::new();
         for engine in &self.engines {
+            if !(1..=MAX_ENGINE_BYTES).contains(&engine.size) {
+                return Err(ProfileError::InvalidEngineSize);
+            }
             if !platforms.insert(engine.platform) {
                 return Err(ProfileError::DuplicateEngine);
             }

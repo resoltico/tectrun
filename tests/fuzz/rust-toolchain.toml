@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[toolchain]
+channel = "nightly-2026-12-12"
+profile = "minimal"

@@ -4,6 +4,7 @@
 
 import base64
 import gzip
+import hashlib
 import io
 import json
 import math
@@ -21,7 +22,7 @@ import zipfile
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack
 lazy import ctypes
 lazy from collections.abc import Generator, Mapping, Sequence
 lazy from ctypes import wintypes
@@ -400,6 +401,7 @@ class FixtureOptions(TypedDict, total=False, closed=True):
     probe_mode: ProbeMode
     archive_mode: ArchiveMode
     fault_engine: Path | None
+    publisher: Path
     standins: Mapping[Platform, Path] | None
     rooted: bool
     libc: Literal["gnu", "musl", "static"]
@@ -426,9 +428,9 @@ def prepare(root: Path, version: str = "1.2.3", **options: Unpack[FixtureOptions
     root_name = f"{command}-{version}" if rooted else ""
     payload = native_payload(root, version, command, probe_mode)
     legal = f"Synthetic fixture license {version}.\n".encode("ascii")
-    entries, link = _archive_entries(executable, payload, legal, root_name, archive_mode)
+    entries, link = _archive_entries(executable, payload, legal, root_name, "ok")
     _archive(archives / asset, entries, link)
-    publisher = binary("tectrun")
+    publisher = options.get("publisher") or binary("tectrun")
     version_result = run_argv([publisher, "--version"])
     require(version_result)
     publisher_version = version_result.stdout.decode("ascii").strip().removeprefix("tectrun ")
@@ -470,36 +472,62 @@ legal_files = ["LICENSE"]
         + (f'archive_root = "{root_name}"\n' if root_name else ""),
         encoding="utf-8",
     )
-    require(
-        run_argv(
-            [
-                publisher,
-                "build",
-                "--profile",
-                profile,
-                "--tag",
-                f"v{version}",
-                "--product-revision",
-                _REVISION,
-                "--archives",
-                archives,
-                "--output",
-                bundle,
-                "--engines",
-                engines,
-            ]
-        )
-    )
+
+    require(_publish_fixture(publisher, root, version, bundle))
     published_json = (bundle / "release-plan.json").read_bytes()
     # Read the released JSON as an independent consumer and provide the documented envelope to the engine.
     published = json.loads(published_json)
     if published["product_tag"] != f"v{version}":
         msg = f"Publisher emitted an unexpected release tag: {published['product_tag']!r}."
         raise AssertionError(msg)
+    if archive_mode != "ok":
+        entries, link = _archive_entries(executable, payload, legal, root_name, archive_mode)
+        _archive(archives / asset, entries, link)
+        published_json = _invalid_fixture_plan(publisher, root, version, archives / asset, published)
     plan_file = root / "release.plan"
     plan_file.write_bytes(b"TECTRUN_PLAN " + base64.b64encode(published_json) + b"\n")
     engine = bundle / _engine_asset(publisher_version, system, arch)
     return Release(version, bundle, archives, plan_file, engine, command, prefix, asset, payload, legal)
+
+
+def _publish_fixture(
+    publisher: Path, root: Path, version: str, output: Path
+) -> subprocess.CompletedProcess[bytes]:
+    return run_argv(
+        [
+            publisher,
+            "build",
+            "--profile",
+            root / "tectrun.toml",
+            "--tag",
+            f"v{version}",
+            "--product-revision",
+            _REVISION,
+            "--archives",
+            root / "archives",
+            "--output",
+            output,
+            "--engines",
+            root / "engines",
+        ]
+    )
+
+
+def _invalid_fixture_plan(
+    publisher: Path, root: Path, version: str, archive: Path, plan: dict[str, Any]
+) -> bytes:
+    """Prove publisher refusal, then author an independent controlled runtime fixture."""
+    bad_output = root / "invalid-bundle"
+    rejected = _publish_fixture(publisher, root, version, bad_output)
+    if rejected.returncode != 1 or bad_output.exists() or archive.name.encode("ascii") not in rejected.stderr:
+        msg = f"Publisher accepted an invalid archive: {rejected!r}."
+        raise AssertionError(msg)
+    invalid = archive.read_bytes()
+    [target] = plan["targets"]
+    target["archive_size"] = len(invalid)
+    target["archive_sha256"] = hashlib.sha256(invalid).hexdigest()
+    document = json.dumps(plan, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return (document + "\n").encode()
 
 
 def wait_marker(path: Path, child: subprocess.Popen[bytes], *, seconds: float = 15) -> None:

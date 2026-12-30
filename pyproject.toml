@@ -33,3 +33,5 @@ allowed-confusables = ["‘", "’", "‚", "‛", "–"] # Intentional display 
 "tests/bootstrap/driver.py" = ["PT009"] # Shared unittest assertions for the bootstraps.
 "tests/release_qualification.py" = ["S603", "T201"] # Git and GitHub CLI argument vectors, and status output.
 "tests/tools.py" = ["S202", "S310"] # Fixed HTTPS URLs and verified digests before extracting pinned tool ZIPs.
+"tests/qualification_plan.py" = ["S603", "T201"] # Exact Git object queries and workflow output.
+"tests/nightly_report.py" = ["S603", "T201"] # Read-only GitHub CLI queries and workflow evidence.

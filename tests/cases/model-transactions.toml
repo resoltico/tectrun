@@ -10,7 +10,7 @@ name = "install"
 initial = "absent"
 action = "install"
 requested = "1.2.3"
-moves = 5
+moves = ["activate"]
 path_edit = true
 
 [[cases]]
@@ -19,7 +19,7 @@ initial = "unmanaged"
 action = "install"
 requested = "1.2.3"
 replace_unmanaged = true
-moves = 6
+moves = ["backup", "activate"]
 path_edit = true
 
 [[cases]]
@@ -27,7 +27,7 @@ name = "update"
 initial = "1.2.3"
 action = "update"
 requested = "1.2.4"
-moves = 10
+moves = ["retire", "activate"]
 path_edit = false
 
 [[cases]]
@@ -35,7 +35,7 @@ name = "reinstall"
 initial = "1.2.3"
 action = "install"
 requested = "1.2.3"
-moves = 10
+moves = ["retire", "activate"]
 path_edit = false
 
 [[cases]]
@@ -43,7 +43,7 @@ name = "select-older"
 initial = "1.2.4"
 action = "install"
 requested = "1.2.3"
-moves = 10
+moves = ["retire", "activate"]
 path_edit = false
 
 [[cases]]
@@ -51,5 +51,5 @@ name = "uninstall"
 initial = "1.2.3"
 action = "uninstall"
 requested = "1.2.3"
-moves = 5
+moves = ["retire"]
 path_edit = true

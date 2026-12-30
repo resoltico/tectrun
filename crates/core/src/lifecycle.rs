@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::grammar::MAX_PATH_EDITS;
+use crate::grammar::{MAX_PATH_EDITS, Version};
 
 /// Observed ownership under the product lock, after recovering any prior operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +17,72 @@ pub enum Installation {
     Tampered,
     NonRegularTarget,
     UnreadableExecutable,
+}
+
+/// Capabilities shared by saved launchers and the installed engine.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Capability {
+    #[default]
+    Install,
+    Update,
+    Uninstall,
+    Status,
+}
+
+impl Capability {
+    pub const ALL: [Self; 4] = [Self::Install, Self::Update, Self::Uninstall, Self::Status];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Update => "update",
+            Self::Uninstall => "uninstall",
+            Self::Status => "status",
+        }
+    }
+
+    #[must_use]
+    pub const fn selects_release(self) -> bool {
+        matches!(self, Self::Install | Self::Update)
+    }
+
+    #[must_use]
+    pub const fn changes_installation(self) -> bool {
+        !matches!(self, Self::Status)
+    }
+}
+
+/// The origin of the selection controls whether it can replace a newer install.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Selection {
+    Latest,
+    Exact,
+    Saved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Versions {
+    pub product: Version,
+    pub engine: Version,
+}
+
+impl Selection {
+    /// Compare both versions against an authoritative installation.
+    ///
+    /// # Errors
+    /// An implicit selection cannot decrease either installed version.
+    pub fn compare(self, candidate: Versions, installed: Versions) -> Result<Ordering, Refusal> {
+        let product = candidate.product.cmp(&installed.product);
+        let engine = candidate.engine.cmp(&installed.engine);
+        if product == Ordering::Less || engine == Ordering::Less {
+            if self == Self::Latest {
+                return Err(Refusal::ImplicitDowngrade);
+            }
+            return Ok(Ordering::Less);
+        }
+        Ok(product.then(engine))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +113,7 @@ pub enum Refusal {
     NonRegularTarget,
     UnreadableExecutable,
     TooManyPathEdits,
+    ImplicitDowngrade,
 }
 
 /// Choose an operation from already validated ownership and version facts.

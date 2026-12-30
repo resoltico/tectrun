@@ -37,11 +37,13 @@ The engine prefers the Linux archive matching the libc detected from `/bin/sh`. 
 
 Use 1–120 ASCII letters, digits, underscores, dots or hyphens for basenames. Begin with a letter, digit or underscore. Asset and root templates can contain `{version}`, which expands to the product tag without its leading `v`. The unexpanded template may be up to 160 bytes and the expanded basename must obey the same name rules.
 
-Reserve `install.sh`, `install.ps1`, `quick-install.sh`, `quick-install.ps1` and the asset prefix `tectrun-engine-` for the publisher. These reservations are case-insensitive.
+Reserve `release-plan.json`, `install.sh`, `install.ps1`, `quick-install.sh`, `quick-install.ps1` and the asset prefix `tectrun-engine-` for the publisher. These reservations are case-insensitive.
 
 Windows name rules apply to configured components on every OS. They refuse device names such as `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9` and `LPT1`–`LPT9`, including the superscript forms for 1, 2 and 3. Device stems stay reserved with an extension. Trailing dots and spaces are refused. [Component validation](crates/core/src/grammar.rs)
 
-Each configured executable and legal file must occur exactly once as a nonempty regular file. In a flat archive use its basename, such as `test-tile`. In a rooted archive use `archive_root/basename`. Use `/` as a separator and omit a leading `./`. The installer rejects absolute paths, parent traversal, links, special files, duplicate names and case collisions under case-insensitive filesystem rules. Windows ZIP files use stored or deflate compression. [Member rules](crates/core/src/archive.rs) · [Archive reader](crates/os/src/archive.rs) · [Version probe and publisher rehearsal](RELEASE.md#product-integration-contract)
+Each configured executable and legal file must occur exactly once as a nonempty regular file. In a flat archive use its basename, such as `test-tile`. In a rooted archive use `archive_root/basename`. Use `/` as a separator and omit a leading `./`. The installer rejects absolute paths, parent traversal, links, special files, duplicate names and portable case and Unicode normalization collisions. Windows ZIP files use stored or deflate compression. [Member rules](crates/core/src/archive.rs) · [Archive reader](crates/os/src/archive.rs) · [Version probe and publisher rehearsal](RELEASE.md#product-integration-contract)
+
+The publisher validates the same archive structure as the installer before writing a bundle. Use standard short TAR headers inside a single gzip member, or ordinary single-disk ZIP32 with stored or deflate compression. The reader limits an archive to 4,096 entries, a TAR stream to 512 MiB decoded, and selected members to 128 MiB total. ZIP central-directory metadata is capped at 2 MiB. Release plans cap an archive at 256 MiB compressed and an engine at 16 MiB. [Archive reader](crates/os/src/archive.rs) · [Plan limits](crates/core/src/profile.rs)
 
 ## Languages
 

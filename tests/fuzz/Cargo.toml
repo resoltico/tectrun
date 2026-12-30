@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Ervins Strauhmanis
+
+[package]
+name = "tectrun-parser-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+tectrun-core = { path = "../../crates/core" }
+tectrun-os = { path = "../../crates/os" }
+tectrun-plan = { path = "../../crates/plan" }
+tectrun-record = { path = "../../crates/record" }
+tempfile = "=3.27.0"
+
+[[bin]]
+name = "parsers"
+path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false

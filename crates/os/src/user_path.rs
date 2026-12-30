@@ -42,10 +42,14 @@ fn status(code: WIN32_ERROR) -> io::Result<()> {
 ///
 /// Refuses unreadable PATH values and values outside the supported string kinds.
 pub fn read_user_path() -> io::Result<Option<WindowsValue>> {
-    read_value(HKEY_CURRENT_USER, &wide("Environment"))
+    read_value(HKEY_CURRENT_USER, &wide("Environment"), None)
 }
 
-fn read_value(root: HKEY, subkey: &[u16]) -> io::Result<Option<WindowsValue>> {
+pub(crate) fn read_user_path_bounded(limit: u64) -> io::Result<Option<WindowsValue>> {
+    read_value(HKEY_CURRENT_USER, &wide("Environment"), Some(limit))
+}
+
+fn read_value(root: HKEY, subkey: &[u16], limit: Option<u64>) -> io::Result<Option<WindowsValue>> {
     let value = wide("Path");
     let flags = RRF_NOEXPAND | RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
     for _ in 0..3 {
@@ -66,6 +70,9 @@ fn read_value(root: HKEY, subkey: &[u16]) -> io::Result<Option<WindowsValue>> {
             return Ok(None);
         }
         status(result)?;
+        if limit.is_some_and(|limit| u64::from(bytes) > limit) {
+            return Err(io::Error::other("User PATH exceeds the observation limit."));
+        }
         // RegGetValueW can add one terminator to a string stored without one.
         let units = (bytes as usize).div_ceil(2) + 1;
         let mut data = Vec::new();
@@ -288,7 +295,7 @@ mod tests {
         getrandom::fill(&mut token).map_err(|error| io::Error::other(error.to_string()))?;
         let name = format!("Software\\Tectrun-test-{:032x}", u128::from_le_bytes(token));
         let fixture = Fixture(wide(&name));
-        assert_eq!(read_value(HKEY_CURRENT_USER, &fixture.0)?, None);
+        assert_eq!(read_value(HKEY_CURRENT_USER, &fixture.0, None)?, None);
         for kind in [WindowsKind::Expandable, WindowsKind::String] {
             let value = WindowsValue {
                 units: r"%SystemRoot%;C:\Mixed;C:\Mixed;;"
@@ -298,10 +305,13 @@ mod tests {
                 kind,
             };
             write_value(&fixture.0, Some(&value))?;
-            assert_eq!(read_value(HKEY_CURRENT_USER, &fixture.0)?, Some(value));
+            assert_eq!(
+                read_value(HKEY_CURRENT_USER, &fixture.0, None)?,
+                Some(value)
+            );
         }
         write_value(&fixture.0, None)?;
-        assert_eq!(read_value(HKEY_CURRENT_USER, &fixture.0)?, None);
+        assert_eq!(read_value(HKEY_CURRENT_USER, &fixture.0, None)?, None);
         Ok(())
     }
 

@@ -18,8 +18,10 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 lazy import pty
 
+from tests.model.faults import fault_engine
 from tests.product_observation import observe_product_paths, seed_product_roots
 from tests.tectrun_fixture import (
     prepare,
@@ -79,10 +81,20 @@ class Portable(_Checks):
             (root / "empty-path").mkdir()
             require(release.run(install, home, "--no-modify-path", env=env))
             self.active(release, install)
+            data_file = home / "application-data"
+            data_file.write_bytes(b"fixture application state")
             release.archive.unlink()
             env.pop(f"{release.prefix}_DOWNLOAD_BASE")
+            before = observe_product_paths(install, home)
+            status = release.run(install, home, "status", installed=True, env=env)
+            require(status)
+            self.assertIn(b"v1.2.3", status.stdout)
+            self.assertIn(b"is verified", status.stdout)
+            self.assertIn(b"managed PATH edits", status.stdout)
+            self.assertEqual(observe_product_paths(install, home), before)
             require(release.run(install, home, "uninstall", installed=True, env=env))
             self.uninstalled(release, install)
+            self.assertEqual(data_file.read_bytes(), b"fixture application state")
 
     def test_a_saved_launcher_cleans_stages_after_terminal_failures(self) -> None:
         with workspace() as root:
@@ -191,10 +203,18 @@ class Portable(_Checks):
                     executable.chmod(0o755)
                     for name, contents in files.items():
                         (record / name).write_bytes(contents)
-                    before = observe_product_paths(executable, record, home)
-                    for arguments in (("--no-modify-path", "--replace-unmanaged"), ("--uninstall",)):
-                        self.refusal(release.run(install, home, *arguments), message)
-                        self.assertEqual(observe_product_paths(executable, record, home), before)
+                    arguments = (("--no-modify-path", "--replace-unmanaged"), ("--uninstall",))
+                    before = observe_product_paths(install, home)
+                    for request in arguments:
+                        self.refusal(
+                            release.run(install, home, *request), b"The installation lock is missing"
+                        )
+                        self.assertEqual(observe_product_paths(install, home), before)
+                    (install / f".{release.command}-install.lock").touch()
+                    before = observe_product_paths(install, home)
+                    for request in arguments:
+                        self.refusal(release.run(install, home, *request), message)
+                        self.assertEqual(observe_product_paths(install, home), before)
 
     def test_f_unowned_record_inventory_and_engine_tampering_are_refused(self) -> None:
         with workspace() as root:
@@ -224,7 +244,9 @@ class Portable(_Checks):
             before = observe_product_paths(install)
 
             tampered = prepare(root / "tampered", "1.2.4")
-            tampered.archive.write_bytes(b"<html>not an archive</html>")
+            archive = bytearray(tampered.archive.read_bytes())
+            archive[0] ^= 1
+            tampered.archive.write_bytes(archive)
             self.refusal(tampered.run(install, home, "--no-modify-path"), b"The SHA-256 digest differs")
             self.assertEqual(observe_product_paths(install), before)
 
@@ -368,6 +390,8 @@ class Portable(_Checks):
                     self.assertEqual(before, [install / f".{release.command}-install.lock"])
                     losing = release.run(install, home, "--uninstall", "--no-modify-path")
                     self.refusal(losing, b"holds the installation lock")
+                    other_writer = release.run(install, home, "--no-modify-path")
+                    self.refusal(other_writer, b"holds the installation lock")
                     self.assertEqual(list(install.iterdir()), before)
                 finally:
                     gate.touch()
@@ -407,7 +431,11 @@ class Portable(_Checks):
                     self.refusal(losing, b"holds the installation lock")
                     for action in ((), ("update",)):
                         help_result = installed.run(install, home, *action, "--help", installed=True)
-                        self.refusal(help_result, b"holds the installation lock")
+                        require(help_result)
+                        self.assertIn(b"Tectrun", help_result.stdout)
+                    self.refusal(
+                        installed.run(install, home, "status", installed=True), b"holds the installation lock"
+                    )
                     self.active(installed, install)
                     gate.touch()
                     # The probe has been released. Allow the Windows fixture
@@ -482,8 +510,13 @@ class Portable(_Checks):
             require(result)
             rendered = result.stdout.decode("utf-8")
             self.assertIn("現在のユーザー用に", rendered)
-            self.assertIn("使い方: install [--install-dir DIR] [--version vX.Y.Z]", rendered)
-            self.assertIn("update [--version vX.Y.Z]", rendered)
+            self.assertIn("保存したインストーラーの使い方", rendered)
+            self.assertIn("インストール済みエンジンの使い方", rendered)
+            self.assertIn("<saved-installer> [--install-dir DIR] [--version vX.Y.Z]", rendered)
+            self.assertIn("<installed-engine> uninstall", rendered)
+            self.assertIn("<installed-engine> update [--install-dir DIR] [--version vX.Y.Z]", rendered)
+            self.assertIn("*_DOWNLOAD_BASE", rendered)
+            self.assertIn("cleanup pending", rendered)
             self.assertIn("機械翻訳", result.stderr.decode("utf-8"))
             self.assertNotIn("機械翻訳", rendered)
             self.assertFalse(install.exists())
@@ -513,27 +546,35 @@ class Portable(_Checks):
             self.assertEqual(observe_product_paths(install), before)
 
             # An interrupted preparation can leave an empty stage beside the
-            # intact record. Help should report pending recovery and leave it alone.
+            # intact record. Status and help must leave it alone.
             stage = install / f".{release.command}-transaction"
             stage.mkdir()
             before = observe_product_paths(install)
             for action in ((), ("update",)):
                 pending = release.run(install, home, *action, *help_args, installed=True)
-                self.refusal(pending, b"needs recovery")
+                require(pending)
+                self.assertIn(b"Tectrun", pending.stdout)
                 self.assertEqual(observe_product_paths(install), before)
+            pending = release.run(install, home, "status", installed=True)
+            require(pending)
+            self.assertIn(b"needs recovery", pending.stdout)
+            self.assertEqual(observe_product_paths(install), before)
             stage.rmdir()
 
             (install / release.exe).write_bytes(b"modified installed executable")
             before = observe_product_paths(install)
             refused = release.run(install, home, *help_args, installed=True)
-            require(refused, 1)
-            self.assertEqual(refused.stdout, b"")
+            require(refused)
+            self.assertIn(b"Tectrun", refused.stdout)
             self.assertEqual(observe_product_paths(install), before)
 
             (install / f".{release.command}-install.lock").unlink()
             before = observe_product_paths(install)
             missing = release.run(install, home, *help_args, installed=True)
-            self.refusal(missing, b"The installation lock is missing")
+            require(missing)
+            self.assertIn(b"Tectrun", missing.stdout)
+            status = release.run(install, home, "status", installed=True)
+            self.refusal(status, b"The installation lock is missing")
             self.assertEqual(observe_product_paths(install), before)
 
     def test_n_admission_refuses_without_mutating_the_active_release(self) -> None:
@@ -604,11 +645,15 @@ printf '%s\\n' "$url" >> "$TECTRUN_TEST_REQUEST_LOG"
 if [ "${url##*/}" = "${TECTRUN_TEST_STALLED_ASSET:-}" ]; then
     if [ "${TECTRUN_TEST_CLOSE_CURL_STDOUT:-}" = 1 ]; then
         exec 1>&-
-    else
+    elif [ -z "${TECTRUN_TEST_RELEASE_TRANSFER:-}" ]; then
         printf 'partial'
     fi
     printf '%s\\n' "$$" > "$TECTRUN_TEST_TRANSFER_MARKER"
-    exec sleep 120
+    if [ -n "${TECTRUN_TEST_RELEASE_TRANSFER:-}" ]; then
+        while [ ! -f "$TECTRUN_TEST_RELEASE_TRANSFER" ]; do sleep 0.02; done
+    else
+        exec sleep 120
+    fi
 fi
 base=https://github.com/example/$TECTRUN_TEST_PRODUCT/releases
 case "$url" in
@@ -639,6 +684,7 @@ def _remote_environment(root: Path, release: Release, home: Path) -> dict[str, s
     return release.environment(
         home,
         PATH=f"{transport}{os.pathsep}{system_path}",
+        TECTRUN_TEST_CURL=str(transport / "curl"),
         TMPDIR=str(temporary),
         TECTRUN_TEST_PRODUCT=release.command,
         TECTRUN_TEST_BUNDLE=str(release.bundle),
@@ -648,6 +694,47 @@ def _remote_environment(root: Path, release: Release, home: Path) -> dict[str, s
 
 
 class Unix(_Checks):
+    def test_a_emitted_installed_actions_run_from_a_custom_directory(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin with ' and $spaces"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            latest = prepare(root / "latest", "1.2.4", fault_engine=fault_engine())
+            installed = old.run(install, home, "--no-modify-path")
+            require(installed)
+            update, uninstall = [
+                line for line in installed.stdout.decode().splitlines() if line.startswith("'")
+            ]
+            self.assertEqual(shlex.split(update), [str(old.installed_engine(install)), "update"])
+            self.assertEqual(shlex.split(uninstall), [str(old.installed_engine(install)), "uninstall"])
+            self.active(old, install)
+
+            env = _remote_environment(root, latest, home)
+            help_result = run_argv(["/bin/sh", "-c", update + " --help"], env=env)
+            require(help_result)
+            update_usage = next(
+                line
+                for line in help_result.stdout.splitlines()
+                if line.startswith(b"<installed-engine> update ")
+            )
+            self.assertIn(b"--version", update_usage)
+            self.assertNotIn(b"--replace-unmanaged", update_usage)
+            saved_usage = next(
+                line for line in help_result.stdout.splitlines() if line.startswith(b"<saved-installer> [")
+            )
+            self.assertIn(b"--replace-unmanaged", saved_usage)
+            before = observe_product_paths(install)
+            refused = run_argv(["/bin/sh", "-c", update + " --replace-unmanaged"], env=env)
+            self.refusal(refused, b"--replace-unmanaged", 2)
+            self.assertFalse((root / "requests").exists())
+            self.assertEqual(observe_product_paths(install), before)
+
+            require(run_argv(["/bin/sh", "-c", update], env=env))
+            self.active(latest, install)
+            trace = (root / "requests").read_bytes()
+            require(run_argv(["/bin/sh", "-c", uninstall], env=env))
+            self.uninstalled(latest, install)
+            self.assertEqual((root / "requests").read_bytes(), trace)
+
     def test_a_unset_home_refuses_default_destination_and_allows_explicit_offline_use(self) -> None:
         with workspace() as root:
             release = prepare(root / "release")
@@ -667,6 +754,35 @@ class Unix(_Checks):
             require(release.run(install, home, "uninstall", installed=True, env=env))
             self.uninstalled(release, install)
             self.assertEqual(observe_product_paths(home), original)
+
+    def test_d_status_observes_recorded_path_without_changes(self) -> None:
+        with workspace() as root:
+            home, install = root / "home with spaces", root / "bin"
+            release = prepare(root / "release")
+            env = release.environment(home)
+            env["HTTPS_PROXY"] = "http://127.0.0.1:1"
+            require(release.run(install, home, env=env))
+            del env[f"{release.prefix}_DOWNLOAD_BASE"]
+            release.archive.unlink()
+            profile = home / ".profile"
+            self.assertIn(b"# Tectrun:", profile.read_bytes())
+
+            def check_state(expected: bytes) -> None:
+                before = observe_product_paths(install, home)
+                result = release.run(install, home, "status", installed=True, env=env)
+                require(result)
+                lines = [line for line in result.stdout.splitlines() if expected in line]
+                self.assertEqual(len(lines), 1, result.stdout)
+                self.assertIn(os.fsencode(profile), lines[0])
+                self.assertEqual(observe_product_paths(install, home), before)
+
+            check_state(b"Configured PATH entry is present in")
+            profile.write_bytes(b"# manually edited startup file\n")
+            check_state(b"Configured PATH entry was edited in")
+            profile.unlink()
+            check_state(b"Configured PATH entry is missing from")
+            profile.mkdir()
+            check_state(b"Could not verify the configured PATH entry in")
 
     def test_d_startup_edit_preserves_non_utf8_user_bytes_and_exact_line(self) -> None:
         with workspace() as root:
@@ -815,6 +931,33 @@ class Unix(_Checks):
             require(old.run(install, home, "uninstall", installed=True))
             self.uninstalled(old, install)
 
+    def test_k_prior_commit_cleanup_does_not_commit_the_current_request(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            candidate = prepare(root / "candidate", "1.2.4")
+            env = old.environment(home, TECTRUN_FAULT="11:after")
+            stopped = old.run(install, home, "--no-modify-path", env=env)
+            self.assertEqual(stopped.returncode, -signal.SIGABRT, stopped.stderr)
+            stage = install / f".{old.command}-transaction"
+            foreign = stage / "outside-cleanup-ownership"
+            foreign.write_bytes(b"untouched")
+            before = observe_product_paths(install, home)
+            status = old.run(install, home, "status", installed=True)
+            require(status)
+            self.assertIn(b"needs recovery", status.stdout)
+            self.assertEqual(observe_product_paths(install, home), before)
+
+            candidate.archive.unlink()
+            requested = candidate.run(install, home, "--no-modify-path")
+            self.refusal(requested, b"Cleanup of an earlier committed operation failed")
+            self.assertEqual((install / old.exe).read_bytes(), old.payload)
+            self.assertEqual(foreign.read_bytes(), b"untouched")
+            before = observe_product_paths(install, home)
+            require(status := old.run(install, home, "status", installed=True))
+            self.assertIn(b"Cleanup is pending", status.stdout)
+            self.assertEqual(observe_product_paths(install, home), before)
+
     def test_k_closed_stdout_does_not_restore_the_previous_release(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"
@@ -840,7 +983,7 @@ class Unix(_Checks):
                     child.stdout.close()
                     gate.touch()
                     _, stderr = child.communicate(timeout=timeout(25))
-                    self.assertEqual(child.returncode, 1, stderr)
+                    self.assertEqual(child.returncode, 0, stderr)
                     self.assertIn(b"Broken pipe", stderr)
                 finally:
                     if child.poll() is None:
@@ -894,8 +1037,8 @@ class Unix(_Checks):
     def test_l_latest_update_hands_off_to_verified_engine(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"
-            old = prepare(root / "old")
-            latest = prepare(root / "latest", "1.2.4")
+            old = prepare(root / "old", fault_engine=fault_engine())
+            latest = prepare(root / "latest", "1.2.4", fault_engine=fault_engine())
             require(old.run(install, home, "--no-modify-path"))
             env = _remote_environment(root, latest, home)
             result = old.run(install, home, "update", "--no-modify-path", installed=True, env=env)
@@ -906,11 +1049,202 @@ class Unix(_Checks):
                 (root / "requests").read_text(encoding="ascii").splitlines(),
                 [
                     f"{base}/latest",
-                    f"{base}/download/v1.2.4/install.sh",
+                    f"{base}/download/v1.2.4/release-plan.json",
                     f"{base}/download/v1.2.4/{latest.engine.name}",
                 ],
             )
             self.assertEqual(list((root / "temp").iterdir()), [])
+
+    def test_l_missing_product_platform_stops_status_and_update_before_engine_acquisition(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            latest = prepare(root / "latest", "1.2.4", fault_engine=fault_engine())
+            require(old.run(install, home, "--no-modify-path"))
+            editable = latest.bundle / "release-plan.json"
+            plan = json.loads(editable.read_bytes())
+            [target] = plan["targets"]
+            # Keep the canonical plan valid while advertising the other architecture.
+            target["arch"] = "aarch64" if target["arch"] == "x86_64" else "x86_64"
+            editable.write_text(
+                json.dumps(plan, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii"
+            )
+            env = _remote_environment(root, latest, home)
+            before = observe_product_paths(install, home)
+            base = f"https://github.com/example/{latest.command}/releases"
+            expected = [f"{base}/latest", f"{base}/download/v1.2.4/release-plan.json"]
+            requests = root / "requests"
+
+            status = old.run(install, home, "status", "--online", installed=True, env=env)
+            require(status, 1)
+            self.assertIn(b"is verified", status.stdout)
+            self.assertIn(b"GitHub Latest reported product", status.stdout)
+            self.assertNotIn(b"eligible for the observed installation", status.stdout)
+            self.assertIn(b"No release target for", status.stderr)
+            self.assertEqual(requests.read_text(encoding="ascii").splitlines(), expected)
+            self.assertEqual(observe_product_paths(install, home), before)
+
+            requests.unlink()
+            update = old.run(install, home, "update", "--no-modify-path", installed=True, env=env)
+            self.refusal(update, b"No release target for")
+            self.assertEqual(requests.read_text(encoding="ascii").splitlines(), expected)
+            self.assertEqual(observe_product_paths(install, home), before)
+            self.assertEqual(list((root / "temp").iterdir()), [])
+
+            # The saved route still recovers existing work under the lock
+            # before applying the candidate's compatibility rules.
+            interrupted = latest.run(
+                install, home, "--no-modify-path", env=latest.environment(home, TECTRUN_FAULT="2:before")
+            )
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertTrue((old.record(install) / "journal").is_file())
+            self.assertFalse((install / old.exe).exists())
+            saved = run_argv(
+                [latest.engine, "--plan-file", editable, "--install-dir", install, "--no-modify-path"],
+                env=latest.environment(home),
+            )
+            self.refusal(saved, b"No release target for")
+            self.active(old, install)
+            self.assertEqual(observe_product_paths(install, home), before)
+
+    def test_l_latest_rechecks_the_current_record_after_handoff(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            latest = prepare(root / "latest", "1.2.4", fault_engine=fault_engine())
+            competing = prepare(root / "competing", "1.2.5")
+            require(old.run(install, home, "--no-modify-path"))
+            marker, gate = root / "plan-ready", root / "plan-release"
+            remote = _remote_environment(root, latest, home)
+            env = remote | {
+                "TECTRUN_TEST_TRANSFER_MARKER": str(marker),
+                "TECTRUN_TEST_STALLED_ASSET": "release-plan.json",
+                "TECTRUN_TEST_RELEASE_TRANSFER": str(gate),
+            }
+            with subprocess.Popen(
+                old.invocation(install, "update", "--no-modify-path", installed=True),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as parent:
+                try:
+                    wait_marker(marker, parent)
+                    require(competing.run(install, home, "--no-modify-path"))
+                    before = observe_product_paths(install)
+                    gate.touch()
+                    stdout, stderr = parent.communicate(timeout=timeout(20))
+                    self.refusal(
+                        subprocess.CompletedProcess(parent.args, parent.returncode, stdout, stderr),
+                        b"GitHub Latest would downgrade",
+                    )
+                finally:
+                    gate.touch()
+                    if parent.poll() is None:
+                        parent.kill()
+                        parent.communicate(timeout=timeout(5))
+            self.assertNotIn(b"Inspect installation status", stderr)
+            self.assertFalse(list(root.glob("tectrun-*")))
+            self.active(competing, install)
+            self.assertEqual(observe_product_paths(install), before)
+            base = f"https://github.com/example/{latest.command}/releases"
+            requests = root / "requests"
+            comparison = [f"{base}/latest", f"{base}/download/v1.2.4/release-plan.json"]
+            self.assertEqual(
+                requests.read_text(encoding="ascii").splitlines(),
+                [*comparison, f"{base}/download/v1.2.4/{latest.engine.name}"],
+            )
+
+            # The same release is refused before fetching an engine when
+            # Quick Install can already observe the default destination.
+            requests.unlink()
+            result = run_argv(
+                [latest.engine, "--plan-file", latest.plan_file, "--quick", "--no-modify-path"],
+                env=remote | {"XDG_BIN_HOME": str(install)},
+            )
+            self.refusal(result, b"GitHub Latest would downgrade")
+            self.assertEqual(requests.read_text(encoding="ascii").splitlines(), comparison)
+            self.assertEqual(observe_product_paths(install), before)
+
+    def test_l_definitive_child_failures_clean_the_handoff(self) -> None:
+        for missing_archive in (False, True):
+            with self.subTest(missing_archive=missing_archive), workspace() as root:
+                home, install = root / "home", root / "bin"
+                old = prepare(root / "old", fault_engine=fault_engine())
+                candidate = prepare(
+                    root / "candidate", "1.2.4", probe_mode="wrong", fault_engine=fault_engine()
+                )
+                require(old.run(install, home, "--no-modify-path"))
+                before = observe_product_paths(install, home)
+                env = _remote_environment(root, candidate, home)
+                if missing_archive:
+                    candidate.archive.unlink()
+                result = old.run(install, home, "update", "--no-modify-path", installed=True, env=env)
+                expected = b"NotFound" if missing_archive else b"Expected the downloaded program to report"
+                self.refusal(result, expected)
+                self.assertNotIn(b"Inspect installation status", result.stderr)
+                self.assertEqual(observe_product_paths(install, home), before)
+                self.assertFalse(list(root.glob("tectrun-*")))
+                self.assertFalse(list((root / "temp").iterdir()))
+
+    def test_l_child_process_loss_retains_evidence_without_a_retry(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            candidate = prepare(root / "candidate", "1.2.4", fault_engine=fault_engine())
+            require(old.run(install, home, "--no-modify-path"))
+            env = _remote_environment(root, candidate, home)
+            crash = old.run(
+                install,
+                home,
+                "update",
+                "--no-modify-path",
+                installed=True,
+                env=env | {"TECTRUN_FAULT": "2:before"},
+            )
+            self.refusal(crash, b"Inspect installation status")
+            self.assertNotIn(b"--plan-file", crash.stderr)
+            (handoff,) = root.glob("tectrun-*")
+            self.assertEqual((handoff / candidate.engine.name).read_bytes(), candidate.engine.read_bytes())
+            self.assertTrue((old.record(install) / "journal").is_file())
+            require(candidate.run(install, home, "--no-modify-path"))
+            self.active(candidate, install)
+
+    def test_l_committed_child_keeps_success_after_closed_stdout(self) -> None:
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", fault_engine=fault_engine())
+            candidate = prepare(
+                root / "candidate", "1.2.4", probe_mode="blocked", fault_engine=fault_engine()
+            )
+            require(old.run(install, home, "--no-modify-path"))
+            marker, gate = root / "probe-ready", root / "probe-release"
+            env = _remote_environment(root, candidate, home) | {
+                "TECTRUN_TEST_PROBE_MARKER": str(marker),
+                "TECTRUN_TEST_PROBE_RELEASE": str(gate),
+            }
+            with subprocess.Popen(
+                old.invocation(install, "update", "--no-modify-path", installed=True),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as parent:
+                try:
+                    wait_marker(marker, parent)
+                    if parent.stdout is None:
+                        self.fail("Engine stdout pipe was not created.")
+                    parent.stdout.close()
+                    gate.touch()
+                    _, stderr = parent.communicate(timeout=timeout(25))
+                    self.assertEqual(parent.returncode, 0, stderr)
+                    self.assertIn(b"Broken pipe", stderr)
+                    self.assertNotIn(b"Inspect installation status", stderr)
+                finally:
+                    gate.touch()
+                    if parent.poll() is None:
+                        parent.kill()
+                        parent.communicate(timeout=timeout(5))
+            self.active(candidate, install)
+            self.assertFalse(list(root.glob("tectrun-*")))
 
     def test_l_parent_sigterm_cancels_quick_install(self) -> None:
         self._assert_handoff_cancels(installed=False)
@@ -919,11 +1253,11 @@ class Unix(_Checks):
         self._assert_handoff_cancels(installed=True)
 
     def test_l_parent_sigterm_stops_latest_bootstrap_engine_and_archive_transfers(self) -> None:
-        for transfer in ("latest", "install.sh", "engine", "archive", "after stdout closes"):
+        for transfer in ("latest", "release-plan.json", "engine", "archive", "after stdout closes"):
             with self.subTest(transfer=transfer), workspace() as root:
                 home, install = root / "home", root / "bin"
-                old = prepare(root / "old")
-                newer = prepare(root / "new", "1.2.4")
+                old = prepare(root / "old", fault_engine=fault_engine())
+                newer = prepare(root / "new", "1.2.4", fault_engine=fault_engine())
                 require(old.run(install, home, "--no-modify-path"))
                 before = observe_product_paths(install)
                 marker = root / "transfer-ready"
@@ -938,7 +1272,7 @@ class Unix(_Checks):
                 if transfer == "archive":
                     env.pop(f"{newer.prefix}_DOWNLOAD_BASE")
                     args = newer.invocation(install, "--no-modify-path")
-                elif transfer == "install.sh":
+                elif transfer == "release-plan.json":
                     args = newer.invocation(install, "--quick", "--no-modify-path")
                 else:
                     args = old.invocation(install, "update", "--no-modify-path", installed=True)
@@ -973,8 +1307,8 @@ class Unix(_Checks):
     def test_l_parent_sigterm_during_committed_update_with_full_stdout(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"
-            old = prepare(root / "old")
-            newer = prepare(root / "new", "1.2.4", probe_mode="blocked")
+            old = prepare(root / "old", fault_engine=fault_engine())
+            newer = prepare(root / "new", "1.2.4", probe_mode="blocked", fault_engine=fault_engine())
             require(old.run(install, home, "--no-modify-path"))
             marker, gate = root / "probe-ready", root / "probe-release"
             env = _remote_environment(root, newer, home) | {
@@ -1012,6 +1346,7 @@ class Unix(_Checks):
                         else:
                             self.fail("Update did not commit while stdout was full.")
                         self.assertIsNone(parent.poll())
+                        require(newer.run(install, home, "status", installed=True))
                         parent.send_signal(signal.SIGTERM)
                         stdout, stderr = parent.communicate(timeout=timeout(10))
                     finally:
@@ -1026,8 +1361,8 @@ class Unix(_Checks):
     def _assert_handoff_cancels(self, *, installed: bool) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin"
-            old = prepare(root / "old")
-            newer = prepare(root / "new", "1.2.4", probe_mode="blocked")
+            old = prepare(root / "old", fault_engine=fault_engine())
+            newer = prepare(root / "new", "1.2.4", probe_mode="blocked", fault_engine=fault_engine())
             require(old.run(install, home, "--no-modify-path"))
             before = observe_product_paths(install)
             marker, gate = root / "probe-ready", root / "probe-release"
@@ -1076,7 +1411,7 @@ class Unix(_Checks):
             self.assertEqual(engine.name, newer.engine.name)
             self.assertEqual(engine.parent, plan.parent)
             self.assertEqual(engine.read_bytes(), newer.engine.read_bytes())
-            self.assertEqual(plan.read_bytes(), newer.plan_file.read_bytes())
+            self.assertEqual(plan.read_bytes(), (newer.bundle / "release-plan.json").read_bytes())
             self.assertEqual(
                 retry[1:],
                 [
@@ -1084,6 +1419,7 @@ class Unix(_Checks):
                     str(plan),
                     "--version",
                     "v1.2.4",
+                    "--handoff=2:latest",
                     *(["update"] if installed else []),
                     "--install-dir",
                     str(install),
@@ -1096,10 +1432,10 @@ class Unix(_Checks):
             require(run_argv(retry, env=blocked_env))
             self.active(newer, install)
 
-    def test_l_unconfirmed_quick_install_retains_verified_retry(self) -> None:
+    def test_l_quick_install_offers_a_confirmed_replacement(self) -> None:
         with workspace() as root:
             home, install = root / "home", root / "bin ' space"
-            release = prepare(root / "release")
+            release = prepare(root / "release", fault_engine=fault_engine())
             env = _remote_environment(root, release, home)
             (release.bundle / release.asset).write_bytes(release.archive.read_bytes())
             env[f"{release.prefix}_DOWNLOAD_BASE"] = str(release.bundle)
@@ -1124,7 +1460,7 @@ class Unix(_Checks):
             retry_engine = stages[0] / release.engine.name
             retry_plan = stages[0] / "release.plan"
             self.assertEqual(retry_engine.read_bytes(), release.engine.read_bytes())
-            self.assertEqual(retry_plan.read_bytes(), release.plan_file.read_bytes())
+            self.assertEqual(retry_plan.read_bytes(), (release.bundle / "release-plan.json").read_bytes())
             lines = failed.stderr.decode("utf-8").splitlines()
             commands = [
                 line
@@ -1132,28 +1468,17 @@ class Unix(_Checks):
                 if line.startswith("'") and str(retry_engine) in line and "--plan-file" in line
             ]
             retry = [shlex.split(line) for line in commands if "--replace-unmanaged" not in line]
-            self.assertEqual(
-                retry,
-                [
-                    [
-                        str(retry_engine),
-                        "--plan-file",
-                        str(retry_plan),
-                        "--version",
-                        "v1.2.3",
-                        "--install-dir",
-                        str(install),
-                        "--no-modify-path",
-                    ]
-                ],
-            )
-            unmanaged.unlink()
-            require(run_argv(retry[0], env=env))
+            self.assertEqual(retry, [])
+            self.assertNotIn(b"Inspect installation status", failed.stderr)
+            # The replacement command requires the user's explicit consent.
+            (replacement,) = [shlex.split(line) for line in commands if "--replace-unmanaged" in line]
+            self.assertIn("--handoff=2:latest", replacement)
+            require(run_argv(replacement, env=env))
             self.active(release, install)
 
 
 class Linux(_Checks):
-    def test_g_libc_selection_precedes_archive_acquisition(self) -> None:
+    def _libc(self) -> tuple[Literal["gnu", "musl"], Literal["gnu", "musl"]]:
         if sys.platform != "linux":
             self.fail("Libc selection qualification requires a Linux host.")
         # The stock-userland lanes run CPython linked with their native libc.
@@ -1164,8 +1489,10 @@ class Linux(_Checks):
             if error.errno != errno.EINVAL:
                 raise
             glibc = None
-        expected = "gnu" if glibc is not None else "musl"
-        other = "musl" if glibc is not None else "gnu"
+        return ("gnu", "musl") if glibc is not None else ("musl", "gnu")
+
+    def test_g_libc_selection_precedes_archive_acquisition(self) -> None:
+        expected, other = self._libc()
         with workspace() as root:
             home = root / "home"
             matching = prepare(root / "matching", libc=expected)
@@ -1178,6 +1505,53 @@ class Linux(_Checks):
                 b"No release target for",
             )
             self.assertFalse((root / "unused").exists())
+
+    def test_l_online_libc_admission_refuses_mismatch_and_accepts_static_fallback(self) -> None:
+        expected, other = self._libc()
+        with workspace() as root:
+            home, install = root / "home", root / "bin"
+            old = prepare(root / "old", libc=expected, fault_engine=fault_engine())
+            mismatch = prepare(root / "mismatch", "1.2.4", libc=other, fault_engine=fault_engine())
+            fallback = prepare(root / "fallback", "1.2.4", libc="static", fault_engine=fault_engine())
+            require(old.run(install, home, "--no-modify-path"))
+            before = observe_product_paths(install, home)
+            env = _remote_environment(root, mismatch, home)
+            base = f"https://github.com/example/{old.command}/releases"
+            metadata = [f"{base}/latest", f"{base}/download/v1.2.4/release-plan.json"]
+            requests = root / "requests"
+            refused = old.run(install, home, "update", "--no-modify-path", installed=True, env=env)
+            self.refusal(refused, b"No release target for")
+            self.assertEqual(requests.read_text(encoding="ascii").splitlines(), metadata)
+            self.assertEqual(observe_product_paths(install, home), before)
+
+            # Advertise both an unavailable dynamic payload and the compatible
+            # static package. Acquire the engine only once that fallback exists.
+            fallback_plan = fallback.bundle / "release-plan.json"
+            plan = json.loads(fallback_plan.read_bytes())
+            [wrong] = json.loads((mismatch.bundle / "release-plan.json").read_bytes())["targets"]
+            wrong["asset"] = "unused-incompatible-libc.tar.gz"
+            plan["targets"].insert(0, wrong)
+            fallback_plan.write_text(
+                json.dumps(plan, sort_keys=True, separators=(",", ":")) + "\n", encoding="ascii"
+            )
+            env["TECTRUN_TEST_BUNDLE"] = str(fallback.bundle)
+            env[f"{fallback.prefix}_DOWNLOAD_BASE"] = str(fallback.archives)
+            requests.unlink()
+            status = old.run(install, home, "status", "--online", installed=True, env=env)
+            require(status)
+            self.assertIn(b"GitHub Latest is eligible for the observed installation", status.stdout)
+            self.assertEqual(requests.read_text(encoding="ascii").splitlines(), metadata)
+            self.assertEqual(observe_product_paths(install, home), before)
+
+            requests.unlink()
+            require(old.run(install, home, "update", "--no-modify-path", installed=True, env=env))
+            self.active(fallback, install)
+            installed_record = json.loads((fallback.record(install) / "record.json").read_bytes())
+            self.assertEqual(installed_record["target"]["libc"], "static")
+            self.assertEqual(
+                requests.read_text(encoding="ascii").splitlines(),
+                [*metadata, f"{base}/download/v1.2.4/{fallback.engine.name}"],
+            )
 
     def test_i_non_utf8_install_directory_stays_byte_exact(self) -> None:
         with workspace() as root:

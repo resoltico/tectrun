@@ -17,20 +17,28 @@ from tests import tectrun_fixture as fixture
 from . import driver
 
 
-def _root_mirror_fixture(work: Path, engine: Path, environment: dict[str, str]) -> None:
+def _root_mirror_fixture(script: Path, engine: Path, environment: dict[str, str]) -> None:
     # Observe the actual absolute source without populating the real root.
-    copy = shutil.which("cp", path=environment.get("PATH"))
-    if copy is None:
-        message = "Root mirror qualification needs cp for the fixture engine."
+    head = shutil.which("head", path=environment.get("PATH"))
+    if head is None:
+        message = "Root mirror qualification needs head for the fixture engine."
         raise FileNotFoundError(message)
-    tools = work / "root mirror tools"
+    # Check the regular-file precondition against the witness file, leaving the
+    # actual root path computation observable by the bounded-copy fixture.
+    source = script.read_text(encoding="ascii")
+    observed = source.replace('[ -f "$source" ]', '[ -f "$TECTRUN_ROOT_MIRROR_ENGINE" ]', 1)
+    if observed == source:
+        message = "Could not set up root mirror fixture."
+        raise AssertionError(message)
+    script.write_text(observed, encoding="ascii")
+    tools = script.parent / "root mirror tools"
     tools.mkdir()
     for name, body in (
         (
-            "cp",
+            "head",
             (
-                '[ "$#" = 3 ] && [ "$1" = -- ] && [ "$2" = "$TECTRUN_ROOT_MIRROR_SOURCE" ] || exit 91\n'
-                'exec "$TECTRUN_ROOT_MIRROR_CP" -- "$TECTRUN_ROOT_MIRROR_ENGINE" "$3"\n'
+                '[ "$#" = 3 ] && [ "$1" = -c ] && [ "$3" = "$TECTRUN_ROOT_MIRROR_SOURCE" ] || exit 91\n'
+                'exec "$TECTRUN_ROOT_MIRROR_HEAD" -c "$2" "$TECTRUN_ROOT_MIRROR_ENGINE"\n'
             ),
         ),
         ("curl", "printf '%s\\n' 'Root mirror reached curl.' >&2; exit 92\n"),
@@ -40,7 +48,7 @@ def _root_mirror_fixture(work: Path, engine: Path, environment: dict[str, str]) 
         tool.chmod(0o700)
     environment.update(
         PATH=str(tools) + os.pathsep + environment.get("PATH", os.defpath),
-        TECTRUN_ROOT_MIRROR_CP=copy,
+        TECTRUN_ROOT_MIRROR_HEAD=head,
         TECTRUN_ROOT_MIRROR_ENGINE=str(engine),
         TECTRUN_ROOT_MIRROR_SOURCE=f"/{engine.name}",
     )
@@ -115,7 +123,7 @@ class BootstrapTests(driver.BootstrapTests):
     ) -> CompletedProcess[bytes]:
         if _case["scenario"] == "root-mirror":
             environment[f"{self.release.prefix}_DOWNLOAD_BASE"] = "/"
-            _root_mirror_fixture(script.parent, self._engine("root-mirror"), environment)
+            _root_mirror_fixture(script, self._engine("root-mirror"), environment)
         if _case["scenario"] not in {"transfer-cancelled", "transfer-foreign-entry"}:
             return super()._invoke_sh(_case, script, arguments, environment)
 

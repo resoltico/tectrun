@@ -16,7 +16,7 @@ In the product workflow, check out the product commit and build the archives fir
 ```yaml
 - uses: resoltico/tectrun@REVIEWED_TECTRUN_COMMIT
   with:
-    tectrun-tag: v0.4.0
+    tectrun-tag: VERIFIED_TECTRUN_TAG
     profile: tectrun.toml
     tag: v1.2.3
     product-revision: ${{ github.sha }}
@@ -24,7 +24,7 @@ In the product workflow, check out the product commit and build the archives fir
     output: installer-bundle
 ```
 
-`tectrun-tag` selects the published Tectrun builder and its engine set. `tag` selects the product release. `profile` defaults to `tectrun.toml` and `product-revision` defaults to the current workflow commit. Set `product-revision` explicitly when the archives came from a different commit. `output` must be a new directory with an existing parent. The Action verifies the Tectrun release and the publisher's build attestation, then runs `build` and `verify`. [Action inputs](action.yml)
+Replace `VERIFIED_TECTRUN_TAG` with the exact stable Tectrun tag whose builder and engine set you qualified. The product’s release owner maintains both the reviewed Action SHA and the builder tag, and tests both pin updates together. `tag` selects the product release. `profile` defaults to `tectrun.toml` and `product-revision` defaults to the current workflow commit. Set `product-revision` explicitly when the archives came from a different commit. `output` must be a new directory with an existing parent. The Action verifies the Tectrun release and the publisher's build attestation, then runs `build` and `verify`. [Action inputs](action.yml)
 
 Enable immutable releases once in the destination repository’s Settings. The Action builds and verifies the bundle using the workflow token. Verify actual immutability and the release attestation after publishing the exact tag. [GitHub immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
 
@@ -32,10 +32,10 @@ Enable immutable releases once in the destination repository’s Settings. The A
 
 Download the publisher for your operating system and architecture from [Tectrun releases](https://github.com/resoltico/tectrun/releases). Choose an asset named `tectrun-<version>-<os>-<arch>`, with `.exe` on Windows. The OS is `linux`, `macos` or `windows`, and the architecture is `x86_64` or `aarch64`. Keep the published basename while verifying the file.
 
-For example, to download and verify the Linux x86-64 publisher for Tectrun `v0.4.0`, run these commands from the product checkout. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) · [Build attestation verification](https://cli.github.com/manual/gh_attestation_verify)
+Set `tectrun_tag` to an exact published Tectrun tag that supports the plan generation you are publishing. This example verifies the Linux x86-64 publisher from the product checkout. To rehearse the current plan generation before publication, use the [development build instructions](README.md#build-from-a-clean-checkout). [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) · [Build attestation verification](https://cli.github.com/manual/gh_attestation_verify)
 
 ```sh
-tectrun_tag=v0.4.0
+: "${tectrun_tag:?Set the exact Tectrun publisher tag}"
 publisher=tectrun-${tectrun_tag#v}-linux-x86_64
 gh release verify "$tectrun_tag" --repo resoltico/tectrun &&
     gh release download "$tectrun_tag" --repo resoltico/tectrun --pattern "$publisher" &&
@@ -46,7 +46,7 @@ gh release verify "$tectrun_tag" --repo resoltico/tectrun &&
     chmod u+x "./$publisher"
 ```
 
-After verification succeeds, use the same release identity and final archive directory for both commands. The example uses the current checkout's revision. If another commit produced the archives, use that commit's full Git object ID instead.
+After verification succeeds, use the same release identity and final archive directory for both commands. The example uses the current checkout’s revision. If another commit produced the archives, use that commit’s full Git object ID instead. The revision is the publisher’s assertion about the archives’ source.
 
 ```sh
 product_revision=$(git rev-parse --verify HEAD)
@@ -56,7 +56,7 @@ product_revision=$(git rev-parse --verify HEAD)
         --product-revision "$product_revision" --archives dist --output installer-bundle
 ```
 
-A bundle contains the canonical `release-plan.json`, `install.sh`, `install.ps1`, both Quick Install launchers and the six engine binaries. The release plan binds the product archives and engines to their SHA-256 digests. The launchers embed it. The published builder checks the six engine files against the digests embedded in that builder. Use `--engines DIR` to supply all six exact files locally. A builder built for development requires this option and records an all-zero Tectrun revision. [Build and verify implementation](crates/builder-cli/src/builder.rs)
+A bundle contains the canonical `release-plan.json`, `install.sh`, `install.ps1`, both Quick Install launchers and the six engine binaries. The canonical plan binds the product identity, stable tag and target to the exact byte counts and SHA-256 digests of the product archives and engines. All four launchers embed the same plan bytes. The published builder checks the six engine files against the digests embedded in that builder. Use `--engines DIR` to supply all six exact files locally. A builder built for development requires this option and records an all-zero Tectrun revision. [Build and verify implementation](crates/publisher/src/builder.rs)
 
 ### Verify a saved installer
 
@@ -71,7 +71,7 @@ gh release verify "$product_tag" --repo "$product_repo" &&
 
 You can also compare the saved file's SHA-256 with the digest GitHub displays for that release asset. Use `shasum -a 256 ./install.sh` or `Get-FileHash -LiteralPath .\install.ps1 -Algorithm SHA256`. The launcher verifies the engine and the engine verifies the product archive. Review the saved launcher before executing it. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
 
-For a saved-launcher rehearsal, choose an absolute disposable destination. On Unix run `sh ./install.sh --install-dir "$destination" --no-modify-path`. On Windows run `.\install.ps1 --install-dir $destination --no-modify-path` in PowerShell. Run `uninstall` with the engine under `.<command>-install/engine/` for the offline removal check. Rehearse PATH changes separately in a disposable account. [End-user commands](README.md)
+For a saved-launcher rehearsal, choose an absolute disposable destination. On Unix run `sh ./install.sh --install-dir "$destination" --no-modify-path`. On Windows run `.\install.ps1 --install-dir $destination --no-modify-path` in PowerShell. Run `status`, then `uninstall` with the engine under `.<command>-install/engine/` for the offline removal check. Rehearse PATH changes separately in a disposable account. [End-user commands](README.md)
 
 ## Product integration contract
 
@@ -134,15 +134,21 @@ Choose a writable local filesystem with atomic no-replace renames and working ke
 
 Publish the product's glibc, musl or static target explicitly. The engine reads the interpreter of `/bin/sh` to detect the host libc. It selects a matching target first, then a `static` target, and otherwise refuses before downloading the archive. Tectrun’s own Linux engine is static musl. For dynamically linked products, exercise the oldest userspace and every architecture you support with the exact packaged executable and a representative product command. [Linux qualification](QUALIFICATION.md#linux-distribution-coverage)
 
+## Transition from Tectrun 0.4.1
+
+Build a new immutable product release with compatible saved and Quick Install launchers. Existing 0.4.1 online engines read the plan from a release launcher and cannot apply the new plan. In the other direction, the new online engine requires the standalone plan in the current format. Use a verified saved installer for the desired generation, targeting the installation’s original directory. For an installation the desired engine cannot verify, remove it offline with its original installed engine before reinstalling. Application data stays under the product’s ownership. Check the product’s data compatibility before selecting any older version.
+
+Transport protects the connection, and the plan checks the exact acquired bytes. Immutable release verification authenticates the published release and asset membership. Build attestation separately binds a build subject to its source and workflow. Use all applicable verification when rehearsing an exact release. [Verify a saved installer](#verify-a-saved-installer)
+
 ## Quick Install and manual review
 
-Quick Install resolves GitHub’s designated Latest release and checks that the redirect belongs to the expected repository and names a stable tag. It reads that release's launcher to obtain the embedded plan, then downloads and verifies the engine for that plan. It retains the verified engine and plan if the child operation cannot be confirmed and prints a retry command. Review the exact published paste block and rehearse it under the intended shell or PowerShell edition before sharing it. Publish exact-tag saved-launcher instructions alongside Quick Install. [Update and Quick Install handoff](crates/engine-cli/src/update.rs) · [Launcher qualification](QUALIFICATION.md#qualification-targets-and-evidence)
+Quick Install resolves GitHub’s designated Latest release and checks that the redirect belongs to the expected repository and names a stable tag. It fetches the exact tag’s bounded standalone plan and binds it to the source repository and product before acquiring the candidate engine. A confirmed refusal or precommit failure keeps the child’s original diagnosis. An unconfirmed child disposition retains evidence and directs the user to inspect status. A refused unmanaged replacement can retain the verified command for explicit user consent. Review the exact published paste block and rehearse it under the intended shell or PowerShell edition before sharing it. Publish exact-tag saved-launcher instructions alongside Quick Install. [Update and Quick Install handoff](crates/engine-cli/src/update.rs) · [Launcher qualification](QUALIFICATION.md#qualification-targets-and-evidence)
 
 On macOS and Linux, SIGTERM stops an in-progress acquisition and returns `143`. Quick Install and installed-engine `update` forward cancellation once the verified engine starts. If cancellation then stops the operation before commit, the parent retains the verified engine and plan for retry. After commit, the verified engine reports the outcome.
 
 The saved launchers clean their verified stage after a confirmed refusal or invalid arguments when the engine offers no retry. If the engine offers a replacement command for an unmanaged executable, it keeps the verified engine and plan so that command can run. After running that command directly on Windows, remove the reported temporary directory once its engine exits.
 
-On Windows the launcher supports Windows PowerShell 5.1 and PowerShell 7. It uses the native argument spelling and the Windows system `curl.exe` for HTTPS. When using a saved script, follow the account’s execution policy. Tectrun publishes Windows binaries without Authenticode signing. On macOS, browser-saved downloads can carry quarantine attributes. Test that saved route separately from a terminal download on each supported macOS version. [Windows curl](https://learn.microsoft.com/en-us/windows/curl/) · [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+On Windows the launcher supports Windows PowerShell 5.1 and PowerShell 7. It uses the native argument spelling and the Windows system `curl.exe` 8.4.0 or later for bootstrap HTTPS. When using a saved script, follow the account’s execution policy. Tectrun publishes Windows binaries without Authenticode signing. On macOS, browser-saved downloads can carry quarantine attributes. Test that saved route separately from a terminal download on each supported macOS version. [Windows curl](https://learn.microsoft.com/en-us/windows/curl/) · [PowerShell execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
 
 In ConstrainedLanguage, the launcher requires the inbox Utility module’s `Get-FileHash` to work under the active policy. A cold Windows PowerShell 5.1 session placed manually into ConstrainedLanguage can block that function’s hash implementation. In that case the launcher reports unavailable hashing and stops before running the engine. A digest mismatch is reported after the command supplies a valid SHA-256 value. The installer leaves language mode and application-control policy as configured. [PowerShell language modes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes)
 
@@ -160,7 +166,7 @@ HTTPS transfers use curl’s certificate validation and proxy environment, inclu
 
 An interrupted install, update or uninstall recovers on the next operation under the product lock. The engine completes cleanup if the journal reached commit and restores the previous owned state if it did not. If the journal or ownership evidence is inconsistent, it refuses and preserves the evidence. A forced stop before the journal starts can leave a private acquisition directory outside the installation. A user edit, duplicate or changed identity can also leave a PATH entry for the user to review. [Transaction recovery](crates/os/src/transaction.rs)
 
-Exit `3` means the operation committed and cleanup needs attention. This includes a saved launcher that cannot remove its own stage after a confirmed commit. Check what changed, resolve the reported filesystem or access failure, and retry the intended operation with the verified launcher or the installed engine. Leave the record, journal and any retained stage in place while resolving it. [Engine exit status](crates/engine-cli/src/exit.rs)
+Exit `3` means the operation committed and cleanup needs attention. This includes a saved launcher that cannot remove its own stage after a confirmed commit. Check what changed and resolve the reported filesystem or access failure. The next mutating operation recovers the earlier transaction before admitting new changes. Leave the record, journal and any retained stage in place while resolving it. [Engine exit status](crates/engine-cli/src/exit.rs)
 
 On Linux ext4, transactions and startup PATH records can use the filesystem UUID and inode-generation handle when the kernel exposes them. Recovery then accepts the same filesystem reattached under a different device number. Device-and-inode records and filesystems without persistent identifiers require the original device number. A bit-for-bit disk image clone preserves the original identifiers.
 

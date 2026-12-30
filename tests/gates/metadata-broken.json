@@ -1,10 +1,13 @@
 {
   "packages": [
-    {"name":"tectrun","dependencies":[]},
+    {"name":"tectrun","dependencies":[{"name":"tectrun-core","kind":null},{"name":"tectrun-publisher","kind":null},{"name":"tectrun-terminal","kind":null}]},
     {"name":"tectrun-core","dependencies":[{"name":"tectrun-os","kind":null}]},
-    {"name":"tectrun-engine","dependencies":[]},
+    {"name":"tectrun-engine","dependencies":[{"name":"tectrun-core","kind":null},{"name":"tectrun-lifecycle","kind":null},{"name":"tectrun-terminal","kind":null}]},
+    {"name":"tectrun-lifecycle","dependencies":[]},
     {"name":"tectrun-os","dependencies":[]},
     {"name":"tectrun-plan","dependencies":[]},
-    {"name":"tectrun-record","dependencies":[]}
+    {"name":"tectrun-publisher","dependencies":[]},
+    {"name":"tectrun-record","dependencies":[]},
+    {"name":"tectrun-terminal","dependencies":[]}
   ]
 }

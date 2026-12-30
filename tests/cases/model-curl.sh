@@ -17,6 +17,6 @@ case "$url" in
 esac
 asset=${url##*/}
 case "$asset" in
-    install.sh | tectrun-engine-*) exec cat "$bundle/$asset" ;;
+    release-plan.json | tectrun-engine-*) exec cat "$bundle/$asset" ;;
     *) exit 22 ;;
 esac

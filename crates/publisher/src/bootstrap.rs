@@ -13,7 +13,7 @@ use tectrun_plan::{BootstrapKind, MAX_BOOTSTRAP_BODY_BYTES, embedding_line};
 
 const SH: &str = include_str!("../../../bootstrap/install.sh.in");
 const POWERSHELL: &str = include_str!("../../../bootstrap/install.ps1.in");
-const BOOTSTRAP_LINES: usize = 150;
+const BOOTSTRAP_LINES: usize = 165;
 
 #[derive(Debug)]
 pub enum Error {
@@ -89,13 +89,13 @@ fn assets(plan: &Plan, kind: BootstrapKind) -> Result<String, Error> {
     let mut table = String::new();
     for platform in Platform::ALL {
         let asset = platform.engine_asset(plan.tectrun_version);
-        let digest = plan
+        let entry = plan
             .engines
             .iter()
             .find(|entry| entry.platform == platform)
-            .ok_or(Error::InvalidTemplate)?
-            .sha256
-            .as_str();
+            .ok_or(Error::InvalidTemplate)?;
+        let digest = entry.sha256.as_str();
+        let size = entry.size;
         match (kind, platform.os) {
             (BootstrapKind::Sh, Os::Macos | Os::Linux) => {
                 let kernel = match platform.os {
@@ -107,7 +107,7 @@ fn assets(plan: &Plan, kind: BootstrapKind) -> Result<String, Error> {
                     Arch::X86_64 => ("x86_64", "amd64"),
                     Arch::Aarch64 => ("arm64", "aarch64"),
                 };
-                writeln!(table, "    {kernel}/{machine} | {kernel}/{alias})\n        asset='{asset}'\n        expected='{digest}'\n        ;;")
+                writeln!(table, "    {kernel}/{machine} | {kernel}/{alias})\n        asset='{asset}'\n        expected='{digest}' size={size}\n        ;;")
                     .map_err(|_| Error::InvalidTemplate)?;
             }
             (BootstrapKind::PowerShell, Os::Windows) => {
@@ -115,7 +115,7 @@ fn assets(plan: &Plan, kind: BootstrapKind) -> Result<String, Error> {
                     Arch::X86_64 => "AMD64",
                     Arch::Aarch64 => "ARM64",
                 };
-                writeln!(table, "            '{architecture}' {{ $asset = '{asset}'; $expected = '{digest}'; break }}")
+                writeln!(table, "            '{architecture}' {{ $asset = '{asset}'; $expected = '{digest}'; $size = {size}; break }}")
                     .map_err(|_| Error::InvalidTemplate)?;
             }
             (BootstrapKind::Sh, Os::Windows)
@@ -222,11 +222,8 @@ mod tests {
             let quick = render(&plan, kind, true)?;
             assert_eq!(quick, expected.replacen(plain_flag, quick_flag, 1));
             for script in [normal, quick] {
-                let (extracted, envelope) =
-                    tectrun_plan::extract_bootstrap_plan(script.as_bytes(), kind)
-                        .map_err(Error::Plan)?;
-                assert_eq!(extracted, plan);
-                assert!(envelope.ends_with(b"\n"));
+                let envelope = tectrun_plan::encode_envelope(&plan).map_err(Error::Plan)?;
+                assert_eq!(script.matches(envelope.trim_ascii_end()).count(), 1);
                 assert!(!script.contains(&plan.product.name));
             }
         }
@@ -251,6 +248,7 @@ mod tests {
             let asset = mirror.join(entry.platform.engine_asset(plan.tectrun_version));
             fs::write(&asset, engine)?;
             entry.sha256 = tectrun_os::download::hash_file(&asset)?;
+            entry.size = engine.len() as u64;
         }
         let args = [
             "--install-dir",
@@ -324,7 +322,9 @@ mod tests {
         for entry in &plan.engines {
             fs::write(
                 mirror.join(entry.platform.engine_asset(plan.tectrun_version)),
-                b"different bytes",
+                std::iter::once(b'X')
+                    .chain(engine.iter().copied().skip(1))
+                    .collect::<Vec<_>>(),
             )?;
         }
         let report = run(&normal)?;
@@ -337,14 +337,80 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn shell_os_limit_bounds_transfer_even_if_curl_ignores_its_size_option()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::{env, fs, os::unix::fs::PermissionsExt, process::Command};
+
+        let temp = tempfile::tempdir()?;
+        let scratch = temp.path().join("scratch");
+        let witnessed = temp.path().join("bytes-written");
+        fs::create_dir(&scratch)?;
+        let curl = temp.path().join("curl");
+        fs::write(
+            &curl,
+            r#"#!/bin/sh
+set -eu
+ulimit -c 0
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --output ]; then
+        dd if=/dev/zero of="$2" bs=256 count=16 2>/dev/null || :
+        wc -c <"$2" >"$WITNESS"
+        exit 0
+    fi
+    shift
+done
+exit 1
+"#,
+        )?;
+        fs::set_permissions(&curl, fs::Permissions::from_mode(0o700))?;
+        let mut plan = fixture();
+        for engine in &mut plan.engines {
+            engine.size = 3;
+        }
+        let stock = render(&plan, BootstrapKind::Sh, false)?;
+        let controlled = stock.replace("curl=/usr/bin/curl", "curl=curl");
+        assert_ne!(controlled, stock);
+        let script = temp.path().join("install.sh");
+        fs::write(&script, controlled)?;
+        let path = env::join_paths([
+            temp.path(),
+            std::path::Path::new("/usr/bin"),
+            std::path::Path::new("/bin"),
+        ])?;
+        let output = Command::new("/bin/sh")
+            .arg(script)
+            .env("PATH", path)
+            .env("TMPDIR", &scratch)
+            .env_remove("FIXTURE_DOWNLOAD_BASE")
+            .env("WITNESS", &witnessed)
+            .output()?;
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            output
+                .stderr
+                .ends_with(b"Could not download the Tectrun engine.\n")
+        );
+        let count = fs::read_to_string(&witnessed)?
+            .trim_ascii()
+            .parse::<usize>()?;
+        assert!(
+            count > 3 && count <= 1024,
+            "unexpected size-limit witness: {count}"
+        );
+        assert_eq!(fs::read_dir(scratch)?.count(), 0);
+        Ok(())
+    }
+
     #[test]
     fn budget_rejects_excess_lines_and_bytes() {
         assert!(matches!(
-            check_budget("", &"\n".repeat(151)),
+            check_budget("", &"\n".repeat(BOOTSTRAP_LINES + 1)),
             Err(Error::TooLarge)
         ));
         assert!(matches!(
-            check_budget(&" ".repeat(8193), ""),
+            check_budget(&" ".repeat(MAX_BOOTSTRAP_BODY_BYTES + 1), ""),
             Err(Error::TooLarge)
         ));
     }

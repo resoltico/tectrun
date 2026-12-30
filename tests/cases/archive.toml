@@ -61,8 +61,7 @@ members = [
 ]
 
 [[case]]
-id = "reject case colliding members on insensitive filesystems"
-case_insensitive = true
+id = "reject case colliding members regardless of filesystem"
 required = ["sample"]
 members = [
     { path = "Sample", bytes = 3 },
@@ -70,11 +69,11 @@ members = [
 ]
 
 [[case]]
-id = "keep distinct case on a sensitive filesystem"
+id = "reject canonically equivalent archive member names"
 required = ["sample"]
 members = [
-    { path = "Sample", bytes = 3 },
-    { path = "sample", bytes = 3, selected = 0 },
+    { path = "payload/é", bytes = 3 },
+    { path = "payload/é", bytes = 3, error = "duplicate" },
 ]
 
 [[case]]

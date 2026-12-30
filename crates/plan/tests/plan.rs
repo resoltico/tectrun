@@ -10,9 +10,8 @@ use tectrun_core::{
     },
 };
 use tectrun_plan::{
-    BootstrapKind, Error, MAX_BOOTSTRAP_BYTES, MAX_PLAN_ENVELOPE_BYTES, MAX_PLAN_JSON_BYTES,
-    decode_envelope, decode_json, embedding_line, encode_envelope, encode_json,
-    extract_bootstrap_plan,
+    BootstrapKind, Error, MAX_PLAN_ENVELOPE_BYTES, MAX_PLAN_JSON_BYTES, decode_envelope,
+    decode_json, embedding_line, encode_envelope, encode_json,
 };
 
 const GOLDEN: &str = include_str!("../../../tests/cases/plans/release.json");
@@ -45,6 +44,7 @@ fn fixture() -> Plan {
         .enumerate()
         .map(|(index, (os, arch))| EngineAsset {
             platform: Platform { os, arch },
+            size: 256 + index as u64,
             sha256: parse(&format!("{:064x}", index + 1)),
         })
         .collect(),
@@ -63,6 +63,7 @@ fn fixture() -> Plan {
             owner: "Fixture".into(),
         },
         targets: vec![PlanTarget {
+            archive_size: 128,
             archive_sha256: parse(
                 "abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234",
             ),
@@ -96,7 +97,9 @@ fn golden_document_is_the_exact_canonical_encoding() -> Result<(), Error> {
 #[test]
 fn rejects_unsupported_format_and_invalid_machine_values() {
     assert!(matches!(
-        decode_json(b"{\"format\":\"tectrun-plan-2\"}\n"),
+        decode_json(include_bytes!(
+            "../../../tests/cases/plans/release-plan-1.json"
+        )),
         Err(Error::UnsupportedFormat)
     ));
     let changed = GOLDEN.replace("\"product_tag\":\"v1.2.3\"", "\"product_tag\":\"1.2.3\"");
@@ -134,6 +137,7 @@ fn rejects_duplicate_unknown_and_wrong_types() {
         GOLDEN.replace("\"legal_files\":", "\"legal_files\":[],\"legal_files\":"),
         GOLDEN.replace("\"format\":", "\"format\":\"tectrun-plan-1\",\"format\":"),
         GOLDEN.replace("\"format\":", "\"extra\":null,\"format\":"),
+        GOLDEN.replace("\"archive_size\":128,", ""),
     ] {
         assert!(
             matches!(decode_json(changed.as_bytes()), Err(Error::Json(_))),
@@ -167,7 +171,7 @@ fn rejects_noncanonical_documents() {
 }
 
 #[test]
-fn extracts_only_a_single_literal_assignment() -> Result<(), Error> {
+fn embedding_is_the_canonical_envelope_in_a_literal_assignment() -> Result<(), Error> {
     let expected = fixture();
     let envelope = encode_envelope(&expected)?;
     assert_eq!(decode_envelope(envelope.as_bytes())?, expected);
@@ -181,46 +185,6 @@ fn extracts_only_a_single_literal_assignment() -> Result<(), Error> {
             format!("{prefix}{}'\n", envelope.trim_end_matches('\n'))
         );
         assert!(line.is_ascii());
-        let script = format!("# {line}# hostile text nearby: $(...)\n{line}# trailing line\n");
-        assert_eq!(
-            extract_bootstrap_plan(script.as_bytes(), kind)?,
-            (expected.clone(), envelope.clone().into_bytes())
-        );
-        let duplicate = format!("{line}{line}");
-        assert!(matches!(
-            extract_bootstrap_plan(duplicate.as_bytes(), kind),
-            Err(Error::DuplicatePlanLine)
-        ));
-        let crlf = line.replace('\n', "\r\n");
-        assert!(matches!(
-            extract_bootstrap_plan(crlf.as_bytes(), kind),
-            Err(Error::InvalidBootstrap)
-        ));
-        let bom = format!("\u{feff}{line}");
-        assert!(matches!(
-            extract_bootstrap_plan(bom.as_bytes(), kind),
-            Err(Error::InvalidBootstrap)
-        ));
-        let missing = format!("# {line}");
-        assert!(matches!(
-            extract_bootstrap_plan(missing.as_bytes(), kind),
-            Err(Error::MissingPlanLine)
-        ));
-        let injected = format!("{}' + evil() + '\n", line.trim_end_matches("'\n"));
-        assert!(matches!(
-            extract_bootstrap_plan(injected.as_bytes(), kind),
-            Err(Error::InvalidBase64(_))
-        ));
-        let evaluated = format!("{}`cmd`\n", prefix.trim_end_matches('\''));
-        assert!(matches!(
-            extract_bootstrap_plan(evaluated.as_bytes(), kind),
-            Err(Error::InvalidBootstrap)
-        ));
-        let oversized_body = format!("{line}{}\n", "#".repeat(8192));
-        assert!(matches!(
-            extract_bootstrap_plan(oversized_body.as_bytes(), kind),
-            Err(Error::TooLarge)
-        ));
     }
     Ok(())
 }
@@ -248,10 +212,6 @@ fn rejects_noncanonical_base64_and_excess_bytes() {
     ));
     assert!(matches!(
         decode_envelope(&vec![b'x'; MAX_PLAN_ENVELOPE_BYTES + 1]),
-        Err(Error::TooLarge)
-    ));
-    assert!(matches!(
-        extract_bootstrap_plan(&vec![b'x'; MAX_BOOTSTRAP_BYTES + 1], BootstrapKind::Sh),
         Err(Error::TooLarge)
     ));
 }

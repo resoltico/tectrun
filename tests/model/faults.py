@@ -3,6 +3,7 @@
 
 """Exhaustive crash points and independent rollback and commit expectations."""
 
+import json
 import os
 import signal
 import sys
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 from tests.model.driver import engine_args, environment, step
 from tests.model.reference import Operation, Rules, State, Version, transition
 from tests.tectrun_fixture import binary, require
-lazy from tests.model.observation import Observation
+lazy from tests.model.observation import Observation, require_equal
 
 if TYPE_CHECKING:
     from random import Random
@@ -29,7 +30,7 @@ class Case(TypedDict, closed=True):
     initial: Literal["absent", "unmanaged", "1.2.3", "1.2.4"]
     action: Literal["install", "update", "uninstall"]
     requested: Version
-    moves: int
+    moves: list[Literal["backup", "retire", "activate"]]
     path_edit: bool
     replace_unmanaged: NotRequired[bool]
 
@@ -65,10 +66,66 @@ def initial_state(world: Observation, case: Case) -> State:
             return step(world, State(), Operation("install", release))
 
 
+_ASSETS = ("executable", "legal", "engine", "record", "digest")
+
+
+def _effects(case: Case, model_rules: Rules) -> list[tuple[str, str]]:
+    effects: list[tuple[str, str]] = [
+        (move, asset)
+        for move in case["moves"]
+        for asset in (("executable",) if move == "backup" else _ASSETS)
+    ]
+    if case["path_edit"] and model_rules["path_enabled"]:
+        effects.insert(0 if case["action"] == "uninstall" else len(effects), ("edit", "PATH"))
+    return effects
+
+
 def commit_row(case: Case, model_rules: Rules) -> int:
     """Derive the commit row exclusively from the independent fixture effects."""
-    effects = case["moves"] + int(case["path_edit"] and model_rules["path_enabled"])
-    return 2 * effects + 1
+    return 2 * len(_effects(case, model_rules)) + 1
+
+
+def assert_cut(world: Observation, case: Case, initial: State, row: int, phase: str) -> None:
+    """Observe journal frames and the real effects already visible at this cut."""
+    effects = _effects(case, world.rules)
+    expected_frames = [(kind, step) for step in range(len(effects)) for kind in ("intent", "done")] + [
+        ("commit", len(effects))
+    ]
+    frames = [json.loads(line) for line in (world.record / "journal").read_bytes().splitlines()]
+    require_equal(
+        "journal prefix at cut",
+        [(frame["kind"], frame["step"]) for frame in frames],
+        expected_frames[: row - int(phase == "before")],
+    )
+    active = set(_ASSETS) if initial.record is not None else set()
+    if initial.program is not None:
+        active.add("executable")
+    backups, path = initial.backups, initial
+    # An effect has happened by the cut before its done frame.
+    for move, asset in effects[: row // 2]:
+        if move == "edit":
+            path = transition(initial, operation(case), world.rules).state
+        elif move == "activate":
+            active.add(asset)
+        else:
+            active.remove(asset)
+            backups += int(move == "backup")
+    paths = dict(
+        zip(
+            _ASSETS,
+            (
+                world.program,
+                world.record / "legal" / "LICENSE",
+                world.saved_engine,
+                world.record / "record.json",
+                world.record / "record.sha256",
+            ),
+            strict=True,
+        )
+    )
+    require_equal("active assets at cut", {asset for asset, path in paths.items() if path.is_file()}, active)
+    require_equal("backup count at cut", len(list(world.base.glob(f".{world.command}-unmanaged-*"))), backups)
+    world.assert_path(path)
 
 
 def _require_abort(result: CompletedProcess[bytes]) -> None:
@@ -114,6 +171,7 @@ def crash_and_compare(world: Observation, case: Case, row: int, phase: str) -> N
     initial = initial_state(world, case)
     requested = operation(case)
     abort_at(world, requested, row, phase)
+    assert_cut(world, case, initial, row, phase)
     recover_and_compare(world, case, initial, requested, (row, phase))
 
 

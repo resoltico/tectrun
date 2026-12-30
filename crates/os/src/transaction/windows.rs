@@ -349,7 +349,7 @@ mod tests {
         fs::write_exclusive(&source.join(leaf), b"previous image", 0o700)?;
         let record = Retirement {
             kind,
-            nonce: [7; 16],
+            nonce: state::transaction_nonce()?,
             install: fs::identity(location.install_dir())?.into(),
             directory: fs::identity(&source)?.into(),
             image: fs::identity(&source.join(leaf))?.into(),
@@ -363,7 +363,8 @@ mod tests {
         fs::rename_noreplace(&source, &destination)?;
         assert!(!crate::installed::shared(&location)?);
 
-        for (nonce, mode, shared) in [([8; 16], 0o700, false), ([9; 16], 0o755, true)] {
+        for (mode, shared) in [(0o700, false), (0o755, true)] {
+            let nonce = state::transaction_nonce()?;
             let second = location
                 .install_dir()
                 .join(kind.directory(&location, nonce));

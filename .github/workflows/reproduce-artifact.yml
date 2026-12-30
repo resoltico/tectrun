@@ -123,17 +123,18 @@ jobs:
           LINUX_IMAGE: ${{ steps.linux.outputs.image }}
         run: |
           set -euo pipefail
-          args=()
           case "$BUILD_KIND" in
             engine) binary=tectrun-engine ;;
-            builder) binary=tectrun; args+=(--engine-manifest "$RUNNER_TEMP/input/engines.json") ;;
+            builder) binary=tectrun ;;
             *) exit 2 ;;
           esac
-          if [[ -n "$LINUX_IMAGE" ]]; then args+=(--image "$LINUX_IMAGE"); fi
           name="$binary-$BUILD_VERSION-$SYSTEM-$ARCH"
           if [[ "$SYSTEM" == windows ]]; then name+=.exe; fi
-          python -m tests.release_recipe "$RUNNER_TEMP/input/source.tar.gz" "$SOURCE_SHA256" "$TARGET" \
-            "$binary" "$name" "$RUNNER_TEMP/package" "${args[@]}"
+          set -- "$RUNNER_TEMP/input/source.tar.gz" "$SOURCE_SHA256" "$TARGET" \
+            "$binary" "$name" "$RUNNER_TEMP/package"
+          if [[ "$BUILD_KIND" == builder ]]; then set -- "$@" --engine-manifest "$RUNNER_TEMP/input/engines.json"; fi
+          if [[ -n "$LINUX_IMAGE" ]]; then set -- "$@" --image "$LINUX_IMAGE"; fi
+          python -m tests.release_recipe "$@"
           cat "$RUNNER_TEMP/package/$binary.inputs.txt" >> "$RUNNER_TEMP/package/environment.txt"
           rm -- "$RUNNER_TEMP/package/$binary.inputs.txt"
           printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"

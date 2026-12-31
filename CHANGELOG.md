@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Action required
 
-- Rebuild product bundles with the new publisher and include the canonical plan. Use a verified saved installer for the [transition from Tectrun 0.4.1](RELEASE.md#transition-from-tectrun-041).
+- Rebuild bundles with the current publisher and attach the standalone plan. Use a [verified saved installer](RELEASE.md#update-protocol-compatibility) across incompatible online update protocols.
 - Use a separate directory or the original installer for installations with standalone receipts. Tectrun no longer recognizes those receipts.
 - Use a verified saved installer or Quick Install with `--replace-unmanaged`. Update commands refuse that option.
 - Use system curl 8.4.0 or later for Windows launcher HTTPS, or use a verified local mirror.
@@ -18,8 +20,7 @@
 
 ### Fixed
 
-- Share target eligibility between online status and updates, and refuse incompatible releases before downloading an engine.
-- Refuse a GitHub Latest selection that would decrease the installed product or engine version.
+- Refuse GitHub Latest releases with an unsupported product target or a lower product or engine version before downloading the engine when the installed state is known.
 - Refuse unverified reserved installation state without creating a missing product lock.
 - Keep confirmed refusals and precommit failures distinct from uncertain child exits.
 - Preserve typographic apostrophes in copyable PowerShell commands.
@@ -27,7 +28,7 @@
 
 ### Contributors
 
-- Development builds omit debug information so test engines fit the release acquisition limit.
+- Build with Rust 1.101.0. Development builds omit debug information so test engines fit the release acquisition limit.
 - Prose-only changes use a short qualification lane and retain the same required verdict.
 - Model timeout errors show the replay seed and operation prefix for reproducing the scenario.
 - Nightly summaries separate runner allocation from execution and preserve architecture-specific seed coverage.

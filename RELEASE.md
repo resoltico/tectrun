@@ -60,13 +60,24 @@ A bundle contains the canonical `release-plan.json`, `install.sh`, `install.ps1`
 
 ### Verify a saved installer
 
-Use the repository and exact tag shown on the product release. Replace the example values below and run the commands from the directory containing the download. Verify each file you plan to run. Use its saved filename for PowerShell or Quick Install launchers.
+Use the repository and exact tag shown on the product release. Replace the example values below and run the commands from the directory containing the download. Verify each file you plan to run. Use the filename of the asset you downloaded, including for Quick Install. If verification fails, stop before running the file.
 
 ```sh
 product_repo=my-org/my-tool
 product_tag=v1.2.3
 gh release verify "$product_tag" --repo "$product_repo" &&
     gh release verify-asset "$product_tag" ./install.sh --repo "$product_repo"
+```
+
+For Windows PowerShell 5.1 or PowerShell 7:
+
+```powershell
+$productRepo = 'my-org/my-tool'
+$productTag = 'v1.2.3'
+gh release verify $productTag --repo $productRepo
+if ($LASTEXITCODE -ne 0) { throw 'Release verification failed.' }
+gh release verify-asset $productTag .\install.ps1 --repo $productRepo
+if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed.' }
 ```
 
 You can also compare the saved file's SHA-256 with the digest GitHub displays for that release asset. Use `shasum -a 256 ./install.sh` or `Get-FileHash -LiteralPath .\install.ps1 -Algorithm SHA256`. The launcher verifies the engine and the engine verifies the product archive. Review the saved launcher before executing it. [GitHub release verification](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
@@ -126,7 +137,7 @@ For a supervised product also rehearse failed stop, activation, start and data h
 
 ## POSIX runtime requirements
 
-Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and a local mirror needs `cp`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
+Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir`, `head`, `wc` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and uses the shell’s `ulimit -f` to bound the staged download. Local mirrors use a bounded copy through `head`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
 
 Choose a writable local filesystem with atomic no-replace renames and working kernel locks. Unix installation on NFS is unsupported. If WSL's drvfs refuses the guarded rename, choose a directory on the distribution's native filesystem, such as `~/.local/bin`. [Filesystem adapter](crates/os/src/fs.rs)
 
@@ -134,15 +145,15 @@ Choose a writable local filesystem with atomic no-replace renames and working ke
 
 Publish the product's glibc, musl or static target explicitly. The engine reads the interpreter of `/bin/sh` to detect the host libc. It selects a matching target first, then a `static` target, and otherwise refuses before downloading the archive. Tectrun’s own Linux engine is static musl. For dynamically linked products, exercise the oldest userspace and every architecture you support with the exact packaged executable and a representative product command. [Linux qualification](QUALIFICATION.md#linux-distribution-coverage)
 
-## Transition from Tectrun 0.4.1
+## Update protocol compatibility
 
-Build a new immutable product release with compatible saved and Quick Install launchers. Existing 0.4.1 online engines read the plan from a release launcher and cannot apply the new plan. In the other direction, the new online engine requires the standalone plan in the current format. Use a verified saved installer for the desired generation, targeting the installation’s original directory. For an installation the desired engine cannot verify, remove it offline with its original installed engine before reinstalling. Application data stays under the product’s ownership. Check the product’s data compatibility before selecting any older version.
+Online update requires a standalone release plan in a format the installed engine supports. If it refuses the selected release’s format, use a verified saved installer for that release and select the original installation directory. If that installer cannot verify the existing installation, use the original installed engine to remove it offline before reinstalling. The product owns its application data. Check the product’s data compatibility before selecting an older version.
 
 Transport protects the connection, and the plan checks the exact acquired bytes. Immutable release verification authenticates the published release and asset membership. Build attestation separately binds a build subject to its source and workflow. Use all applicable verification when rehearsing an exact release. [Verify a saved installer](#verify-a-saved-installer)
 
 ## Quick Install and manual review
 
-Quick Install resolves GitHub’s designated Latest release and checks that the redirect belongs to the expected repository and names a stable tag. It fetches the exact tag’s bounded standalone plan and binds it to the source repository and product before acquiring the candidate engine. A confirmed refusal or precommit failure keeps the child’s original diagnosis. An unconfirmed child disposition retains evidence and directs the user to inspect status. A refused unmanaged replacement can retain the verified command for explicit user consent. Review the exact published paste block and rehearse it under the intended shell or PowerShell edition before sharing it. Publish exact-tag saved-launcher instructions alongside Quick Install. [Update and Quick Install handoff](crates/engine-cli/src/update.rs) · [Launcher qualification](QUALIFICATION.md#qualification-targets-and-evidence)
+Quick Install resolves GitHub’s designated Latest release and checks that the redirect belongs to the expected repository and names a stable tag. It fetches the exact tag’s bounded standalone plan and binds it to the source repository and product before acquiring the candidate engine. A confirmed refusal or precommit failure keeps the child’s original diagnosis. An unconfirmed child disposition retains evidence and directs the user to inspect status. A refused unmanaged replacement can retain the verified command for explicit user consent. Review the exact published paste block and rehearse it under the intended shell or PowerShell edition before sharing it. Publish exact-tag saved-launcher instructions alongside Quick Install. [Update and Quick Install handoff](crates/lifecycle/src/handoff.rs) · [Launcher qualification](QUALIFICATION.md#qualification-targets-and-evidence)
 
 On macOS and Linux, SIGTERM stops an in-progress acquisition and returns `143`. Quick Install and installed-engine `update` forward cancellation once the verified engine starts. If cancellation then stops the operation before commit, the parent retains the verified engine and plan for retry. After commit, the verified engine reports the outcome.
 

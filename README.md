@@ -1,28 +1,28 @@
 # Tectrun
 
-Tectrun installs command-line tools for the current user. To install a tool, download its installer from the tool’s own GitHub release. The installer selects and verifies the engine for your machine. Publishers use the separate `tectrun` command or GitHub Action to build those installers.
+Tectrun installs one command-line executable and its legal files for the current user. It can update the tool and remove it offline.
 
-- [Install, update or uninstall a product](#install-update-or-uninstall-a-product)
-- [Configure and publish a product](RELEASE.md#publish-a-product-release)
-- [Build from a clean checkout](#build-from-a-clean-checkout)
+- **Using a tool?** Start on that tool’s GitHub Releases page and [run its saved installer](#use-a-saved-installer).
+- **Publishing a tool?** Use the [publisher CLI or GitHub Action](RELEASE.md#publish-a-product-release) to build installers for a public, immutable GitHub release.
+- **Contributing to Tectrun?** [Build from a clean checkout](#build-from-a-clean-checkout).
 
 ## When Tectrun fits
 
-Tectrun fits publishers who provide an executable for each supported system. A native Linux package is useful when administrators manage shared installations, dependencies come from the distribution, or users expect updates through their package manager.
+Tectrun fits publishers who ship one executable per target. Each target identifies an operating system and processor architecture. Linux targets also declare libc compatibility. A native Linux package is useful when administrators manage shared installations, dependencies come from the distribution, or users expect updates through their package manager.
 
 | Decision | Tectrun | Native Linux package, such as a DEB or RPM |
 |---|---|---|
-| Distribution | Download the bootstrap from the product’s GitHub release or use the publisher’s Quick Install block. | Get the package from an enabled software source or install a file supplied by the publisher. |
-| Installation scope | The engine tracks the executable, legal files and command search settings for the current user. | The system package manager tracks installed files and can manage shared system directories and services. |
+| Distribution | Run a saved installer from the product’s public, immutable GitHub release or follow the publisher’s Quick Install instructions. | Get the package from an enabled software source or install a file supplied by the publisher. |
+| Installation scope | Installs one executable and its legal files for the current user. It can also configure PATH. | The system package manager tracks installed files and can manage shared system directories and services. |
 | Dependencies | The publisher supplies the executable and documents its dependencies. | The package manager can install declared dependencies from enabled sources. |
 | Updates and removal | Run the engine stored with the installation to update or uninstall. Uninstall works offline. | Use the package manager to update or remove the package. |
-| Verification | Publish through an immutable GitHub release to get a release attestation. The installer checks the engine and product archive against the release plan’s byte counts and SHA-256 digests, then checks the executable’s reported version before installing it. | Follow the package manager’s repository authentication policy and the publisher’s instructions for directly downloaded packages. |
+| Verification | Verify the saved file against the immutable GitHub release. The installer checks the engine and product archive against the plan, then checks the executable’s reported version. | Follow the package manager’s repository authentication policy and the publisher’s instructions for directly downloaded packages. |
 
 [Verify a Tectrun release and asset](RELEASE.md#verify-a-saved-installer)
 
 ## Install, update or uninstall a product
 
-Check which systems the product supports. Tectrun can serve x86-64 and ARM64 on Linux, macOS 15 or later, and Windows with Windows PowerShell 5.1 or PowerShell 7. The launcher selects your processor type. Online installation uses system curl on macOS and Windows and curl on PATH on Linux. The Windows bootstrap needs system curl 8.4.0 or later for HTTPS. The sh launcher also uses `sha256sum`, `shasum` or `openssl` to verify the engine download.
+Check the product’s supported systems first. Tectrun serves x86-64 and ARM64 on Linux, macOS 15 or later, and Windows with Windows PowerShell 5.1 or PowerShell 7. The installer selects the engine for your system. [POSIX runtime requirements](RELEASE.md#posix-runtime-requirements) · [Windows requirements](RELEASE.md#quick-install-and-manual-review)
 
 ### Use a saved installer
 
@@ -52,7 +52,7 @@ PATH is the list of folders your terminal searches for commands. Set `--no-modif
 
 ### Update
 
-The record includes an engine at `.<command>-install/engine/tectrun-engine` inside the installation directory. The Windows filename ends in `.exe`. Run that engine with `update` to select the product release designated Latest on GitHub. An implicit Latest selection refuses to decrease either the installed product version or the installed Tectrun engine version. Include `--version vX.Y.Z` to select a specific tagged release, including an older one. Check the product’s data compatibility before selecting an older version.
+Run the update command printed at installation. If you need to reconstruct it, the installed engine is at `.<command>-install/engine/tectrun-engine` inside the installation directory. The Windows filename ends in `.exe`. Run that engine with `update` to select the product release designated Latest on GitHub. An implicit Latest selection refuses to decrease either the installed product version or the installed Tectrun engine version. Include `--version vX.Y.Z` to select a specific tagged release, including an older one. Check the product’s data compatibility before selecting an older version.
 
 These commands assume the command is `my-tool` and the Windows publisher folder is also `my-tool`. Replace the installation directory if you chose a custom destination.
 
@@ -76,13 +76,13 @@ For a specific release, use `update --version v1.2.3` in place of `update`. To r
 
 ### Inspect installation status
 
-Run the installed engine from the update examples with `status`. It reports verified versions, the installation directory, and whether each recorded PATH edit is present, missing, edited, or unverifiable in the current configuration. This checks startup files or Windows user PATH configuration, independently of the current shell’s PATH. It also reports a busy lock, unverified ownership, or pending recovery when it cannot verify an active installation. Verified transaction staging and journal locations appear when available. The local observation does not modify files, run the product, or contact GitHub. Add `--online` to check GitHub Latest against that snapshot, including the native target and applicable version floors. An update checks eligibility again under the product lock.
+Run the update command with `status` in place of `update`. It reports verified versions, the installation directory, and whether each recorded PATH edit is present, missing, edited, or unverifiable in the current configuration. This checks startup files or Windows user PATH configuration, independently of the current shell’s PATH. It also reports a busy lock, unverified ownership, or pending recovery when it cannot verify an active installation. Verified transaction staging and journal locations appear when available. The local observation does not modify files, run the product, or contact GitHub. Add `--online` to check GitHub Latest against that snapshot, including the native target and applicable version floors. An update checks eligibility again under the product lock.
 
 A saved installer also accepts `status`. Its bootstrap must acquire and verify the engine first. Set the product’s `*_DOWNLOAD_BASE` to a local mirror containing the exact engine asset for offline use.
 
 ### Uninstall
 
-The installed engine can uninstall offline. Replace the example command and destination with the values for your installation.
+Run the uninstall command printed at installation. It works offline. If you need to reconstruct it, replace the example command name and destination with the values for your installation.
 
 **macOS or Linux**
 
@@ -145,18 +145,7 @@ Set the product’s `*_DOWNLOAD_BASE` to an HTTPS directory or an absolute local
 
 ## Publish a product
 
-Set up the [verified `tectrun` publisher](RELEASE.md#build-with-the-cli) or use the [GitHub Action](action.yml). Build your target archives and pass their directory, the [profile](CONFIG.md), the release tag and the full Git object ID used to build the archives. The publisher leaves the original archives in place. These commands assume the verified publisher is on PATH.
-
-```sh
-tectrun build --profile tectrun.toml --tag v1.2.3 \
-    --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-    --archives archives --output dist
-tectrun verify --profile tectrun.toml --tag v1.2.3 \
-    --product-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-    --archives archives --output dist
-```
-
-The output contains the saved and Quick Install bootstraps for sh and PowerShell, six engine assets and `release-plan.json`. Upload the output and product archives to a draft on a repository with immutable releases enabled. [Product release checklist](RELEASE.md#publish-a-product-release)
+Use the [verified publisher CLI or GitHub Action](RELEASE.md#publish-a-product-release). Build archives for each target, declare those targets in [`tectrun.toml`](CONFIG.md), and build and verify the installer bundle. Attach the archives and bundle to a draft in a repository with immutable releases enabled.
 
 ## Build from a clean checkout
 
@@ -179,6 +168,7 @@ A development publisher needs `--engines DIR` to build or verify a bundle. Suppl
 | [Lifecycle](crates/lifecycle/) and [publisher](crates/publisher/) | Installation and bundle orchestration |
 | [OS adapters](crates/os/) | Downloads, archives, filesystem operations, process control and PATH access |
 | [Engine CLI](crates/engine-cli/) and [publisher CLI](crates/builder-cli/) | Installer and publisher commands |
+| [Terminal adapter](crates/terminal/) | Native console and language preferences |
 | [Bootstraps](bootstrap/) | sh and PowerShell launchers emitted by the publisher |
 | [Tests](tests/) | Qualification suites and an independent Python lifecycle model |
 

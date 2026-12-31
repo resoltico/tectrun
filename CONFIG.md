@@ -2,7 +2,7 @@
 
 Copy an example to `tectrun.toml` in your product repository and replace the fixture values. Pass the file to `tectrun build --profile` or use the GitHub Action, which defaults to `tectrun.toml`. Pass the tag and product revision separately. [Build a product release](README.md#publish-a-product) · [Release checklist](RELEASE.md#publish-a-product-release)
 
-The profile is UTF-8 TOML 1.1 and may be up to 64 KiB. Set the integer `schema_version = 2` at the top level. The publisher rejects duplicate keys, unknown fields and unsupported schema versions. It calculates the archive and engine SHA-256 digests and writes them into the release plan. Leave digest fields out of the profile. [TOML parser](crates/builder-cli/src/profile.rs) · [Profile rules](crates/core/src/profile.rs) · [Release-plan format](crates/plan/src/lib.rs)
+The profile is UTF-8 TOML 1.1 and may be up to 64 KiB. Set the integer `schema_version = 2` at the top level. The publisher rejects duplicate keys, unknown fields and unsupported schema versions. It records the archive and engine byte counts and SHA-256 digests and writes them into the release plan. Leave digest fields out of the profile. [TOML parser](crates/publisher/src/profile.rs) · [Profile rules](crates/core/src/profile.rs) · [Release-plan format](crates/plan/src/lib.rs)
 
 ## Product and release
 

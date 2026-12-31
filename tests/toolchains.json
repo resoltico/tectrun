@@ -1,7 +1,7 @@
 {
   "rust_tools": {
     "cargo-deny": "0.22.3",
-    "cargo-nextest": "0.9.154",
+    "cargo-nextest": "0.9.155",
     "cargo-mutants": "27.1.0",
     "cargo-fuzz": "0.13.2"
   },

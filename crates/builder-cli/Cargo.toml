@@ -16,7 +16,7 @@ tectrun-terminal = { path = "../terminal" }
 
 [build-dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+serde_json = "=1.0.158"
 tectrun-core = { path = "../core" }
 
 [dev-dependencies]

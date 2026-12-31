@@ -137,7 +137,7 @@ For a supervised product also rehearse failed stop, activation, start and data h
 
 ## POSIX runtime requirements
 
-Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir` `head`, `wc` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and uses the shell’s `ulimit -f` to bound the staged download. Local mirrors use a bounded copy through `head`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
+Use POSIX `sh` on macOS 15 or later or a supported Linux target. The launcher needs `printf` as a shell builtin or an executable, `uname`, `mktemp`, `chmod`, `rm`, `rmdir`, `head`, `wc` and one of `sha256sum`, `shasum` or `openssl dgst`. HTTPS needs `curl` and uses the shell’s `ulimit -f` to bound the staged download. Local mirrors use a bounded copy through `head`. When macOS reports x86-64, the launcher uses `sysctl` to distinguish Intel hardware from an ARM64 Mac running under Rosetta. If `${TMPDIR:-/tmp}` cannot run the engine, it tries `$HOME/.cache/tectrun` and uses `mkdir` if that cache directory needs to be created. [Shell launcher](bootstrap/install.sh.in)
 
 Choose a writable local filesystem with atomic no-replace renames and working kernel locks. Unix installation on NFS is unsupported. If WSL's drvfs refuses the guarded rename, choose a directory on the distribution's native filesystem, such as `~/.local/bin`. [Filesystem adapter](crates/os/src/fs.rs)
 

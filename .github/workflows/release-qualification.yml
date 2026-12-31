@@ -46,6 +46,11 @@ jobs:
 
   qualification:
     needs: source
+    # The reusable workflow declares these reads for its nightly verdict.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/qualify.yml
     with:
       run_reproduction: false
